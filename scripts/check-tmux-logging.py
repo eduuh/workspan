@@ -13,6 +13,7 @@ import unittest
 
 
 PLUGIN = Path(__file__).resolve().parents[1] / "config/workflow/plugins/tmux-logging"
+CAPABILITIES = PLUGIN.parents[1] / "lib/tmux-capabilities.sh"
 
 
 class LoggingTest(unittest.TestCase):
@@ -85,6 +86,19 @@ class LoggingTest(unittest.TestCase):
         self.assertIn("RECORDED_OUTPUT", files[0].read_text())
         self.assertNotIn("AFTER_LOGGING_STOPPED", files[0].read_text())
         self.assert_private(files[0])
+
+    def test_runtime_capabilities_use_the_selected_isolated_server(self):
+        result = subprocess.run(
+            [
+                "sh", "-c",
+                '. "$1"; wf_tmux_server_at_least 3.2 "$2" -S "$3" && '
+                'wf_tmux_has_command capture-pane "$2" -S "$3" && '
+                '! wf_tmux_has_command nonexistent-workspan-command "$2" -S "$3"',
+                "capability-check", str(CAPABILITIES), self.binary, self.socket,
+            ],
+            env=self.env, capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_snapshots_target_requested_pane_not_focused_pane(self):
         self.output("REQUESTED_PANE")

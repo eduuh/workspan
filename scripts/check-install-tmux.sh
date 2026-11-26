@@ -30,3 +30,48 @@ bn_install_tmux_satisfies "$BN_TMUX_VERSION" "$BN_TMUX_MIN_VERSION" ||
   fail "pinned BN_TMUX_VERSION=$BN_TMUX_VERSION is below BN_TMUX_MIN_VERSION=$BN_TMUX_MIN_VERSION"
 
 echo "check-install-tmux: ok"
+
+# Runtime gates must query the selected server, not the installed client binary.
+source "$repo/config/workflow/lib/tmux-capabilities.sh"
+
+fixture_tmux() {
+  [ "$1" = "-S" ] && [ "$2" = "fixture socket" ] ||
+    fail "capability check lost the server selector"
+  shift 2
+  case "$1" in
+    -V) printf 'tmux 9.9\n' ;;
+    display-message) printf '%s\n' "$fixture_version" ;;
+    list-commands) printf 'display-popup (popup) [-E]\nnew-pane (newp) [-A]\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+fixture_version=3.7c
+! wf_tmux_server_at_least 3.8 fixture_tmux -S "fixture socket" ||
+  fail "new client must not enable features on an old server"
+fixture_version=next-3.8
+wf_tmux_server_at_least 3.8 fixture_tmux -S "fixture socket" ||
+  fail "development server version must be accepted"
+fixture_version=3.10
+wf_tmux_server_at_least 3.8 fixture_tmux -S "fixture socket" ||
+  fail "runtime comparison must be numeric"
+fixture_version=
+! wf_tmux_server_at_least 3.8 fixture_tmux -S "fixture socket" ||
+  fail "missing server version must fail closed"
+fixture_version=unknown
+! wf_tmux_server_at_least 3.8 fixture_tmux -S "fixture socket" ||
+  fail "unrecognized server version must fail closed"
+! wf_tmux_server_at_least 3.8 false ||
+  fail "unreachable server must fail closed"
+! wf_tmux_server_at_least 3.8 /nonexistent/workspan-test-tmux ||
+  fail "missing executable must fail closed"
+wf_tmux_has_command new-pane fixture_tmux -S "fixture socket" ||
+  fail "available command must be detected"
+! wf_tmux_has_command new fixture_tmux -S "fixture socket" ||
+  fail "command prefixes must not match"
+! wf_tmux_has_command switch-mode fixture_tmux -S "fixture socket" ||
+  fail "unavailable command must fail closed"
+! wf_tmux_has_command new-pane false ||
+  fail "command lookup on an unreachable server must fail closed"
+
+echo "check-tmux-capabilities: ok"

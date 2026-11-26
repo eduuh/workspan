@@ -21,21 +21,18 @@ BN_TMUX_VERSION="${TMUX_VERSION:-3.7c}"
 # distro's /usr/bin on every Linux PATH.
 BN_TMUX_PREFIX="${BN_TMUX_PREFIX:-/usr/local}"
 
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/config/workflow/lib/tmux-capabilities.sh"
+
 # The version `tmux -V` reports, bare: "tmux 3.7c" -> "3.7c", "tmux next-3.8" -> "3.8".
 # Pass the -V output as $1 so the check script can feed it strings.
 bn_install_tmux_version_of() {
-  local out="$1"
-  out="${out#tmux }"
-  out="${out#next-}"
-  printf '%s\n' "$out"
+  wf_tmux_version_of "$1"
 }
 
 # 0 when $1 satisfies the $2 floor. Letter suffixes are patch levels (3.7 < 3.7a < 3.7c), which is
 # what `sort -V` does with them; an empty $1 (no tmux) never satisfies anything.
 bn_install_tmux_satisfies() {
-  local have="$1" min="$2"
-  [ -n "$have" ] || return 1
-  [ "$(printf '%s\n%s\n' "$min" "$have" | sort -V | head -n1)" = "$min" ]
+  wf_tmux_version_at_least "$1" "$2"
 }
 
 # Build toolchain for the release tarball. bison stays: the tarball ships the generated parser, but

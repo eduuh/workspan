@@ -324,6 +324,24 @@ system clipboard untouched.
 
 ## Config
 
+### Runtime capability checks
+
+Shell helpers live in `config/workflow/lib/tmux-capabilities.sh`. Source that
+file, then use `wf_tmux_server_at_least 3.8` and
+`wf_tmux_has_command new-pane` before issuing newer commands. They query the
+running server, not `tmux -V`; upgrading the client binary does not upgrade an
+already-running server.
+
+Both probes accept a command prefix after their first argument, for example
+`wf_tmux_server_at_least 3.8 tmux -S "$socket"` or
+`wf_tmux_has_command new-pane ssh -o BatchMode=yes -o ConnectTimeout=10 host tmux`.
+Remote callers must supply their own connection timeout. Missing executables,
+unreachable servers, unrecognized versions and absent commands fail closed.
+Version gates alone do not establish that a particular command flag exists.
+
+This foundation changes no bindings or live settings. Config-file gates continue
+to use tmux's native `%if` with `#{version}`.
+
 | Key | Action |
 |-----|--------|
 | `R` | Reload `~/.tmux.conf`. |
