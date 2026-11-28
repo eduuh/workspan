@@ -333,6 +333,34 @@ fn the_scheduler_alone_fires_manifest_schedules() {
 }
 
 #[test]
+fn the_cron_manifest_names_the_same_repo_as_the_agents() {
+    // `cron register` and the scheduler skip every entry whose repo is not available here. The
+    // bn → workspan rename updated the agents' `requires_repo` but left the manifest on `repo = "bn"`,
+    // so no renamed machine registered agent-scheduler or any tick.
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let catalog = discover_in(&[(JobScope::Global, root.join("config/agents"))])
+        .expect("shipped agent catalog");
+    let repos: std::collections::BTreeSet<&str> = catalog
+        .iter()
+        .filter_map(|agent| agent.requires_repo.as_deref())
+        .collect();
+    let crons = crate::crons::parse_manifest(&root.join("config/crons.toml"))
+        .expect("shipped cron manifest");
+
+    // `repo = ""` (tunnel-auto) is deliberately global and parses to `None`; check the rest.
+    let scoped: Vec<_> = crons.iter().filter(|cron| cron.repo.is_some()).collect();
+    assert!(scoped.iter().any(|cron| cron.job == "agent-scheduler"));
+    for cron in scoped {
+        let repo = cron.repo.as_deref().unwrap_or_default();
+        assert!(
+            repos.contains(repo),
+            "crons.toml job {} requires repo {repo:?}, but the agents require {repos:?}",
+            cron.job
+        );
+    }
+}
+
+#[test]
 fn a_specialist_always_publishes_natively() {
     let agent = parse("---\nname: demo\nkind: specialist\nrepo: workspan\n---\nBody.\n")
         .expect("agent parses");
