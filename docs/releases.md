@@ -19,7 +19,7 @@ Everything below exists to make those three sentences true at the same time.
 main ──► release.yml
           ├─ gate      calls ci.yml on the MERGED commit
           ├─ version   next vX.Y.Z, from tags
-          ├─ build     aarch64-apple-darwin  +  x86_64-unknown-linux-gnu
+          ├─ build     x86_64-unknown-linux-gnu  (aarch64-apple-darwin paused, see Platforms)
           └─ publish   one release, all platforms, tagged and marked Latest
                               │
                               ▼
@@ -104,7 +104,7 @@ binary with the same or an older commit, so a lagging release can never walk a m
 
 | target | built on | why |
 | --- | --- | --- |
-| `aarch64-apple-darwin` | self-hosted macOS runner | GitHub-hosted macOS bills at 10x on a private repo |
+| `aarch64-apple-darwin` | **paused** — self-hosted macOS runner | no macOS runner is registered, and a leg with no runner blocks `publish` for every platform; Macs use `./build.sh` until the runner is back (GitHub-hosted macOS bills at 10x on a private repo) |
 | `x86_64-unknown-linux-gnu` | `ubuntu-22.04` | the oldest glibc we link against is the oldest machine workspan installs on — this pin is the support floor, not an accident |
 
 Adding a platform is one entry in `release.yml`'s build matrix plus a target triple in
