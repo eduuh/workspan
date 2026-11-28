@@ -146,15 +146,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: aarch64-apple-darwin
-            # The only macOS runner is the self-hosted one; GitHub-hosted macOS minutes bill at
-            # 10x on a private repo.
-            runs-on: '["self-hosted","macOS","ARM64","bn-ci"]'
-            # No dependency cache: this runner keeps its workspace between runs, so `target/`
-            # is already warm and sccache (scripts/rustc-wrapper) is installed on it. Uploading
-            # a multi-GB `target/` to the Actions cache on every merge would be slower than the
-            # build it is meant to save.
-            cache: false
+          # aarch64-apple-darwin is PAUSED: no self-hosted macOS runner is registered, and a matrix
+          # leg with no runner queues forever — `publish` needs every leg, so it blocked the Linux
+          # release too and nothing had published since the leg was added. Macs install via
+          # ./build.sh until a runner exists. To restore, re-register the Mac runner (labels:
+          # self-hosted, macOS, ARM64, bn-ci) and uncomment:
+          #
+          # - target: aarch64-apple-darwin
+          #   # GitHub-hosted macOS minutes bill at 10x on a private repo.
+          #   runs-on: '["self-hosted","macOS","ARM64","bn-ci"]'
+          #   # No dependency cache: this runner keeps its workspace between runs, so `target/`
+          #   # is already warm and sccache (scripts/rustc-wrapper) is installed on it.
+          #   cache: false
           - target: x86_64-unknown-linux-gnu
             # 22.04, not latest: a binary linked against a newer glibc fails on older machines
             # before the installer can even print `workspan --version`. The oldest glibc we build
