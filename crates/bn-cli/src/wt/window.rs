@@ -515,24 +515,7 @@ fn open_worktree_window_cmd_impl(
 /// version this does not require being inside tmux, so `cleanup --all`/cron can reach windows on
 /// the running server.
 pub(crate) fn tmux_windows_for(path: &Path, branch: &str) -> Vec<String> {
-    let mut wins = std::collections::BTreeSet::new();
-    let path_s = path.to_string_lossy().to_string();
-    let prefix = format!("{path_s}/");
-
-    if let Some(panes) = tmux(&[
-        "list-panes",
-        "-a",
-        "-F",
-        "#{window_id} #{pane_current_path}",
-    ]) {
-        for line in panes.lines() {
-            if let Some((id, cwd)) = line.split_once(' ') {
-                if cwd == path_s || cwd.starts_with(&prefix) {
-                    wins.insert(id.to_string());
-                }
-            }
-        }
-    }
+    let mut wins: std::collections::BTreeSet<String> = tmux_windows_in(path).into_iter().collect();
     if let Some(windows) = tmux(&[
         "list-windows",
         "-a",
@@ -547,6 +530,29 @@ pub(crate) fn tmux_windows_for(path: &Path, branch: &str) -> Vec<String> {
             };
             if let Some((id, name, recorded_branch)) = parsed {
                 if window_matches_branch(name, recorded_branch, branch) {
+                    wins.insert(id.to_string());
+                }
+            }
+        }
+    }
+    wins.into_iter().collect()
+}
+
+/// tmux window ids, across every session, with a pane whose cwd is inside `path`. Path identity
+/// only — no branch-name matching, so a same-named branch in another repo is never counted.
+pub(crate) fn tmux_windows_in(path: &Path) -> Vec<String> {
+    let mut wins = std::collections::BTreeSet::new();
+    let path_s = path.to_string_lossy().to_string();
+    let prefix = format!("{path_s}/");
+    if let Some(panes) = tmux(&[
+        "list-panes",
+        "-a",
+        "-F",
+        "#{window_id} #{pane_current_path}",
+    ]) {
+        for line in panes.lines() {
+            if let Some((id, cwd)) = line.split_once(' ') {
+                if cwd == path_s || cwd.starts_with(&prefix) {
                     wins.insert(id.to_string());
                 }
             }

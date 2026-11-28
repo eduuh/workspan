@@ -1,9 +1,10 @@
-//! `workspan wt close` — the `prefix x` action: close **this worktree**.
+//! `workspan wt close` — the `prefix x` action: close **this window**, then reclaim its worktree.
 //!
 //! The keystroke does three things, in order:
 //!
-//! * drop the worktree's tmux window — a handful of tmux calls, and all a human is waiting for;
-//! * reclaim the worktree: hand a pool slot's lease back, or run the normal `wt cleanup` gates for
+//! * drop the focused tmux window — and only it; a handful of tmux calls, and all a human is
+//!   waiting for;
+//! * reclaim the worktree, unless another window (in any session) still has a pane in it: hand a pool slot's lease back, or run the normal `wt cleanup` gates for
 //!   a conventional one;
 //! * rebuild a returned pool slot (`workspan build` in it), so the next lease lands warm.
 //!
@@ -259,10 +260,24 @@ pub(crate) fn cmd_close(
         // minutes and nobody should wait on it to learn the worktree closed.
         ClosePlan::ReleaseSlot { .. } | ClosePlan::CleanupWorktree => {
             let root = target_root(&wt_path);
-            let wins = tmux_windows_for(&root, &facts.branch);
-            kill_tmux_windows_into(&wins, false, &fallback);
+            // Close the focused window first, and only it — that is all the human waits for.
+            if let Some(win) = pane
+                .as_deref()
+                .and_then(|p| tmux(&["display-message", "-p", "-t", p, "#{window_id}"]))
+            {
+                kill_tmux_windows_into(&[win], false, &fallback);
+            }
+            // Another window (in any session) still working in the checkout keeps it leased:
+            // reclaiming would reset the tree under it.
+            let others = tmux_windows_in(&root).len();
+            if others > 0 {
+                flash(&format!(
+                    "closed window — {repo}/{label} still open in {others} other window(s), kept leased"
+                ));
+                return true;
+            }
             let (reclaimed, msg) =
-                reclaim::run_now(&repo, &label, &facts.branch, &root, confirmed);
+                reclaim::run_now(&repo, &label, &root, confirmed);
             flash(&msg);
             if reclaimed && matches!(plan, ClosePlan::ReleaseSlot { .. }) {
                 flash(&reclaim::rebuild_slot(&repo, &root));

@@ -73,9 +73,9 @@ fn run_reclaim(cmd: &str) -> bool {
 /// Slot occupancy is read from live panes, so a reclaim that runs before the killed window is gone
 /// is refused as "slot in use". `kill-window` is synchronous, so this normally returns at once; the
 /// bound is insurance, not an expected wait.
-fn wait_for_windows_gone(root: &Path, branch: &str) {
+fn wait_for_windows_gone(root: &Path) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while !tmux_windows_for(root, branch).is_empty() && std::time::Instant::now() < deadline {
+    while !tmux_windows_in(root).is_empty() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
@@ -85,11 +85,10 @@ fn wait_for_windows_gone(root: &Path, branch: &str) {
 pub(crate) fn run_now(
     repo: &str,
     label: &str,
-    branch: &str,
     path: &Path,
     confirmed: bool,
 ) -> (bool, String) {
-    wait_for_windows_gone(path, branch);
+    wait_for_windows_gone(path);
     let cmd = reclaim_cmd(path, confirmed);
     match run_reclaim(&cmd) {
         true => (true, format!("closed {repo}/{label} — reclaimed")),
