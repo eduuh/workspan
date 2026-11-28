@@ -2,7 +2,7 @@
 # Active [[cron]] entries are the shipped defaults used by workspan cron register.
 # This manifest belongs to the workspan repository. Registration and execution skip every entry when workspan
 # is not both assigned to this machine and present in its local bare-repository inventory.
-repo = "bn"
+repo = "workspan"
 #
 # Expected fields: job name, systemd OnCalendar schedule, optional booleans, and duration jitter.
 
