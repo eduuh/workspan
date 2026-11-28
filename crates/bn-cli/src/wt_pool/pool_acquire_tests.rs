@@ -911,6 +911,9 @@ fn acquire_resets_a_dirty_idle_slot_and_retries_the_switch() {
     let _env = bn_core::test_support::env_lock();
     let (tmp, bare) = mk_bare();
     TEST_OCCUPANTS.with(|c| *c.borrow_mut() = Some(BTreeMap::new()));
+    // Main advances in the bare clone itself below; with no origin, the lease-time fetch cannot
+    // replace it with the source repo's older main.
+    assert!(git(&["--git-dir", &bare, "remote", "remove", "origin"]));
 
     let wt_root = tmp.path().join("wt");
     let pdir = wt_root.join("bn").join("_pool");

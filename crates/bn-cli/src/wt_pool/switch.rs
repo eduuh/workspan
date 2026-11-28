@@ -10,23 +10,31 @@ pub(super) fn switch_into_slot(slot_s: &str, bare_s: &str, branch: &str) -> bool
     switch_into_slot_from(slot_s, bare_s, branch, None)
 }
 
+fn branch_ref_exists(bare_s: &str, kind: &str, branch: &str) -> bool {
+    wt::git_out(&[
+        "--git-dir",
+        bare_s,
+        "show-ref",
+        "--verify",
+        "--quiet",
+        &format!("refs/{kind}/{branch}"),
+    ])
+    .is_some()
+}
+
+/// Whether leasing `branch` will *create* it: no local branch and no `origin/<branch>` to track.
+pub(super) fn is_new_branch(bare_s: &str, branch: &str) -> bool {
+    !branch_ref_exists(bare_s, "heads", branch)
+        && !branch_ref_exists(bare_s, "remotes/origin", branch)
+}
+
 pub(super) fn switch_into_slot_from(
     slot_s: &str,
     bare_s: &str,
     branch: &str,
     base: Option<&str>,
 ) -> bool {
-    let exists = |kind: &str| {
-        wt::git_out(&[
-            "--git-dir",
-            bare_s,
-            "show-ref",
-            "--verify",
-            "--quiet",
-            &format!("refs/{kind}/{branch}"),
-        ])
-        .is_some()
-    };
+    let exists = |kind: &str| branch_ref_exists(bare_s, kind, branch);
     if exists("heads") {
         run_switch(slot_s, branch, &["-C", slot_s, "switch", branch])
     } else if exists("remotes/origin") {
@@ -136,6 +144,50 @@ mod tests {
         assert_eq!(head_ref(&slot), "feat");
         assert!(switch_into_slot_from(&slot_s, &bare, "fresh", None));
         assert_eq!(head_ref(&slot), "fresh");
+    }
+
+    /// Regression: a warm slot left on its last tenant's branch, with stray files, handed a *new*
+    /// branch must cut it from the latest origin main — fetched at lease time — not from wherever
+    /// the slot sat, and carry none of the old tree over.
+    #[test]
+    fn a_new_branch_in_a_warm_slot_starts_from_freshly_fetched_main() {
+        let _env = bn_core::test_support::env_lock();
+        let (tmp, bare) = mk_bare();
+        TEST_OCCUPANTS.with(|c| *c.borrow_mut() = Some(BTreeMap::new()));
+        let wt_root = tmp.path().join("wt");
+        let pdir = wt_root.join("bn").join("_pool");
+        std::fs::create_dir_all(&pdir).unwrap();
+
+        // Slot 2 is warm but sits on the previous tenant's branch, with an untracked leftover.
+        let slot = slot_path(&pdir, 2);
+        let slot_s = slot.to_string_lossy().to_string();
+        assert!(add_detached_slot(&bare, &slot_s));
+        assert!(git(&["-C", &slot_s, "switch", "-q", "feat"]));
+        std::fs::write(slot.join("leftover.txt"), "old work\n").unwrap();
+
+        // Upstream main moves on after the bare clone last fetched.
+        let src = tmp.path().join("src").to_string_lossy().to_string();
+        std::fs::write(tmp.path().join("src").join("b.txt"), "new\n").unwrap();
+        assert!(git(&["-C", &src, "add", "-A"]));
+        assert!(git(&["-C", &src, "commit", "-qm", "upstream"]));
+        let upstream = wt::git_out(&["-C", &src, "rev-parse", "main"]).unwrap();
+
+        let ctx = PoolCtx {
+            bare: PathBuf::from(&bare),
+            repo: "bn".into(),
+            pool_dir: pdir,
+            worktree_dir: wt_root,
+            size: 4,
+        };
+        let leased =
+            acquire_slot(&ctx, "new-work", None, None, SlotRole::Worker, false).expect("lease");
+        assert_eq!(leased.slot, slot);
+        assert_eq!(head_ref(&slot), "new-work");
+        assert_eq!(
+            wt::git_out(&["-C", &slot_s, "rev-parse", "HEAD"]).unwrap(),
+            upstream
+        );
+        assert!(!slot.join("leftover.txt").exists());
     }
 
     #[test]

@@ -497,6 +497,7 @@ mod idle;
 mod orphans;
 pub(crate) mod slot_lock;
 mod switch;
+use switch::is_new_branch;
 #[cfg(test)]
 use switch::switch_into_slot;
 use switch::switch_into_slot_from;
@@ -724,6 +725,16 @@ fn acquire_slot(
     class: SlotRole,
     with_main: bool,
 ) -> Option<Leased> {
+    // A new branch is cut from the base, so the base has to be the latest one: fetch before the
+    // lock (a monorepo fetch takes seconds and must not stall other leases). Best effort — offline,
+    // the branch is cut from the last-fetched refs. `--with-main` callers have already fetched.
+    let new_branch =
+        class == SlotRole::Worker && is_new_branch(&ctx.bare.to_string_lossy(), branch);
+    if new_branch && !with_main {
+        if let Err(why) = crate::origin_fetch::refresh_origin(&ctx.bare.to_string_lossy()) {
+            ceprintln!("{YELLOW}Could not fetch origin ({why}) — cutting '{branch}' from the last-fetched base{NC}");
+        }
+    }
     // Held for the whole pick-and-persist sequence: two concurrent dispatches that each read the
     // lease set before either wrote would pick the same lowest-free slot and the second write would
     // erase the first, putting two agents in one worktree.
@@ -927,6 +938,12 @@ fn acquire_slot(
         SlotRole::Worker => {
             // Hold the slot across the switch so a concurrent warm cannot reset it under us.
             let _slot_lock = slot_lock::lock_slot(&ctx.pool_dir, n);
+            // A warm slot still holds its last tenant's branch and tree. For a new branch, force it
+            // back to the (just-fetched) base first — detach, `reset --hard`, clean — so the branch
+            // starts from latest main and carries nothing over. Never under someone working there.
+            if warm && new_branch && slot_occupants(&slot).is_empty() {
+                warm_reset_unlocked(&slot_s, &bare_s, None);
+            }
             if !switch_into_slot_from(&slot_s, &bare_s, branch, base) {
                 // An idle slot nobody occupies has no work anyone is keeping, so a refused
                 // switch is leftover state — a tenant's uncommitted edits, a reset cut short —
