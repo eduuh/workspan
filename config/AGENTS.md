@@ -38,15 +38,6 @@
 ## Code-change handoff
 
 - Before reporting completed code edits, the delivering agent first commits, runs `git fetch origin main` and rebases the branch onto `origin/main` (stop and ask on conflicts or a dirty shared branch), then opens the diff in the floating nvim used by tmux `prefix e` (`DiffviewOpen origin/main`): `sh ~/.config/bn/repo/config/workflow/bin/tmux-git-diff.sh "$TMUX_PANE"`. Skip read-only tasks, intermediate delegated workers, empty diffs, and sessions outside tmux.
-- For changes made by a Codespace agent, the local coordinator opens the remote diff after that agent finishes: `sh ~/.config/bn/repo/config/workflow/bin/tmux-codespace-diff.sh "$TMUX_PANE"`. It fuzzy-picks the SSH host (cs-* first) and asks for the remote repo path; run it from the local tmux pane, not inside the Codespace.
-
-## Teams messages
-
-- Write for Teams, not Markdown docs: a one-line lead with the outcome, then at most 3 short bullets. No headers, no tables, no code fences unless quoting a command.
-- Put the ask or the link on its own line at the end. Use full URLs; PRs as `repo#123` plus the link.
-- Use `write-like-me` for the wording and voice of Teams messages.
-- Tell what changed and what I need from the reader. Name them only when I want them to act.
-- Send to me first with `SendMessageToSelf`; I forward it. Call `GetRichMessageFormats` before using HTML, mentions or cards.
 
 ## Git
 
