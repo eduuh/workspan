@@ -10,7 +10,7 @@
 //! owns the other half — the directories workspan hands back, because bn's own state lives outside the
 //! worktree and an agent that cannot reach its own branch note is not scoped, it is broken.
 
-use super::agent::LaunchPlan;
+use super::agent::{Harness as LaunchHarness, LaunchPlan};
 use bn_core::resolver::Config;
 use std::path::Path;
 
@@ -138,6 +138,40 @@ pub(crate) fn build_copilot_args(plan: &LaunchPlan, resume_id: Option<&str>) -> 
     }
     args.extend(plan.passthrough.iter().cloned());
     args
+}
+
+/// The harness session id this launch will *actually* run under, or `None` when the harness picks
+/// its own and workspan never learns it up front.
+///
+/// Mirrors [`build_claude_args`] / [`build_copilot_args`] branch for branch, because the answer is
+/// exactly "which branch did the arg builder take". `claude --continue` is the `None` case: workspan may
+/// have minted an id, but it is never passed, so the live session ends up with the harness's own —
+/// and a note recording the minted one would send `workspan agent send --resume` at a session that does
+/// not exist. Copilot resumes by appending to the same session, so a resume id *is* the live id.
+pub(crate) fn effective_session_id(
+    harness: LaunchHarness,
+    plan: &LaunchPlan,
+    has_transcripts: bool,
+    copilot_resume: Option<&str>,
+) -> Option<String> {
+    if !plan.fresh {
+        match harness {
+            LaunchHarness::Claude => {
+                if let Some(id) = &plan.resume_session {
+                    return Some(id.clone());
+                }
+                if has_transcripts {
+                    return None;
+                }
+            }
+            LaunchHarness::Copilot => {
+                if let Some(id) = copilot_resume {
+                    return Some(id.to_string());
+                }
+            }
+        }
+    }
+    plan.session.clone()
 }
 
 #[cfg(test)]

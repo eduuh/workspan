@@ -832,7 +832,7 @@ pub(crate) struct LaunchedSession<'a> {
 /// hand-typed `claude` through the shell wrapper — because that note line is the *only* input to
 /// [`resolve_agent_session`] and the supervisor's resume channel. Three hand-rolled copies could
 /// drift from the two readers; one cannot. Callers must pass an id the harness will actually run
-/// under (see [`effective_session_id`]) — recording an id that was never pinned puts a lie in the
+/// under (see [`super::agent_scope::effective_session_id`]) — recording an id that was never pinned puts a lie in the
 /// note that `workspan agent send` would later try to resume.
 pub(crate) fn record_launched_session(_cfg: &Config, s: LaunchedSession<'_>) {
     bn_core::cost::attribute_session_on_host(bn_core::cost::SessionLaunch {
@@ -879,40 +879,6 @@ pub(crate) fn passthrough_controls_session(passthrough: &[String]) -> bool {
     })
 }
 
-/// The harness session id this launch will *actually* run under, or `None` when the harness picks
-/// its own and workspan never learns it up front.
-///
-/// Mirrors [`build_claude_args`] / [`build_copilot_args`] branch for branch, because the answer is
-/// exactly "which branch did the arg builder take". `claude --continue` is the `None` case: workspan may
-/// have minted an id, but it is never passed, so the live session ends up with the harness's own —
-/// and a note recording the minted one would send `workspan agent send --resume` at a session that does
-/// not exist. Copilot resumes by appending to the same session, so a resume id *is* the live id.
-pub(crate) fn effective_session_id(
-    harness: Harness,
-    plan: &LaunchPlan,
-    has_transcripts: bool,
-    copilot_resume: Option<&str>,
-) -> Option<String> {
-    if !plan.fresh {
-        match harness {
-            Harness::Claude => {
-                if let Some(id) = &plan.resume_session {
-                    return Some(id.clone());
-                }
-                if has_transcripts {
-                    return None;
-                }
-            }
-            Harness::Copilot => {
-                if let Some(id) = copilot_resume {
-                    return Some(id.to_string());
-                }
-            }
-        }
-    }
-    plan.session.clone()
-}
-
 /// Set `BN_AGENT_GUARD=0` to bypass the within-repo placement rules for one launch. The repository
 /// requirement is unconditional: workspan never creates a harness session it cannot attach to a branch.
 fn launch_guard_enabled() -> bool {
@@ -949,7 +915,7 @@ fn resolve_launch_context(cfg: &Config, cwd: &std::path::Path) -> Result<Resolve
 /// It also records the session on the branch note exactly as `workspan dispatch` does — without that line
 /// a hand-typed agent has no resume channel, which is the difference between a steerable agent and
 /// one the dashboard can only watch. `session` is the id the harness will really run under
-/// ([`effective_session_id`]); `None` means the harness picked its own, so there is nothing
+/// ([`super::agent_scope::effective_session_id`]); `None` means the harness picked its own, so there is nothing
 /// truthful to write and the window join is left to provide the channel.
 fn enforce_launch_placement(
     cfg: &Config,
@@ -1345,7 +1311,7 @@ pub(crate) fn emit_agent_launch(
                 .or_else(|| copilot_resume_id(&cwd))
         })
         .flatten();
-    let effective = effective_session_id(harness, &plan, has_transcripts, copilot_resume.as_deref());
+    let effective = super::agent_scope::effective_session_id(harness, &plan, has_transcripts, copilot_resume.as_deref());
 
     enforce_launch_placement(
         cfg,
