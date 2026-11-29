@@ -52,8 +52,11 @@ chmod +x "$dir/bin/sudo"
 cat > "$dir/run" <<RUN
 #!/bin/sh
 export PATH='$dir/bin':"\$PATH"
-printf '\033[1m── agent asks you to run ──\033[0m\n'
-cat -v '$dir/cmd'
+# Read once: the text shown is the text run, whatever happens to the file afterwards.
+BN_BANG_CMD=\$(cat '$dir/cmd'); export BN_BANG_CMD
+lines=\$(printf '%s\n' "\$BN_BANG_CMD" | wc -l)
+printf '\033[1m── agent asks you to run (%s line(s)) ──\033[0m\n' "\$lines"
+printf '%s\n' "\$BN_BANG_CMD" | cat -v
 printf '\nRun it? [y/N] '
 read -r answer
 case "\$answer" in
@@ -61,9 +64,9 @@ case "\$answer" in
   *) echo 125 > '$dir/exit'; tmux wait-for -S '$chan'; echo declined; exit 125 ;;
 esac
 if script --version >/dev/null 2>&1; then
-  script -qefc "sh '$dir/cmd'" '$dir/log'
+  script -qefc 'sh -c "\$BN_BANG_CMD"' '$dir/log'
 else
-  sh '$dir/cmd'
+  sh -c "\$BN_BANG_CMD"
 fi
 code=\$?
 printf '%s\n' "\$code" > '$dir/exit'
