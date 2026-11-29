@@ -61,7 +61,7 @@ fn run_task_agent(cfg: &Config, label: &str, packet: &str, dry_run: bool) -> Tas
     let cmd =
         crate::harness_dispatch::harness_command(harness, &prompt, agent.model.as_deref(), None)
             .unwrap_or_else(|error| fail(&format!("workspan task {label}: {error}")));
-    let session = agent.requires_repo.as_deref().unwrap_or("bn");
+    let session = agent.requires_repo.as_deref().unwrap_or("workspan");
     let (success, output, combined) = crate::harness_dispatch::dispatch_visible(
         cmd,
         None,
