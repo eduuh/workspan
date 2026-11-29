@@ -86,8 +86,10 @@ pub(crate) fn frame(v: &View<'_>) -> String {
             continue;
         }
         let right = preview_lines.get(row).copied().unwrap_or("");
+        // Close every preview line: a caller's styled run that spans lines (or one that never
+        // resets) must not paint the next row's list pane.
         lines.push(format!(
-            "{left}\u{2502}{}",
+            "{left}\u{2502}{}\x1b[0m",
             truncate_cols(right, preview_cols)
         ));
     }
@@ -271,6 +273,17 @@ mod tests {
         }
         // The divider survives on the first list row.
         assert!(painted(&f)[2].contains('\u{2502}'));
+    }
+
+    #[test]
+    fn an_unclosed_preview_style_does_not_bleed_into_the_next_row() {
+        let rows = lines(&[("one", false, true), ("two", false, false)]);
+        let v = V {
+            preview: Some("\x1b[31mred with no reset\nplain"),
+            ..V::new(80, 24, &rows)
+        };
+        let painted = painted(&frame(&v.view()));
+        assert!(painted[2].ends_with("\x1b[0m"), "got {:?}", painted[2]);
     }
 
     #[test]

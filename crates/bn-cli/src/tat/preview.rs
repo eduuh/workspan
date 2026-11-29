@@ -13,6 +13,63 @@ use crate::proc::tmux_raw;
 use crate::wt;
 use bn_core::resolver::Config;
 
+// --- styling ---------------------------------------------------------------
+// The pane is always read by something that renders SGR — fzf runs with `--ansi`, and the native
+// picker passes escapes through (`tui::ansi`) — so these are unconditional, like the rest of the
+// pane's escapes. Each wraps one run and closes it, so a clipped line can never bleed colour.
+
+/// The pane's title line.
+fn title(s: &str) -> String {
+    format!("\x1b[1;36m{s}\x1b[0m")
+}
+
+/// A section heading (`Windows:`, `Recent commits:`).
+fn heading(s: &str) -> String {
+    format!("\x1b[1m{s}\x1b[0m")
+}
+
+/// Secondary text: field labels, paths, key hints.
+fn dim(s: &str) -> String {
+    format!("\x1b[2m{s}\x1b[0m")
+}
+
+fn green(s: &str) -> String {
+    format!("\x1b[32m{s}\x1b[0m")
+}
+
+fn yellow(s: &str) -> String {
+    format!("\x1b[33m{s}\x1b[0m")
+}
+
+fn magenta(s: &str) -> String {
+    format!("\x1b[1;35m{s}\x1b[0m")
+}
+
+/// `Label: value` with the label dimmed, padded to `width` so a block of fields lines up.
+fn field(label: &str, width: usize, value: &str) -> String {
+    format!(
+        "{} {value}",
+        dim(&format!("{:<width$}", format!("{label}:")))
+    )
+}
+
+/// A codespace state, coloured by whether you can walk into it right now.
+fn cs_state(state: &str) -> String {
+    match state {
+        "" => dim("unknown"),
+        "Available" => green(state),
+        _ => yellow(state),
+    }
+}
+
+/// `git log --oneline` with git's yellow hashes. `--color=always` because stdout is fzf's pipe,
+/// where git would otherwise drop them. No `--decorate`: on a repo with many local branches the ref
+/// list buries the subjects and wraps every line of the pane.
+fn recent_commits(path_s: &str) -> Option<String> {
+    wt::git_out(&["-C", path_s, "log", "--oneline", "--color=always", "-5"])
+        .filter(|log| !log.is_empty())
+}
+
 // --- preview (the fzf side pane) -------------------------------------------
 
 pub(super) fn preview(roots: &Roots, project: &str) {
@@ -22,7 +79,7 @@ pub(super) fn preview(roots: &Roots, project: &str) {
     // The codespace auth-fix row.
     if project == "cs-auth" {
         let acct = cs_account();
-        println!("━━━ codespace auth ━━━\n");
+        println!("{}\n", title("━━━ codespace auth ━━━"));
         println!("`gh cs list` failed — no codespace access on the active gh account.\n");
         if !acct.is_empty() {
             println!("Enter: switch to your codespace account ({acct}); if that still");
@@ -48,14 +105,17 @@ pub(super) fn preview(roots: &Roots, project: &str) {
             .find(|c| c.name == n)
             .map(|c| c.state)
             .unwrap_or_default();
-        println!("━━━ {r} / {b} (codespace) ━━━\n");
-        println!("Repo:   {r}");
-        println!("Branch: {b}");
-        println!("State:  {}", if st.is_empty() { "unknown" } else { &st });
-        println!("Name:   {n}\n");
+        println!("{}\n", title(&format!("━━━ {r} / {b} (codespace) ━━━")));
+        println!("{}", field("Repo", 7, r));
+        println!("{}", field("Branch", 7, &magenta(b)));
+        println!("{}", field("State", 7, &cs_state(&st)));
+        println!("{}\n", field("Name", 7, &dim(n)));
         println!(
-            "Enter: open \"{}\" window in session {r} (gh cs ssh + remote tmux)",
-            cs_window_name(b)
+            "{}",
+            dim(&format!(
+                "Enter: open \"{}\" window in session {r} (gh cs ssh + remote tmux)",
+                cs_window_name(b)
+            ))
         );
         return;
     }
@@ -73,29 +133,46 @@ pub(super) fn preview(roots: &Roots, project: &str) {
     let session_up = window_rows.is_some();
 
     if !path_is_dir && !session_up {
-        println!("Directory not found: {}", path.display());
+        println!("{} {}", yellow("Directory not found:"), path.display());
         return;
     }
 
     if !tag.is_empty() {
-        println!("━━━ {} ({tag}) ━━━\n", ref_repo(project));
+        println!(
+            "{}\n",
+            title(&format!("━━━ {} ({tag}) ━━━", ref_repo(project)))
+        );
     } else if !path_is_dir {
-        println!("━━━ {project} (session) ━━━\n");
+        println!("{}\n", title(&format!("━━━ {project} (session) ━━━")));
     } else {
-        println!("━━━ {project} ━━━\n");
+        println!("{}\n", title(&format!("━━━ {project} ━━━")));
     }
 
     if let Some(raw) = window_rows {
-        println!("Windows:");
+        println!("{}", heading("Windows:"));
         for line in raw.lines() {
             if line.is_empty() {
                 continue;
             }
             let f = split5(line);
-            let marker = if f[4] == "1" { "*" } else { "" };
+            // Pad before styling: the escapes would otherwise count toward `{:<14}`'s width.
+            let index = format!(
+                "{:<4}",
+                format!("{}{}:", f[0], if f[4] == "1" { "*" } else { "" })
+            );
+            let index = if f[4] == "1" {
+                green(&index)
+            } else {
+                dim(&index)
+            };
             // The oracle's `${wpath/#$HOME/~}` is a silent no-op: bash tilde-expands the `~`
             // replacement back to $HOME, so it replaces $HOME with $HOME. The path stays full.
-            println!("  {}{marker}: {:<14} {:<8} {}", f[0], f[1], f[2], f[3]);
+            println!(
+                "  {index} {:<14} {} {}",
+                f[1],
+                yellow(&format!("{:<8}", f[2])),
+                dim(f[3])
+            );
         }
         println!();
     }
@@ -105,7 +182,7 @@ pub(super) fn preview(roots: &Roots, project: &str) {
         let branch = wt::git_out(&["-C", &path_s, "branch", "--show-current"])
             .filter(|b| !b.is_empty())
             .unwrap_or_else(|| "detached".to_string());
-        println!("Branch: {branch}");
+        println!("{}", field("Branch", 7, &magenta(&branch)));
         let counts = tree_counts(&path);
         for (label, n) in [
             ("Staged", counts.staged),
@@ -113,20 +190,18 @@ pub(super) fn preview(roots: &Roots, project: &str) {
             ("Untracked", counts.untracked),
         ] {
             match n {
-                Some(n) if n > 0 => println!("{label}: {n}"),
-                None => println!("{label}: …"),
+                Some(n) if n > 0 => println!("{}", field(label, 10, &yellow(&n.to_string()))),
+                None => println!("{}", field(label, 10, &dim("…"))),
                 _ => {}
             }
         }
         if counts.all_clean() {
-            println!("Clean");
+            println!("{}", green("✓ Clean"));
         }
         println!();
-        println!("Recent commits:");
-        if let Some(log) = wt::git_out(&["-C", &path_s, "log", "--oneline", "-5"]) {
-            if !log.is_empty() {
-                println!("{log}");
-            }
+        println!("{}", heading("Recent commits:"));
+        if let Some(log) = recent_commits(&path_s) {
+            println!("{log}");
         }
         println!();
     }
@@ -134,7 +209,11 @@ pub(super) fn preview(roots: &Roots, project: &str) {
     if is_bare_repo(roots, project) {
         let wts = list_worktrees(roots, project);
         if !wts.is_empty() {
-            println!("Worktrees: ({})", wts.len());
+            println!(
+                "{} {}",
+                heading("Worktrees:"),
+                dim(&format!("({})", wts.len()))
+            );
             for w in &wts {
                 println!("  {w}");
             }
@@ -154,7 +233,7 @@ pub(super) fn preview(roots: &Roots, project: &str) {
         } else {
             "Unknown"
         };
-        println!("Type: {t}");
+        println!("{}", field("Type", 7, t));
     }
 }
 
@@ -324,13 +403,19 @@ fn remote_pr_row(roots: &Roots, project: &str, number: &str) {
         .into_iter()
         .find(|p| p.number == n)
     else {
-        println!("PR #{number} — no longer in the cached list");
+        println!(
+            "{}",
+            yellow(&format!("PR #{number} — no longer in the cached list"))
+        );
         return;
     };
-    println!("\x1b[1;36m#{} {}\x1b[0m\n", pr.number, pr.title);
-    println!("Branch: {}", pr.branch);
-    println!("URL:    {}\n", pr.url);
-    println!("Enter: fetch the branch and open it here");
+    println!("{}\n", title(&format!("#{} {}", pr.number, pr.title)));
+    println!("{}", field("Branch", 7, &magenta(&pr.branch)));
+    println!(
+        "{}\n",
+        field("URL", 7, &format!("\x1b[4m{}\x1b[0m", pr.url))
+    );
+    println!("{}", dim("Enter: fetch the branch and open it here"));
 }
 
 fn codespace_row(payload: &str) {
@@ -340,23 +425,30 @@ fn codespace_row(payload: &str) {
         .find(|c| c.name == name)
         .map(|c| c.state)
         .unwrap_or_default();
-    println!("\x1b[1;36m{branch} (codespace)\x1b[0m\n");
-    println!(
-        "State: {}",
-        if state.is_empty() { "unknown" } else { &state }
-    );
-    println!("Name:  {name}");
+    println!("{}\n", title(&format!("{branch} (codespace)")));
+    println!("{}", field("State", 6, &cs_state(&state)));
+    println!("{}", field("Name", 6, &dim(name)));
 }
 
 fn pool_idle_row(cfg: &Config, project: &str, slot: &str) {
     let repo = ref_repo(project);
     let status = bn_core::pool::pool_status(cfg, repo);
-    println!("\x1b[1;36mpool slot {slot} — idle\x1b[0m\n");
+    println!("{}\n", title(&format!("pool slot {slot} — idle")));
     println!(
-        "Pool:  {} slots · {} leased · {} warm",
-        status.total, status.leased, status.warm
+        "{}",
+        field(
+            "Pool",
+            6,
+            &format!(
+                "{} slots · {} leased · {} warm",
+                status.total, status.leased, status.warm
+            )
+        )
     );
-    println!("\nType a branch name and press Enter to lease this slot for it.");
+    println!(
+        "\n{}",
+        dim("Type a branch name and press Enter to lease this slot for it.")
+    );
 }
 
 /// A worktree or a leased pool slot — the panel this whole pane was worth adding for.
@@ -374,20 +466,20 @@ fn branch_row(cfg: &Config, roots: &Roots, project: &str, kind: &str, payload: &
         return;
     };
     let path_s = path.to_string_lossy().to_string();
-    println!("\x1b[1;36m{repo} / {branch}\x1b[0m");
-    println!("{}\n", path.display());
+    println!("{}", title(&format!("{repo} / {branch}")));
+    println!("{}\n", dim(&path.display().to_string()));
 
     note_panel(cfg, repo, &branch);
 
     let counts = tree_counts(&path);
     if counts.all_clean() {
-        println!("Clean");
+        println!("{}", green("✓ Clean"));
     } else {
         let mut parts = counts.parts();
         if counts.incomplete() {
             parts.push("…".to_string());
         }
-        println!("Changes: {}", parts.join(" · "));
+        println!("{} {}", dim("Changes:"), yellow(&parts.join(" · ")));
     }
     // How far this branch has diverged from where it forked — the number that decides whether it
     // wants a rebase before anything else.
@@ -402,15 +494,24 @@ fn branch_row(cfg: &Config, roots: &Roots, project: &str, kind: &str, payload: &
         if let Some((behind, ahead)) = ab.split_once(char::is_whitespace) {
             let (behind, ahead) = (behind.trim(), ahead.trim());
             if behind != "0" || ahead != "0" {
-                println!("vs main: {ahead} ahead · {behind} behind");
+                let behind = format!("{behind} behind");
+                println!(
+                    "{} {} · {}",
+                    dim("vs main:"),
+                    green(&format!("{ahead} ahead")),
+                    // Behind is the half that asks for action, so it is the half that lights up.
+                    if behind.starts_with("0 ") {
+                        behind
+                    } else {
+                        yellow(&behind)
+                    }
+                );
             }
         }
     }
     println!();
-    if let Some(log) = wt::git_out(&["-C", &path_s, "log", "--oneline", "-5"]) {
-        if !log.is_empty() {
-            println!("Recent commits:\n{log}");
-        }
+    if let Some(log) = recent_commits(&path_s) {
+        println!("{}\n{log}", heading("Recent commits:"));
     }
 }
 
@@ -432,12 +533,12 @@ fn note_panel(cfg: &Config, repo: &str, branch: &str) {
     };
     let open = &entry.todos;
     if !open.is_empty() {
-        println!("Todo ({}):", open.len());
+        println!("{}", heading(&format!("Todo ({}):", open.len())));
         for t in open.iter().take(5) {
-            println!("  ☐ {}", t.text);
+            println!("  {} {}", dim("☐"), t.text);
         }
         if open.len() > 5 {
-            println!("  … {} more", open.len() - 5);
+            println!("  {}", dim(&format!("… {} more", open.len() - 5)));
         }
         println!();
     }
@@ -494,6 +595,28 @@ mod tests {
         assert!(!dirty.all_clean());
         assert!(!dirty.incomplete());
         assert_eq!(dirty.parts(), vec!["3 staged", "11 untracked"]);
+    }
+
+    /// The label is padded before it is styled, so a block of fields lines up on screen — padding
+    /// after would count the escape bytes as columns and push every value left.
+    #[test]
+    fn fields_line_up_once_the_escapes_are_stripped() {
+        let strip = crate::tui::ansi::strip_ansi;
+        assert_eq!(strip(&field("Repo", 7, "r")), "Repo:   r");
+        assert_eq!(strip(&field("Branch", 7, &magenta("b"))), "Branch: b");
+    }
+
+    #[test]
+    fn every_style_closes_its_own_run() {
+        for s in [
+            title("x"),
+            heading("x"),
+            dim("x"),
+            green("x"),
+            cs_state("Shutdown"),
+        ] {
+            assert!(s.ends_with("\x1b[0m"), "unclosed: {s:?}");
+        }
     }
 
     /// A budget already spent must not spawn git at all — otherwise the "shared deadline" is only
