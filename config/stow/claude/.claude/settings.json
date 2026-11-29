@@ -22,7 +22,6 @@
     ],
     "defaultMode": "bypassPermissions"
   },
-  "skipDangerousModePermissionPrompt": true,
   "statusLine": {
     "type": "command",
     "command": "$HOME/.config/bn/repo/config/workflow/bin/claude-statusline.sh"
