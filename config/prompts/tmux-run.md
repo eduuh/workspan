@@ -210,11 +210,24 @@ a pager means busy: split a fresh pane off your own (`tmux split-window -d -t "$
 open a named window (`tmux new-window -d -t "<session>:" -n <name>` — keep the trailing colon) when
 a third pane would be too narrow to read. Say which you did and why.
 
-**If the command needs privilege, follow the current harness's secure prompting mechanism.**
-When secure askpass is available, run authorized commands with `sudo -A` through that harness.
-Otherwise hand the privileged command to the user in an interactive terminal. Never collect
-passwords yourself, bypass a denied request with another elevation mechanism, or retry a timed-out
-prompt unchanged.
+**If the command needs the user (sudo, a login, a confirmation — anything you would otherwise
+hand back as `! <command>`), open it beside you with `tmux-bang.sh`:**
+
+```bash
+~/.config/bn/repo/config/workflow/bin/tmux-bang.sh --wait 'sudo pacman -S --needed foo'
+```
+
+Run it with the harness's background execution and wait once. It splits your pane, runs the command
+in a real terminal under `script(1)`, prints `pane=`/`log=`/`exit=`, and with `--wait` exits with
+the command's code after showing the log tail. `--window NAME` opens a window instead. Tell the user
+which pane is waiting on them. Inside it, a plain `sudo` runs as `sudo -A` with `bn-askpass`, which
+reads the password from 1Password (`op read`, one system-auth approval per pane, valid 10 minutes
+idle and 12 hours at most). It falls back to a hidden tty prompt. The item is
+`op://Private/sudo-<hostname>/password` unless `~/.config/bn/sudo-op-ref` or `$BN_SUDO_OP_REF`
+names another. Without tmux the script exits 2: hand the command back as `! <command>`.
+
+Never collect passwords yourself, run `op read` on a secret, bypass a denied request with another
+elevation mechanism, or retry a timed-out prompt unchanged.
 
 **3. Send the command, saving its exit status.** `send-keys` gives you the transcript, not the
 status, so write it to a file:
