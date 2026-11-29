@@ -186,6 +186,9 @@ jobs:
       - name: Installer graphify
         run: bash scripts/check-install-graphify.sh
 
+      - name: Installer api-anything
+        run: bash scripts/check-install-api-anything.sh
+
       - name: Installer shell CLI defaults
         run: bash scripts/check-install-shell-clis.sh
 

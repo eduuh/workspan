@@ -9,6 +9,8 @@
 #            these companions; --shell-clis / BN_INSTALL_SHELL_CLIS=1 enables them in core mode.
 #   Full mode also installs graphify (via uv) and its Claude + Copilot skills. BN_SKIP_GRAPHIFY=1
 #            skips it.
+#   Full mode also connects api-anything (website reads over MCP) to every agent found, sharing
+#            off. BN_SKIP_API_ANYTHING=1 skips it.
 #   --force-home  replace real files that config/stow/ tracks (old copy kept as <file>.bak-<time>) and
 #            unmanaged skills workspan would otherwise skip (moved to ~/.cache/bn/skill-backups/).
 #            Also BN_FORCE_HOME=1. Without it, a real file you wrote is left alone.
@@ -837,6 +839,11 @@ install_upstream_skills
 # shellcheck source=scripts/install-graphify.sh
 source "$repo/scripts/install-graphify.sh"
 bn_install_graphify
+
+# api-anything MCP server + skill for every agent found (scripts/install-api-anything.sh).
+# shellcheck source=scripts/install-api-anything.sh
+source "$repo/scripts/install-api-anything.sh"
+bn_install_api_anything
 
 # One global instructions file for both harnesses: config/AGENTS.md, read through the repo anchor
 # so it follows the checkout workspan was installed from.
