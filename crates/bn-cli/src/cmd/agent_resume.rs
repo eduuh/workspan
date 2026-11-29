@@ -140,15 +140,139 @@ fn transcript_is_current(entry: &std::fs::DirEntry, since: Option<i64>) -> bool 
         .is_some_and(|age| age.as_secs() as i64 >= since)
 }
 
-pub(crate) fn claude_has_session(cwd: &str, session_id: &str) -> bool {
-    let Ok(home) = std::env::var("HOME") else {
-        return false;
-    };
-    std::path::Path::new(&home)
-        .join(".claude")
-        .join("projects")
-        .join(claude_project_dirname(cwd))
-        .join(format!("{session_id}.jsonl"))
-        .is_file()
+/// Whether a launch can resume the recorded Claude session `id` from `cwd`, adopting it from
+/// another directory first; says what happened when it isn't simply already there.
+pub(crate) fn ready_to_resume(cwd: &str, id: &str) -> bool {
+    match adopt_claude_session(cwd, id) {
+        Adopted::Present => true,
+        Adopted::Copied { from } => {
+            eprintln!(
+                "workspan agent launch: resuming session {id} recorded under {}",
+                from.display()
+            );
+            true
+        }
+        Adopted::Missing => {
+            eprintln!(
+                "workspan agent launch: recorded Claude session {id} has no transcript on this \
+                 machine; starting fresh"
+            );
+            false
+        }
+    }
 }
 
+/// What [`adopt_claude_session`] did with a recorded session id.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Adopted {
+    /// The transcript is already filed under this directory.
+    Present,
+    /// It was filed under another directory (`from`) and is now copied here.
+    Copied { from: std::path::PathBuf },
+    /// No transcript with that id exists anywhere.
+    Missing,
+}
+
+/// Make a recorded Claude session resumable from `cwd` (t84).
+///
+/// Claude files a transcript under the directory it ran in, and `--resume <id>` only looks there.
+/// A pool slot hands its directory to the next branch, so branch A's session stays under `_pool/2`
+/// while A itself is now checked out somewhere else — and resuming it there silently started
+/// fresh. The id comes from A's own launch record, so it identifies A's conversation whatever
+/// directory it was filed under: copy it here (the original is left in place). When the same id
+/// exists under several directories the most recently written copy wins.
+pub(crate) fn adopt_claude_session(cwd: &str, session_id: &str) -> Adopted {
+    let Ok(home) = std::env::var("HOME") else {
+        return Adopted::Missing;
+    };
+    adopt_claude_session_in(
+        &std::path::Path::new(&home).join(".claude").join("projects"),
+        cwd,
+        session_id,
+    )
+}
+
+pub(crate) fn adopt_claude_session_in(
+    projects: &std::path::Path,
+    cwd: &str,
+    session_id: &str,
+) -> Adopted {
+    let name = format!("{session_id}.jsonl");
+    if session_id.is_empty() || session_id.contains(['/', '\\']) || session_id.starts_with('.') {
+        return Adopted::Missing;
+    }
+    let here = projects.join(claude_project_dirname(cwd));
+    if here.join(&name).is_file() {
+        return Adopted::Present;
+    }
+    let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let newest = std::fs::read_dir(projects)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|dir| dir.path().join(&name))
+        .filter(|p| p.is_file())
+        .max_by_key(|p| modified(p));
+    let Some(source) = newest else {
+        return Adopted::Missing;
+    };
+    if std::fs::create_dir_all(&here).is_err() || std::fs::copy(&source, here.join(&name)).is_err()
+    {
+        return Adopted::Missing;
+    }
+    Adopted::Copied {
+        from: source.parent().map(std::path::Path::to_path_buf).unwrap_or_default(),
+    }
+}
+
+
+#[cfg(test)]
+mod adopt_tests {
+    use super::*;
+
+    fn write(path: &std::path::Path, body: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+
+    #[test]
+    fn branch_a_resumes_from_its_new_worktree_after_the_slot_was_reused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let projects = tmp.path();
+        let slot = "/w/repo/_pool/2";
+        // A ran in the slot; B took the slot over and has its own session there.
+        write(&projects.join(claude_project_dirname(slot)).join("a-sid.jsonl"), "A\n");
+        write(&projects.join(claude_project_dirname(slot)).join("b-sid.jsonl"), "B\n");
+        // A is now checked out in another slot and resumes by its recorded id.
+        let a_now = "/w/repo/_pool/3";
+        let got = adopt_claude_session_in(projects, a_now, "a-sid");
+        assert_eq!(
+            got,
+            Adopted::Copied {
+                from: projects.join(claude_project_dirname(slot))
+            }
+        );
+        let here = projects.join(claude_project_dirname(a_now));
+        assert_eq!(std::fs::read_to_string(here.join("a-sid.jsonl")).unwrap(), "A\n");
+        // Only A's conversation moved; B's never follows A, and the original stays.
+        assert!(!here.join("b-sid.jsonl").exists());
+        assert!(projects.join(claude_project_dirname(slot)).join("a-sid.jsonl").is_file());
+    }
+
+    #[test]
+    fn a_session_already_here_is_left_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let wt = "/w/repo/feature";
+        write(&tmp.path().join(claude_project_dirname(wt)).join("s.jsonl"), "x");
+        assert_eq!(adopt_claude_session_in(tmp.path(), wt, "s"), Adopted::Present);
+    }
+
+    #[test]
+    fn an_unknown_or_unsafe_id_is_missing_not_guessed() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(&tmp.path().join("-other").join("s.jsonl"), "x");
+        assert_eq!(adopt_claude_session_in(tmp.path(), "/w/x", "nope"), Adopted::Missing);
+        assert_eq!(adopt_claude_session_in(tmp.path(), "/w/x", "../s"), Adopted::Missing);
+        assert_eq!(adopt_claude_session_in(tmp.path(), "/w/x", ""), Adopted::Missing);
+    }
+}

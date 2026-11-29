@@ -585,17 +585,23 @@ pub fn agent_schedule_views(
     now: i64,
 ) -> Vec<AgentScheduleView> {
     let last_runs = crate::events::last_runs();
+    let enabled = crate::resolver::JobConfig::load().agents_enabled;
     catalog
         .iter()
         .filter(|agent| agent.is_cron() && !agent.is_specialist())
         .map(|agent| {
             let last = last_runs.get(&agent.name).cloned();
             let status = runs.iter().find(|run| run.job == agent.name);
-            let due = agent.due(last.as_ref(), now);
+            // An opt-in agent nobody switched on is refused by the scheduler, so it never runs:
+            // showing it as "due" forever read as a broken job (t91).
+            let on = agent.switched_on(&enabled);
+            let due = on && agent.due(last.as_ref(), now);
             let retry_at = agent
                 .retry_at(last.as_ref())
-                .filter(|retry_at| *retry_at > now);
-            let state = if due {
+                .filter(|retry_at| on && *retry_at > now);
+            let state = if !on {
+                "off"
+            } else if due {
                 "due"
             } else if retry_at.is_some() {
                 "retry"

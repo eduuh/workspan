@@ -21,7 +21,7 @@
 #
 #   scripts/check-file-size.sh --update
 1334	crates/bn-cli/src/cli.rs
-1347	crates/bn-cli/src/cmd/agent.rs
+1341	crates/bn-cli/src/cmd/agent.rs
 1074	crates/bn-cli/src/cmd/attn.rs
 1468	crates/bn-cli/src/cmd/dispatch.rs
 1240	crates/bn-cli/src/tat.rs
