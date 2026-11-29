@@ -394,7 +394,7 @@ required_cli_deps() {
 optional_cli_deps() {
   local scope="$1"
   if [ "$scope" = "full" ]; then
-    echo "gh az zsh lazygit nvim workiq zoxide bat eza delta"
+    echo "gh az zsh lazygit nvim workiq zoxide bat eza delta op"
   else
     echo "gh az"
   fi
