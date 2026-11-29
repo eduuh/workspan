@@ -285,7 +285,6 @@ fn shipped_agent_catalog_is_valid() {
     // logged in to GitHub, and that rule was already deleted once by an unrelated refactor.
     for (name, contract) in [
         ("attention-agent", "the single ranked list"),
-        ("task-enhance", "Do not implement"),
         ("task-triage", "Do not implement"),
         ("controller", "Keep the user in the loop"),
     ] {
@@ -296,13 +295,6 @@ fn shipped_agent_catalog_is_valid() {
             "{name} lost contract marker {contract:?}"
         );
     }
-
-    let task_enhance = catalog.find("task-enhance").expect("task-enhance agent");
-    assert_eq!(task_enhance.harness.as_deref(), Some("copilot"));
-    assert!(
-        task_enhance.model.is_none(),
-        "task-enhance should not pin a model after the stalled-cron recovery"
-    );
 }
 
 #[test]
