@@ -217,8 +217,9 @@ hand back as `! <command>`), open it beside you with `tmux-bang.sh`:**
 ~/.config/bn/repo/config/workflow/bin/tmux-bang.sh --wait 'sudo pacman -S --needed foo'
 ```
 
-Run it with the harness's background execution and wait once. It splits your pane, runs the command
-in a real terminal under `script(1)`, prints `pane=`/`log=`/`exit=`, and with `--wait` exits with
+Run it with the harness's background execution and wait once. It splits your pane, shows the command
+and runs it only after the user answers `y` (a refusal exits 125; never send that answer yourself),
+in a real terminal under `script(1)`. It prints `pane=`/`log=`/`exit=`, and with `--wait` exits with
 the command's code after showing the log tail. `--window NAME` opens a window instead. Tell the user
 which pane is waiting on them. Inside it, a plain `sudo` runs as `sudo -A` with `bn-askpass`, which
 reads the password from 1Password (`op read`, one system-auth approval per pane, valid 10 minutes

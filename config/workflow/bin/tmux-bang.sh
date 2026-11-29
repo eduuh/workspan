@@ -4,7 +4,8 @@
 #
 # Usage: tmux-bang.sh [--window NAME] [--wait] '<command>'
 #
-# The command runs with SUDO_ASKPASS=bn-askpass and a `sudo` shim that adds -A, so a plain
+# The pane shows the command (control characters made visible) and runs it only after the user
+# answers y; a refusal exits 125. A `sudo` shim adds -A with SUDO_ASKPASS=bn-askpass, so a plain
 # `sudo …` gets its password from 1Password (one approval per pane). Output is logged with
 # script(1) so the pane stays a real terminal. On success the pane closes; on failure it waits
 # for Enter so the user can read the error. The exit code is signalled on a tmux channel.
@@ -44,15 +45,21 @@ printf '%s\n' "$cmd" > "$dir/cmd"
 real_sudo=$(command -v sudo || echo /usr/bin/sudo)
 cat > "$dir/bin/sudo" <<SHIM
 #!/bin/sh
-exec "$real_sudo" -A "\$@"
+exec env SUDO_ASKPASS='$here/bn-askpass' "$real_sudo" -A "\$@"
 SHIM
 chmod +x "$dir/bin/sudo"
 
 cat > "$dir/run" <<RUN
 #!/bin/sh
-export SUDO_ASKPASS='$here/bn-askpass'
 export PATH='$dir/bin':"\$PATH"
-printf '\033[1m── agent asks you to run ──\033[0m\n%s\n\n' "\$(cat '$dir/cmd')"
+printf '\033[1m── agent asks you to run ──\033[0m\n'
+cat -v '$dir/cmd'
+printf '\nRun it? [y/N] '
+read -r answer
+case "\$answer" in
+  y|Y|yes) ;;
+  *) echo 125 > '$dir/exit'; tmux wait-for -S '$chan'; echo declined; exit 125 ;;
+esac
 if script --version >/dev/null 2>&1; then
   script -qefc "sh '$dir/cmd'" '$dir/log'
 else
