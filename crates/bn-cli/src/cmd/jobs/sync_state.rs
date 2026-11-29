@@ -41,7 +41,7 @@ fn sync_root(root: &Path) -> bool {
         Some(root),
         false,
     ) else {
-        return false;
+        return fail(root, "could not read the index");
     };
     if staged
         .split('\0')
@@ -65,7 +65,7 @@ fn sync_root(root: &Path) -> bool {
         Some(root),
         false,
     ) else {
-        return false;
+        return fail(root, "git status failed");
     };
     let paths: Vec<_> = status
         .split('\0')
@@ -87,8 +87,9 @@ fn sync_root(root: &Path) -> bool {
     if !paths.is_empty() {
         let mut add = vec!["add", "-A", "--"];
         add.extend(&paths);
-        if !crate::git::git_result(&add, Some(root)).0 {
-            return false;
+        let (ok, _, err) = crate::git::git_result(&add, Some(root));
+        if !ok {
+            return fail(root, &format!("git add failed: {err}"));
         }
         // --only excludes anything somebody else already staged, including historical notes.
         let mut commit = vec![
@@ -125,17 +126,31 @@ fn sync_root(root: &Path) -> bool {
         return true;
     }
     let Some((remote, _)) = upstream.split_once('/') else {
-        return false;
+        return fail(root, &format!("unexpected upstream '{upstream}'"));
     };
-    if !crate::git::git_result(&["fetch", "--quiet", remote], Some(root)).0 {
-        return false;
+    let (ok, _, err) = crate::git::git_result(&["fetch", "--quiet", remote], Some(root));
+    if !ok {
+        return fail(root, &format!("fetch {remote} failed: {err}"));
     }
     if !crate::git::git_result(&["rebase", &upstream], Some(root)).0 {
         let _ = crate::git::git_result(&["rebase", "--abort"], Some(root));
         native_job_line("sync-state: rebase failed; local commit retained", true);
         return false;
     }
-    crate::git::git_result(&["push", "-q"], Some(root)).0
+    let (ok, _, err) = crate::git::git_result(&["push", "-q"], Some(root));
+    if !ok {
+        return fail(root, &format!("push failed: {err}"));
+    }
+    true
+}
+
+/// Record why `root` didn't sync — a bare `false` left `workspan cron show` with no output (t90).
+fn fail(root: &Path, why: &str) -> bool {
+    native_job_line(
+        &format!("sync-state: {}: {}", root.display(), why.trim()),
+        true,
+    );
+    false
 }
 
 pub(crate) fn job_sync_state(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {

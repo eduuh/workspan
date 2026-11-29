@@ -97,7 +97,7 @@ pub(crate) fn job_build_main(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
     let (bare_dir, worktree_dir) = wt::layout(cfg);
     let bare = bare_dir.join(format!("{}.git", ctx.repo));
     if !crate::cmd::main_sync::sync_repo(&bare, &worktree_dir, &ctx.repo) {
-        eprintln!("build-main: could not bring {} up to date", ctx.repo);
+        crate::cmd::jobs::native_job_line(&format!("build-main: could not bring {} up to date", ctx.repo), true);
         return 1;
     }
     // Build in the main worktree the sync just fast-forwarded, never the main slot: the sync
@@ -105,24 +105,27 @@ pub(crate) fn job_build_main(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
     // commits behind main. Refuse rather than build anything but the remote tip.
     let dir = crate::main_slot::main_worktree(&worktree_dir, &ctx.repo);
     if !dir.is_dir() {
-        eprintln!("build-main: no main checkout for {} to build in", ctx.repo);
+        crate::cmd::jobs::native_job_line(&format!("build-main: no main checkout for {} to build in", ctx.repo), true);
         return 1;
     }
     let dir_s = dir.to_string_lossy().to_string();
     let head = crate::git::git_capture(&["-C", &dir_s, "rev-parse", "HEAD"], None, true);
     let tip = crate::cmd::main_sync::remote_tip_commit(&bare);
     if head.is_none() || head != tip {
-        eprintln!(
-            "build-main: {} is at {}, not the latest main ({}) — not building",
-            dir.display(),
-            head.as_deref().unwrap_or("?"),
-            tip.as_deref().unwrap_or("?")
+        crate::cmd::jobs::native_job_line(
+            &format!(
+                "build-main: {} is at {}, not the latest main ({}) — not building",
+                dir.display(),
+                head.as_deref().unwrap_or("?"),
+                tip.as_deref().unwrap_or("?")
+            ),
+            true,
         );
         return 1;
     }
     let prev = std::env::current_dir().ok();
     if std::env::set_current_dir(&dir).is_err() {
-        eprintln!("build-main: cannot enter {}", dir.display());
+        crate::cmd::jobs::native_job_line(&format!("build-main: cannot enter {}", dir.display()), true);
         return 1;
     }
     let mut code = crate::cmd::build::run_build_cmd(
@@ -146,6 +149,13 @@ pub(crate) fn job_build_main(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
     }
     if let Some(prev) = prev {
         let _ = std::env::set_current_dir(prev);
+    }
+    if code != 0 {
+        // The build's own error went to stderr, which the run record never sees (t90).
+        crate::cmd::jobs::native_job_line(
+            &format!("build-main: {} build exited {code} in {}", ctx.repo, dir.display()),
+            true,
+        );
     }
     code
 }
