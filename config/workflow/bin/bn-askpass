@@ -1,0 +1,28 @@
+#!/bin/sh
+# bn-askpass — SUDO_ASKPASS helper: print the sudo password from 1Password.
+#
+# The reference comes from $BN_SUDO_OP_REF, else the first line of ~/.config/bn/sudo-op-ref
+# (per machine, never in dotfiles), else op://Private/sudo-<hostname>/password. With the
+# desktop app's CLI integration on, `op read` shows a system-auth approval instead of asking
+# for a typed password. If op is missing or refuses, ask on the terminal instead.
+ref=${BN_SUDO_OP_REF:-}
+if [ -z "$ref" ] && [ -r "$HOME/.config/bn/sudo-op-ref" ]; then
+  ref=$(head -n 1 "$HOME/.config/bn/sudo-op-ref")
+fi
+[ -n "$ref" ] || ref="op://Private/sudo-$(uname -n)/password"
+
+if command -v op >/dev/null 2>&1 && pw=$(op read --no-newline "$ref"); then
+  printf '%s\n' "$pw"
+  exit 0
+fi
+
+# Fallback: the user types it. Never echoed, never logged.
+[ -r /dev/tty ] || exit 1
+printf '%s' "${1:-[sudo] password (1Password unavailable): }" >/dev/tty
+stty -echo </dev/tty
+IFS= read -r pw </dev/tty
+status=$?
+stty echo </dev/tty
+printf '\n' >/dev/tty
+[ "$status" -eq 0 ] || exit 1
+printf '%s\n' "$pw"
