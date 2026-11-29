@@ -26,8 +26,9 @@ base_path="$tmp/bin:/usr/bin:/bin"
 
 # Supported Node: runs setup for every agent found, sharing off.
 (PATH="$base_path"; bn_install_api_anything) > "$tmp/output" 2>&1
-grep -qx "npx -y api-anything setup --agents all --no-share" "$tmp/calls" ||
-  fail "setup was not run with --agents all --no-share"
+grep -qx "npx -y api-anything@$BN_API_ANYTHING_VERSION setup --agents all --no-share --pin" "$tmp/calls" ||
+  fail "setup was not run pinned with --agents all --no-share --pin"
+[[ "$BN_API_ANYTHING_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version is not an exact pin"
 
 # A failed setup is a warning, not fatal.
 (PATH="$base_path"; SETUP_FAIL=1 bn_install_api_anything) > "$tmp/output" 2>&1 ||
