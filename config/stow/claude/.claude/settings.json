@@ -20,7 +20,7 @@
       "Read(~/.config/gh/hosts.yml)",
       "Read(~/.ssh/id_*)"
     ],
-    "defaultMode": "bypassPermissions"
+    "defaultMode": "auto"
   },
   "statusLine": {
     "type": "command",
