@@ -140,6 +140,28 @@ fn transcript_is_current(entry: &std::fs::DirEntry, since: Option<i64>) -> bool 
         .is_some_and(|age| age.as_secs() as i64 >= since)
 }
 
+/// Whether a launch can resume the recorded Claude session `id` from `cwd`, adopting it from
+/// another directory first; says what happened when it isn't simply already there.
+pub(crate) fn ready_to_resume(cwd: &str, id: &str) -> bool {
+    match adopt_claude_session(cwd, id) {
+        Adopted::Present => true,
+        Adopted::Copied { from } => {
+            eprintln!(
+                "workspan agent launch: resuming session {id} recorded under {}",
+                from.display()
+            );
+            true
+        }
+        Adopted::Missing => {
+            eprintln!(
+                "workspan agent launch: recorded Claude session {id} has no transcript on this \
+                 machine; starting fresh"
+            );
+            false
+        }
+    }
+}
+
 /// What [`adopt_claude_session`] did with a recorded session id.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Adopted {

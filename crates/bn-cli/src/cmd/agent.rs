@@ -1187,22 +1187,7 @@ pub(crate) fn emit_agent_launch(
     // id this launch will genuinely run under. A recorded session filed under another directory
     // (the pool slot this branch used to live in) is copied here first, so it resumes (t84).
     if harness == Harness::Claude && !plan.fresh {
-        if let Some(id) = plan.resume_session.as_deref() {
-            match super::agent_resume::adopt_claude_session(&cwd, id) {
-                super::agent_resume::Adopted::Present => {}
-                super::agent_resume::Adopted::Copied { from } => eprintln!(
-                    "workspan agent launch: resuming session {id} recorded under {}",
-                    from.display()
-                ),
-                super::agent_resume::Adopted::Missing => {
-                    eprintln!(
-                        "workspan agent launch: recorded Claude session {id} has no transcript \
-                         on this machine; starting fresh"
-                    );
-                    plan.fresh = true;
-                }
-            }
-        }
+        plan.fresh = plan.resume_session.as_deref().is_some_and(|id| !super::agent_resume::ready_to_resume(&cwd, id));
     }
     let has_transcripts = harness == Harness::Claude && claude_has_transcripts(&cwd);
     let copilot_resume = (harness == Harness::Copilot)
