@@ -174,6 +174,15 @@ pub(crate) fn cmd_reap(cfg: &Config, all: bool, all_repos: bool, execute: bool) 
             println!("would reap {name} ({reason})");
         }
     }
+    // Branches left behind once their worktree is gone (t88): same merged-PR proof, same dry run.
+    if all || all_repos {
+        let (found, deleted) = sweep_stale_branches(&sweep_bares(&bare_dir, all_repos), execute);
+        if found > 0 && execute {
+            cprintln!("{GREEN}deleted {deleted}/{found} merged branch(es){NC}");
+        } else if found > 0 {
+            println!("{found} merged branch(es) — pass --yes to delete");
+        }
+    }
     if candidates == 0 {
         println!("nothing to reap (no done + safe worktree)");
     } else if execute {

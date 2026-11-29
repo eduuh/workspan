@@ -35,6 +35,7 @@ mod merge;
 mod reclaim;
 mod remote;
 mod review;
+mod stale_branches;
 mod window;
 
 pub(crate) use add::*;
@@ -47,6 +48,7 @@ pub(crate) use merge::*;
 pub(crate) use reclaim::*;
 pub(crate) use remote::*;
 pub(crate) use review::*;
+pub(crate) use stale_branches::*;
 pub(crate) use window::*;
 
 #[derive(Subcommand, Debug)]
