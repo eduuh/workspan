@@ -20,8 +20,9 @@
       "Read(~/.config/gh/hosts.yml)",
       "Read(~/.ssh/id_*)"
     ],
-    "defaultMode": "auto"
+    "defaultMode": "bypassPermissions"
   },
+  "skipDangerousModePermissionPrompt": true,
   "statusLine": {
     "type": "command",
     "command": "$HOME/.config/bn/repo/config/workflow/bin/claude-statusline.sh"
