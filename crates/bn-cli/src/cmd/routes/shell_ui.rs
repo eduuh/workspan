@@ -6,7 +6,13 @@ pub(super) fn route(cfg: &Config, action: CmdShellUi, json: bool) {
         CmdShellUi::TmuxStatus { path } => emit_tmux_status(cfg, path),
         CmdShellUi::TmuxPrune { force } => emit_tmux_prune(cfg, force, json),
         CmdShellUi::TmuxSnapshotFilter { path } => emit_snapshot_filter(cfg, &path),
-        CmdShellUi::TmuxGit { path, refresh } => emit_tmux_git(path, refresh),
+        CmdShellUi::TmuxGit { path, refresh } => {
+            let reexec = tmux_tools::git_seg::Reexec {
+                exe_stem: "workspan",
+                subcommand: &["tmux-git"],
+            };
+            tmux_tools::git_seg::emit(path, refresh, &reexec);
+        }
         CmdShellUi::TmuxAttnCount => emit_tmux_attn_count(),
         CmdShellUi::TmuxDoneBadge {
             window,
