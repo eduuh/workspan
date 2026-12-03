@@ -18,14 +18,14 @@
 //! During the migration [`backend`] lets `BN_PICKER` pick which frontend runs, so a native picker
 //! that misbehaves is one environment variable away from the fzf path it replaced.
 
-pub(crate) mod ansi;
+pub mod ansi;
 mod fuzzy;
 mod keys;
 mod model;
 mod render;
 mod term;
 
-pub(crate) use keys::Key;
+pub use keys::Key;
 
 use model::{State, Step};
 use std::time::Duration;
@@ -35,15 +35,15 @@ use std::time::Duration;
 const IDLE: Duration = Duration::from_millis(40);
 
 /// One row: what the user sees, what the matcher searches, and what the caller gets back.
-pub(crate) struct Item<T> {
-    pub(crate) display: String,
-    pub(crate) haystack: String,
-    pub(crate) key: T,
+pub struct Item<T> {
+    pub display: String,
+    pub haystack: String,
+    pub key: T,
 }
 
 impl<T> Item<T> {
     /// A row whose searchable text is its display text, minus any styling.
-    pub(crate) fn new(display: impl Into<String>, key: T) -> Self {
+    pub fn new(display: impl Into<String>, key: T) -> Self {
         let display = display.into();
         Self {
             haystack: ansi::strip_ansi(&display),
@@ -54,7 +54,7 @@ impl<T> Item<T> {
 
     /// Search different text than is displayed — e.g. match on a full `repo/branch` ref while the
     /// row shows a decorated, abbreviated form.
-    pub(crate) fn searchable(mut self, haystack: impl Into<String>) -> Self {
+    pub fn searchable(mut self, haystack: impl Into<String>) -> Self {
         self.haystack = haystack.into();
         self
     }
@@ -62,7 +62,7 @@ impl<T> Item<T> {
 
 /// Why rows are being (re)built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Reload {
+pub enum Reload {
     /// The first build, when the picker opens.
     Initial,
     /// After an action changed the world (fzf's `execute(...)+reload(...)`).
@@ -73,7 +73,7 @@ pub(crate) enum Reload {
 
 /// Where rows come from. `Lazy` is the native form of `--bind=start:reload(...)`: the picker paints
 /// its frame first and builds rows after, so the popup is on screen immediately.
-pub(crate) enum Rows<'a, T> {
+pub enum Rows<'a, T> {
     Ready(Vec<Item<T>>),
     Lazy(Box<dyn FnMut(Reload) -> Vec<Item<T>> + 'a>),
 }
@@ -93,12 +93,12 @@ impl<T> Rows<'_, T> {
 }
 
 /// What a binding sees when it fires.
-pub(crate) struct Ctx<'a, T> {
-    pub(crate) focused: Option<&'a T>,
+pub struct Ctx<'a, T> {
+    pub focused: Option<&'a T>,
 }
 
 /// What the picker does once a binding's closure returns.
-pub(crate) enum Action<'a> {
+pub enum Action<'a> {
     /// Nothing more (fzf's `execute-silent` with no reload).
     Stay,
     /// Rebuild the rows (fzf's `execute(...)+reload(...)`).
@@ -119,27 +119,27 @@ type Handler<'a, T> = Box<dyn FnMut(Ctx<'_, T>) -> Action<'a> + 'a>;
 type Previewer<'a, T> = Box<dyn FnMut(&T) -> String + 'a>;
 
 /// A key the caller handles itself.
-pub(crate) struct Binding<'a, T> {
-    pub(crate) key: Key,
+pub struct Binding<'a, T> {
+    pub key: Key,
     /// How it reads in the footer, e.g. `"ctrl-x: kill"`.
-    pub(crate) hint: &'static str,
-    pub(crate) run: Handler<'a, T>,
+    pub hint: &'static str,
+    pub run: Handler<'a, T>,
 }
 
 /// A configured picker, ready to [`run`].
-pub(crate) struct Picker<'a, T> {
-    pub(crate) header: String,
-    pub(crate) rows: Rows<'a, T>,
-    pub(crate) multi: bool,
-    pub(crate) preview: Option<Previewer<'a, T>>,
+pub struct Picker<'a, T> {
+    pub header: String,
+    pub rows: Rows<'a, T>,
+    pub multi: bool,
+    pub preview: Option<Previewer<'a, T>>,
     /// Share of the width for the preview pane; 0 for no pane.
-    pub(crate) preview_pct: u16,
-    pub(crate) bindings: Vec<Binding<'a, T>>,
+    pub preview_pct: u16,
+    pub bindings: Vec<Binding<'a, T>>,
 }
 
 impl<'a, T> Picker<'a, T> {
     /// A plain single-select list — the shape most callers want.
-    pub(crate) fn new(header: impl Into<String>, items: Vec<Item<T>>) -> Self {
+    pub fn new(header: impl Into<String>, items: Vec<Item<T>>) -> Self {
         Self {
             header: header.into(),
             rows: Rows::Ready(items),
@@ -150,18 +150,18 @@ impl<'a, T> Picker<'a, T> {
         }
     }
 
-    pub(crate) fn rows(mut self, rows: Rows<'a, T>) -> Self {
+    pub fn rows(mut self, rows: Rows<'a, T>) -> Self {
         self.rows = rows;
         self
     }
 
-    pub(crate) fn preview(mut self, pct: u16, f: impl FnMut(&T) -> String + 'a) -> Self {
+    pub fn preview(mut self, pct: u16, f: impl FnMut(&T) -> String + 'a) -> Self {
         self.preview = Some(Box::new(f));
         self.preview_pct = pct;
         self
     }
 
-    pub(crate) fn bind(
+    pub fn bind(
         mut self,
         key: Key,
         hint: &'static str,
@@ -178,7 +178,7 @@ impl<'a, T> Picker<'a, T> {
 
 /// How a picker session ended. The three fzf exit codes callers already branch on map onto the
 /// first three variants: a selection (0), a query nothing matched (1), and cancelled (130).
-pub(crate) enum Outcome<T> {
+pub enum Outcome<T> {
     Selected { items: Vec<T>, query: String },
     Query(String),
     Cancelled,
@@ -186,7 +186,7 @@ pub(crate) enum Outcome<T> {
 
 /// Which frontend draws the picker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Backend {
+pub enum Backend {
     /// Spawn fzf, as `workspan` has always done.
     Fzf,
     /// Draw it ourselves.
@@ -198,7 +198,7 @@ pub(crate) enum Backend {
 const DEFAULT_BACKEND: Backend = Backend::Fzf;
 
 /// Resolve `$BN_PICKER`.
-pub(crate) fn backend() -> Backend {
+pub fn backend() -> Backend {
     parse_backend(std::env::var("BN_PICKER").ok().as_deref())
 }
 
@@ -206,7 +206,7 @@ pub(crate) fn backend() -> Backend {
 ///
 /// An unrecognised value falls back to the default rather than failing: a typo in a shell profile
 /// must never be the reason the `C-o` popup stops opening.
-pub(crate) fn parse_backend(raw: Option<&str>) -> Backend {
+pub fn parse_backend(raw: Option<&str>) -> Backend {
     match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("native") => Backend::Native,
         Some("fzf") => Backend::Fzf,
@@ -216,7 +216,7 @@ pub(crate) fn parse_backend(raw: Option<&str>) -> Backend {
 
 /// Is there a terminal to draw on? Callers use this to choose their non-interactive degrade —
 /// printing the plain list — instead of silently doing nothing.
-pub(crate) fn interactive() -> bool {
+pub fn interactive() -> bool {
     term::available()
 }
 
@@ -224,7 +224,7 @@ pub(crate) fn interactive() -> bool {
 ///
 /// Returns [`Outcome::Cancelled`] without drawing anything when there is no tty, so a piped or
 /// scripted `workspan` never blocks waiting for keys that cannot arrive.
-pub(crate) fn run<T: Clone>(mut p: Picker<'_, T>) -> Outcome<T> {
+pub fn run<T: Clone>(mut p: Picker<'_, T>) -> Outcome<T> {
     if !term::available() {
         return Outcome::Cancelled;
     }

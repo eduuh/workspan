@@ -14,7 +14,7 @@
 //! itself.
 
 /// How many terminal columns `s` occupies, ignoring escape sequences.
-pub(crate) fn display_width(s: &str) -> usize {
+pub fn display_width(s: &str) -> usize {
     let mut cols = 0;
     let mut it = s.chars();
     while let Some(c) = it.next() {
@@ -28,7 +28,7 @@ pub(crate) fn display_width(s: &str) -> usize {
 }
 
 /// `s` with every escape sequence removed — what the fuzzy matcher should see.
-pub(crate) fn strip_ansi(s: &str) -> String {
+pub fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars();
     while let Some(c) = it.next() {
@@ -43,7 +43,7 @@ pub(crate) fn strip_ansi(s: &str) -> String {
 
 /// `s` cut to at most `cols` columns, never mid-escape. A cut that lands inside a styled run gets a
 /// trailing reset, so a truncated row can never bleed its colour into the rest of the frame.
-pub(crate) fn truncate_cols(s: &str, cols: usize) -> String {
+pub fn truncate_cols(s: &str, cols: usize) -> String {
     if display_width(s) <= cols {
         return s.to_string();
     }
@@ -73,7 +73,7 @@ pub(crate) fn truncate_cols(s: &str, cols: usize) -> String {
 }
 
 /// `s` truncated to `cols` and then padded with spaces to exactly `cols` columns.
-pub(crate) fn fit_cols(s: &str, cols: usize) -> String {
+pub fn fit_cols(s: &str, cols: usize) -> String {
     let mut out = truncate_cols(s, cols);
     let pad = cols.saturating_sub(display_width(&out));
     out.push_str(&" ".repeat(pad));

@@ -58,7 +58,7 @@ mod systemd;
 mod tat;
 mod timers;
 mod toast;
-mod tui;
+use tui_picker as tui;
 mod version;
 mod winsched;
 #[rustfmt::skip]

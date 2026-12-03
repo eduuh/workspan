@@ -1,0 +1,15 @@
+[package]
+name = "tui-picker"
+description = "A small fuzzy-finding list picker for the terminal (fzf-style), with typed rows and closure key bindings."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+crossterm.workspace = true
+nucleo-matcher.workspace = true
+

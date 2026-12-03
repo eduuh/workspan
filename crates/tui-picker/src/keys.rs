@@ -5,7 +5,7 @@
 
 /// A key the picker understands. Anything else is ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Key {
+pub enum Key {
     Enter,
     Esc,
     Tab,
@@ -22,7 +22,7 @@ pub(crate) enum Key {
 
 impl Key {
     /// How the key prints in a hint line (`ctrl-x`, `tab`, `↵`).
-    pub(crate) fn label(self) -> String {
+    pub fn label(self) -> String {
         match self {
             Key::Enter => "↵".to_string(),
             Key::Esc => "esc".to_string(),
@@ -45,7 +45,7 @@ impl Key {
 /// Raw mode clears `ISIG`, so `^C` arrives here as a key rather than a signal — it is mapped to
 /// [`Key::Ctrl`]`('c')` and the model turns it into a cancel, which is how the fzf exit code 130
 /// that callers already branch on is reproduced.
-pub(crate) fn from_crossterm(ev: crossterm::event::KeyEvent) -> Option<Key> {
+pub fn from_crossterm(ev: crossterm::event::KeyEvent) -> Option<Key> {
     use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
     // A terminal with kitty-protocol key reporting sends press *and* release; acting on both would
     // double every keystroke.
