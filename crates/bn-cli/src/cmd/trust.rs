@@ -1,44 +1,7 @@
 //! Harness folder-trust settings shared by agent launchers and `workspan trust-folder`.
 use crate::*;
 
-/// Apply harness folder trust for `path` (claude | copilot | both).
-/// Returns which harnesses were trusted; a missing config is not fatal.
-pub(crate) fn apply_folder_trust(path: &str, harness: &str) -> Vec<&'static str> {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let want = |h: &str| harness == "both" || harness == h;
-    let mut trusted: Vec<&'static str> = Vec::new();
-    if want("claude") {
-        let p = format!("{home}/.claude.json");
-        let cur = std::fs::read_to_string(&p).unwrap_or_default();
-        match bn_core::trust::claude_trust(&cur, path) {
-            Ok(new) => {
-                if new != cur {
-                    if let Err(e) = std::fs::write(&p, new) {
-                        eprintln!("workspan trust-folder: writing {p}: {e}");
-                    }
-                }
-                trusted.push("claude");
-            }
-            Err(e) => eprintln!("workspan trust-folder: {e}"),
-        }
-    }
-    if want("copilot") {
-        let p = format!("{home}/.copilot/config.json");
-        let cur = std::fs::read_to_string(&p).unwrap_or_default();
-        match bn_core::trust::copilot_trust(&cur, path) {
-            Ok((new, changed)) => {
-                if changed {
-                    if let Err(e) = std::fs::write(&p, new) {
-                        eprintln!("workspan trust-folder: writing {p}: {e}");
-                    }
-                }
-                trusted.push("copilot");
-            }
-            Err(e) => eprintln!("workspan trust-folder: {e}"),
-        }
-    }
-    trusted
-}
+pub(crate) use bn_core::trust::apply_folder_trust;
 
 pub(crate) fn emit_trust_folder(path: Option<String>, harness: &str, as_json: bool) {
     let path = path

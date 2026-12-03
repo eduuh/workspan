@@ -1,31 +1,9 @@
 //! Native cron-job implementations. The name → fn table lives in [`crate::cmd::job_registry`].
 use crate::*;
-use std::cell::RefCell;
 
-thread_local! {
-    static NATIVE_JOB_OUTPUT: RefCell<String> = const { RefCell::new(String::new()) };
-}
-
-pub(crate) fn reset_native_job_output() {
-    NATIVE_JOB_OUTPUT.with(|output| output.borrow_mut().clear());
-}
-
-pub(crate) fn take_native_job_output() -> String {
-    NATIVE_JOB_OUTPUT.with(|output| std::mem::take(&mut *output.borrow_mut()))
-}
-
-pub(crate) fn native_job_line(line: &str, error: bool) {
-    if error {
-        eprintln!("{line}");
-    } else {
-        println!("{line}");
-    }
-    NATIVE_JOB_OUTPUT.with(|output| {
-        let mut output = output.borrow_mut();
-        output.push_str(line);
-        output.push('\n');
-    });
-}
+pub(crate) use bn_core::job_output::{
+    native_job_line, reset_native_job_output, take_native_job_output,
+};
 
 /// Run one cadence tick: every job in `children`, in order, through the normal `workspan run` path.
 ///

@@ -57,7 +57,7 @@ mod review_pr;
 mod systemd;
 mod tat;
 mod timers;
-mod toast;
+use bn_core::notify::toast;
 use tui_picker as tui;
 mod version;
 mod winsched;
