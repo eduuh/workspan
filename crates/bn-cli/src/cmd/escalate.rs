@@ -80,7 +80,8 @@ pub(crate) fn message(due: &[Due], now: i64) -> (String, String) {
 pub(crate) fn token_from(raw: &str) -> Option<String> {
     let line = raw.lines().next()?.trim();
     let tok = line
-        .split(':')
+        .split([':', ',', ';'])
+        .map(str::trim)
         .find(|p| p.starts_with("tk_"))
         .unwrap_or(line);
     (!tok.is_empty()).then(|| tok.to_string())
@@ -173,6 +174,7 @@ mod tests {
     fn a_token_is_read_bare_or_from_the_provisioning_form() {
         assert_eq!(token_from("tk_abc\n").as_deref(), Some("tk_abc"));
         assert_eq!(token_from("n8n:tk_abc:label").as_deref(), Some("tk_abc"));
+        assert_eq!(token_from("n8n:tk_abc,admin:tk_def").as_deref(), Some("tk_abc"));
         assert_eq!(token_from("\n"), None);
         assert_eq!(token_from(""), None);
     }
