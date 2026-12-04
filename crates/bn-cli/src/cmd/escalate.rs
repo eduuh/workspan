@@ -74,19 +74,38 @@ pub(crate) fn message(due: &[Due], now: i64) -> (String, String) {
     (title, body)
 }
 
+/// The access token for a server that denies anonymous publishing: the first line of
+/// `~/.config/bn/ntfy-token`, machine-local and outside the synced config. Accepts a bare `tk_…`
+/// or ntfy's `user:tk_…[:label]` provisioning form. `None` when the file is absent or empty.
+pub(crate) fn token_from(raw: &str) -> Option<String> {
+    let line = raw.lines().next()?.trim();
+    let tok = line
+        .split(':')
+        .find(|p| p.starts_with("tk_"))
+        .unwrap_or(line);
+    (!tok.is_empty()).then(|| tok.to_string())
+}
+
+fn token() -> Option<String> {
+    let path = bn_core::resolver::config_dir().join("ntfy-token");
+    token_from(&std::fs::read_to_string(path).ok()?)
+}
+
 fn post(ntfy: &bn_core::notify::policy::Ntfy, title: &str, body: &str) -> bool {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(10)))
         .http_status_as_error(false)
         .build()
         .into();
-    agent
+    let mut req = agent
         .post(&format!("{}/{}", ntfy.server, ntfy.topic))
         .header("Title", title)
         .header("Priority", "high")
-        .header("Tags", "bell")
-        .send(body)
-        .is_ok_and(|r| r.status().is_success())
+        .header("Tags", "bell");
+    if let Some(tok) = token() {
+        req = req.header("Authorization", &format!("Bearer {tok}"));
+    }
+    req.send(body).is_ok_and(|r| r.status().is_success())
 }
 
 /// One escalation pass. Silent and best-effort: a failed push is retried on the next pass because
@@ -148,6 +167,14 @@ mod tests {
         let d = due(rows, 1000);
         let ids: Vec<&str> = d.iter().map(|x| x.window_id.as_str()).collect();
         assert_eq!(ids, vec!["@1", "@5"]);
+    }
+
+    #[test]
+    fn a_token_is_read_bare_or_from_the_provisioning_form() {
+        assert_eq!(token_from("tk_abc\n").as_deref(), Some("tk_abc"));
+        assert_eq!(token_from("n8n:tk_abc:label").as_deref(), Some("tk_abc"));
+        assert_eq!(token_from("\n"), None);
+        assert_eq!(token_from(""), None);
     }
 
     #[test]

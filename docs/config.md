@@ -126,6 +126,8 @@ What a machine should do less of. Usually set in that machine's own file.
 | `ntfy_topic` | none | Phone push for waits you are away from: an agent that has wanted you 10+ minutes while no tmux client has had a keypress for as long is sent (once per wait, batched) to this ntfy topic. Letters, digits, `_` and `-` only. Unset, nothing leaves the machine. The message names the windows (`session:index branch · state`). |
 | `ntfy_server` | `https://ntfy.sh` | The ntfy server for `ntfy_topic`; set it to a self-hosted one to keep window names off the public server. |
 
+A server that refuses anonymous publishing (`auth-default-access: deny-all`) needs an access token: put it in `~/.config/bn/ntfy-token` (mode 600), either the bare `tk_…` or ntfy's `user:tk_…[:label]` form. It is read only when a push is sent, and stays on this machine.
+
 ### `[staff]`
 
 | Key | Default | Meaning |
