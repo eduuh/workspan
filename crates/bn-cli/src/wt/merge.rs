@@ -259,7 +259,7 @@ pub(crate) enum Checks {
 
 /// Classify one rollup entry. Split out from the `gh` call so the state machine — which strings
 /// mean "still running", which mean "red" — is unit-testable without the network.
-fn classify_check(status: &str, conclusion: &str, state: &str) -> Checks {
+pub(crate) fn classify_check(status: &str, conclusion: &str, state: &str) -> Checks {
     let status = status.trim().to_ascii_uppercase();
     let conclusion = conclusion.trim().to_ascii_uppercase();
     let state = state.trim().to_ascii_uppercase();
@@ -334,7 +334,7 @@ pub(crate) fn pr_checks(slug: &str, selector: &str) -> Checks {
 
 /// Fold per-check verdicts into one: any red is red (report the worst), else any pending is
 /// pending, else green — and an empty rollup is [`Checks::None`].
-fn rollup_verdict(checks: impl Iterator<Item = Checks>) -> Checks {
+pub(crate) fn rollup_verdict(checks: impl Iterator<Item = Checks>) -> Checks {
     let mut seen = false;
     let mut pending = false;
     for c in checks {

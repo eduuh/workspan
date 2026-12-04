@@ -16,11 +16,12 @@ Segments collapse when they have nothing to say.
 | `tests FAIL 37` | A wrapped command exited nonzero; logs remain accessible with `B`. |
 | `build PASS` / `CANCEL` / `UNKNOWN` | Recorded success, signal cancellation, or a runner that disappeared before recording its outcome. |
 | `!N` / `?N` / `+N` | Other retained failures, unknown outcomes, or additional running commands in this worktree. |
+| `#45 ✓` / `✗` / `◌` / `merged` | The branch's PR and its CI: green, red, running, or merged. Cached under a minute old; click opens it. |
 | `⎇ <branch> ↑n ↓m ●k` | Git: branch, commits ahead `↑` / behind `↓`, dirty file count `●` (faint `●` when clean). |
 
 **Click targets.** The right-hand segments are clickable: tunnels opens `workspan machine tunnels`,
 the run summary opens the run picker (`B`), the git segment opens the branch diff (`e`), and the clock
-opens today's goals (`workspan daily`). Clicking a tab still switches to it.
+opens today's goals (`workspan daily`). The PR segment opens the PR in the browser. Clicking a tab still switches to it.
 
 **Second row (`b`).** Off by default. `prefix b` adds a row listing every window whose agent wants
 you (by `session:index` and name, with time in state), how many agents are working, and today's goal
