@@ -128,6 +128,7 @@ Config {
         cooldown_secs: 1800,
         daily_budget: 12,
         source_budget: 4,
+        ntfy: None,
     },
     tasks_provider: File,
     tasks_forge_url: "https://api.wira360.com/mcp",

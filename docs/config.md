@@ -123,6 +123,8 @@ What a machine should do less of. Usually set in that machine's own file.
 | `cooldown_mins` | `30` | How often a still-true condition may notify again. |
 | `daily_budget` | `12` | Notifications per day. |
 | `source_budget` | `4` | One source's share of the daily budget. |
+| `ntfy_topic` | none | Phone push for waits you are away from: an agent that has wanted you 10+ minutes while no tmux client has had a keypress for as long is sent (once per wait, batched) to this ntfy topic. Letters, digits, `_` and `-` only. Unset, nothing leaves the machine. The message names the windows (`session:index branch · state`). |
+| `ntfy_server` | `https://ntfy.sh` | The ntfy server for `ntfy_topic`; set it to a self-hosted one to keep window names off the public server. |
 
 ### `[staff]`
 
