@@ -25,7 +25,7 @@ use std::time::Duration;
 pub(crate) use bn_wt::wt::*;
 
 mod gate;
-mod merge;
+pub(crate) mod merge;
 mod review;
 
 pub(crate) use gate::*;

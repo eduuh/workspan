@@ -81,6 +81,25 @@ pub(crate) enum CmdShellUi {
     /// in-flight windows across every session (agent state / silence-watch), fleet health
     /// (`agent supervise`), and the workspan cross-branch summary. Waits for Enter before closing.
     TmuxCockpit,
+    /// The optional second status row (toggled by prefix b): windows whose agent wants a
+    /// human, a working count and today's goal progress, as one line of tmux markup.
+    TmuxRow,
+    /// The focused worktree's PR number and CI state for the status bar (`#45 ✓`), from a cache
+    /// a detached `--refresh` keeps under a minute old; never calls gh on the bar's own path.
+    TmuxPr {
+        /// The pane's current path.
+        path: String,
+        /// Fetch from gh and rewrite the cache (what the bar call spawns).
+        #[arg(long)]
+        refresh: bool,
+    },
+    /// Peek at an agent's screen and reply without leaving your window (prefix y; right-click a
+    /// second-row item). Defaults to the window prefix Tab would jump to.
+    TmuxPeek {
+        /// Window id (`@12`) to peek at.
+        #[arg(long)]
+        window: Option<String>,
+    },
     /// Curated keybinding cheat-sheet popup (bound to prefix ?; replaces
     /// workflow/bin/tmux-help.sh). The workflow bindings worth remembering, grouped. Waits for
     /// Enter before closing.

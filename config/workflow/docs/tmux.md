@@ -16,7 +16,29 @@ Segments collapse when they have nothing to say.
 | `tests FAIL 37` | A wrapped command exited nonzero; logs remain accessible with `B`. |
 | `build PASS` / `CANCEL` / `UNKNOWN` | Recorded success, signal cancellation, or a runner that disappeared before recording its outcome. |
 | `!N` / `?N` / `+N` | Other retained failures, unknown outcomes, or additional running commands in this worktree. |
+| `#45 ✓` / `✗` / `◌` / `merged` | The branch's PR and its CI: green, red, running, or merged. Cached under a minute old; click opens it. |
 | `⎇ <branch> ↑n ↓m ●k` | Git: branch, commits ahead `↑` / behind `↓`, dirty file count `●` (faint `●` when clean). |
+
+**Click targets.** The right-hand segments are clickable: tunnels opens `workspan machine tunnels`,
+the run summary opens the run picker (`B`), the git segment opens the branch diff (`e`), and the clock
+opens today's goals (`workspan daily`). The PR segment opens the PR in the browser. Clicking a tab still switches to it.
+
+**Second row (`b`).** Off by default. `prefix b` adds a row listing every window whose agent wants
+you (by `session:index` and name, with time in state), how many agents are working, and today's goal
+progress (`goals 2/5`). It is the cockpit (`S`) kept in view, and the choice survives a config reload.
+Click an agent item to switch to that window (in any session); right-click it to peek and reply.
+
+**Peek & reply (`y`).** A popup with the bottom of the agent's screen and one reply line. What you
+type is sent to that pane followed by Enter; Enter alone closes, `:j` jumps there. Without a target it
+peeks at the window `Tab` would jump to.
+
+**Pane borders.** On a split window each border shows its own pane's agent: state, time in that
+state, and (for Claude Code) the model and context use that `claude-statusline.sh` copies onto the
+pane.
+
+**Toasts.** When an agent turns waiting, blocked, failed, needs-decision or rate-limited in a window
+no client is looking at, every attached client gets a 4-second message naming the window. `prefix Tab`
+jumps there. `set -g @bn_toast off` silences them.
 
 **Window tabs.** The active window has a blue pill, inactive ones are dim. Each carries its workspan
 state and, independently, a short command-run badge:
@@ -32,7 +54,8 @@ state and, independently, a short command-run badge:
 | `` (dim) | agent **rate-limited** — paused on a usage cap; it resumes on its own. |
 | `◌` (dim) | agent **working**. |
 | `✓` (green) | agent **done** (or a watched build/test went quiet — see `m`). |
-| `RUN` / `PASS` / `FAIL` / `CANCEL` / `UNKNOWN` | Worktree-scoped command results, based on the runner rather than pane silence. |
+| `◑85%` (amber/red) | the agent's context is 80%+ / 90%+ full — compact or hand off. |
+| `RUN` / `FAIL` / `CANCEL` / `UNKNOWN` | Worktree-scoped command results, based on the runner rather than pane silence. A pass leaves the tab clean. |
 
 Agent/note badges and the window → worktree link (`@bn_repo`/`@bn_branch`) are refreshed by
 `workspan tmux reconcile`, which runs on every client attach and on the 5-minute cron. Window options do
@@ -254,6 +277,8 @@ The three jump keys differ by **scope**, not by mechanism:
 | `A` | New window on this worktree running `workspan agent launch` (Copilot): resumes the worktree's recorded session, else starts fresh. The tab tracks the agent's state through `@bn_agent`. |
 | `G` | The same with Claude (`workspan agent launch claude`). |
 | `S` | Cockpit popup: in-flight windows across sessions. |
+| `y` | Peek at the agent that needs you and reply without switching windows. |
+| `b` | Toggle the second status row: agents needing you, working count, today's goals. |
 | `j` | Jump picker — windows needing you over the `workspan next` queue. |
 | `Tab` | Jump straight to the top window needing you; repeat to cycle. |
 | `m` | Watch this window: badge it ✓ when it goes quiet. |

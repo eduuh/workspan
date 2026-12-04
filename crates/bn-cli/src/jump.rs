@@ -373,6 +373,17 @@ pub fn next() {
     }
 }
 
+/// The window [`next`] would switch to, without switching: the top-ranked window needing you.
+pub fn next_window_id() -> Option<String> {
+    use bn_core::clock::Clock;
+    let now = bn_core::clock::RealClock.now_epoch_secs();
+    let cur = tmux(&["display-message", "-p", "#{window_id}"]).unwrap_or_default();
+    window_rows(now, &cur)
+        .into_iter()
+        .next()
+        .map(|w| w.window_id)
+}
+
 /// Dispatch a hidden `--pick-stage` callback. `fields` are the focused row's hidden columns as
 /// fzf passed them: `[kind, target, title]`.
 pub fn stage(cfg: &Config, stage: JumpStage, fields: &[String]) {

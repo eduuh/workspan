@@ -155,7 +155,71 @@ pub(crate) fn set_tmux_agent(state: &str) {
                 .unwrap_or_default()
         };
         set_tmux_window_option("@bn_agent_since", &since);
+        // The same pair on the pane, for the split-window border: a window holding two agents
+        // has one tab badge but two borders, and each border should speak for its own pane.
+        set_tmux_pane_option("@bn_pane_agent", value);
+        set_tmux_pane_option("@bn_pane_agent_since", &since);
+        if is_alert_state(value) {
+            toast_if_unseen(value);
+        }
     }
+}
+
+/// The states that want a human. `working` and `done` are not alerts: the tab badge carries them.
+fn is_alert_state(state: &str) -> bool {
+    matches!(state, "waiting" | "needs-decision" | "blocked" | "failed" | "limited")
+}
+
+/// The toast text for an agent that just turned `state` in window `label`.
+fn toast_text(state: &str, label: &str) -> String {
+    let mark = match state {
+        "blocked" | "failed" => "✗",
+        _ => "●",
+    };
+    format!("{mark} {label}: agent {state} · prefix Tab to jump")
+}
+
+/// Flash a short message on every attached client's status line when an agent turns to an alert
+/// state in a window nobody is looking at. If the window is on screen the badge change is already
+/// in view, so a toast would only repeat it. `set -g @bn_toast off` turns toasts off.
+fn toast_if_unseen(state: &str) {
+    let Some(pane) = std::env::var_os("TMUX_PANE").and_then(|p| p.into_string().ok()) else {
+        return;
+    };
+    let show = |fmt: &str| {
+        crate::proc::tmux_raw(&["display-message", "-p", "-t", pane.as_str(), fmt])
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+    if show("#{@bn_toast}") == "off" || show("#{&&:#{window_active},#{session_attached}}") == "1" {
+        return;
+    }
+    let label = show(
+        "#{session_name}:#{window_index} #{?@window_label,#{@window_label},#{?@bn_branch,#{@bn_branch},#{window_name}}}",
+    );
+    let text = toast_text(state, &label);
+    let clients = crate::proc::tmux_raw(&["list-clients", "-F", "#{client_name}"]).unwrap_or_default();
+    for client in clients.lines().filter(|c| !c.is_empty()) {
+        // -l prints the text literally, so a window name holding `#{…}` is not expanded.
+        let _ = crate::proc::tmux_command(&["display-message", "-l", "-d", "4000", "-c", client])
+            .arg(&text)
+            .status();
+    }
+}
+
+
+/// `tmux set-option -p -t $TMUX_PANE <name> <value>` — a pane-scoped user option on the calling
+/// pane. Best-effort, like the window variant.
+fn set_tmux_pane_option(name: &str, value: &str) {
+    let Some(pane) = std::env::var_os("TMUX_PANE") else {
+        return;
+    };
+    let _ = crate::proc::tmux_command(&["set-option", "-p", "-t"])
+        .arg(pane)
+        .arg(name)
+        .arg(value)
+        .status();
 }
 
 /// The `@bn_agent` vocabulary, and the single place that decides what is a legal value.
@@ -211,5 +275,29 @@ pub(crate) fn read_tmux_window_option(name: &str) -> String {
     match cmd.output() {
         Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
         Err(_) => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod toast_tests {
+    use super::*;
+
+    #[test]
+    fn only_states_that_want_a_human_raise_a_toast() {
+        for s in ["waiting", "needs-decision", "blocked", "failed", "limited"] {
+            assert!(is_alert_state(s), "{s}");
+        }
+        for s in ["working", "done", ""] {
+            assert!(!is_alert_state(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn the_toast_names_the_window_and_how_to_get_there() {
+        assert_eq!(
+            toast_text("waiting", "work:3 feat-x"),
+            "● work:3 feat-x: agent waiting · prefix Tab to jump"
+        );
+        assert!(toast_text("failed", "w:1 x").starts_with('✗'));
     }
 }

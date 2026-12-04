@@ -21,6 +21,15 @@ pub(super) fn route(cfg: &Config, action: CmdShellUi, json: bool) {
             command,
         } => crate::cmd::tmux_done::emit(&window, status.as_deref(), exited, command),
         CmdShellUi::TmuxCockpit => emit_tmux_cockpit(cfg),
+        CmdShellUi::TmuxRow => crate::cmd::tmux_row::emit_tmux_row(cfg),
+        CmdShellUi::TmuxPr { path, refresh } => {
+            if refresh {
+                crate::cmd::tmux_pr::refresh_tmux_pr(&path)
+            } else {
+                crate::cmd::tmux_pr::emit_tmux_pr(&path)
+            }
+        }
+        CmdShellUi::TmuxPeek { window } => crate::cmd::tmux_peek::emit_tmux_peek(window),
         CmdShellUi::TmuxHelp => emit_tmux_help(),
         CmdShellUi::TmuxKeys { since } => crate::cmd::tmux_keys::emit_tmux_keys(since),
         CmdShellUi::Glyphs => emit_glyphs(),
