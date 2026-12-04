@@ -77,6 +77,12 @@ pub(crate) fn goals_segment(daily: &bn_core::daily::Daily) -> String {
 }
 
 pub(crate) fn emit_tmux_row(cfg: &Config) {
+    // Focus mode: the row is the one place that would keep listing what wants you, so it steps aside.
+    if crate::cmd::tmux_focus::is_focused() {
+        let left = crate::cmd::tmux_focus::minutes_left();
+        print!("#[fg={DIM}]◐ focus · {left}m left · prefix Z to end");
+        return;
+    }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)

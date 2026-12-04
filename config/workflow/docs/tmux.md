@@ -40,6 +40,10 @@ pane.
 is waiting) for Approve (sends Enter, the prompt's highlighted "Yes"), Reject / interrupt (sends Esc),
 Peek & reply, and Jump. Keys go to the pane whose own agent is waiting.
 
+**Focus mode (`Z`).** Pick 25, 50 or 90 minutes. Agent toasts are held back and counted, a `◐ 23m`
+countdown sits beside the clock, and the second row steps aside. When it ends (or `Z` again), one
+toast says how many alerts were held back and which agents need you now. Tab badges stay visible.
+
 **Toasts.** When an agent turns waiting, blocked, failed, needs-decision or rate-limited in a window
 no client is looking at, every attached client gets a 4-second message naming the window. `prefix Tab`
 jumps there. `set -g @bn_toast off` silences them.
@@ -281,6 +285,7 @@ The three jump keys differ by **scope**, not by mechanism:
 | `A` | New window on this worktree running `workspan agent launch` (Copilot): resumes the worktree's recorded session, else starts fresh. The tab tracks the agent's state through `@bn_agent`. |
 | `G` | The same with Claude (`workspan agent launch claude`). |
 | `S` | Cockpit popup: in-flight windows across sessions. |
+| `Z` | Focus mode: hold agent toasts back for 25/50/90 minutes; `Z` again ends it. |
 | `y` | Peek at the agent that needs you and reply without switching windows. |
 | `b` | Toggle the second status row: agents needing you, working count, today's goals. |
 | `j` | Jump picker — windows needing you over the `workspan next` queue. |

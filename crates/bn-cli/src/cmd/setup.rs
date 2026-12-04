@@ -195,6 +195,11 @@ fn toast_if_unseen(state: &str) {
     if show("#{@bn_toast}") == "off" || show("#{&&:#{window_active},#{session_attached}}") == "1" {
         return;
     }
+    // Focus mode (prefix Z) holds the toast back and counts it for the end-of-focus summary.
+    if crate::cmd::tmux_focus::is_focused() {
+        crate::cmd::tmux_focus::note_missed();
+        return;
+    }
     let label = show(
         "#{session_name}:#{window_index} #{?@window_label,#{@window_label},#{?@bn_branch,#{@bn_branch},#{window_name}}}",
     );

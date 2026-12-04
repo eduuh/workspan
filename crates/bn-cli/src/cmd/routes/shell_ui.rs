@@ -22,6 +22,11 @@ pub(super) fn route(cfg: &Config, action: CmdShellUi, json: bool) {
         } => crate::cmd::tmux_done::emit(&window, status.as_deref(), exited, command),
         CmdShellUi::TmuxCockpit => emit_tmux_cockpit(cfg),
         CmdShellUi::TmuxRow => crate::cmd::tmux_row::emit_tmux_row(cfg),
+        CmdShellUi::TmuxFocus {
+            action,
+            mins,
+            until,
+        } => crate::cmd::tmux_focus::emit_tmux_focus(&action, mins, until),
         CmdShellUi::TmuxPr { path, refresh } => {
             if refresh {
                 crate::cmd::tmux_pr::refresh_tmux_pr(&path)
