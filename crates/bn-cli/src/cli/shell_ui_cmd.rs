@@ -99,6 +99,9 @@ pub(crate) enum CmdShellUi {
         /// Window id (`@12`) to peek at.
         #[arg(long)]
         window: Option<String>,
+        /// Send this one key (Enter or Escape) to the agent's pane instead of opening the popup.
+        #[arg(long)]
+        key: Option<String>,
     },
     /// Curated keybinding cheat-sheet popup (bound to prefix ?; replaces
     /// workflow/bin/tmux-help.sh). The workflow bindings worth remembering, grouped. Waits for

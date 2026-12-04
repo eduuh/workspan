@@ -36,6 +36,10 @@ peeks at the window `Tab` would jump to.
 state, and (for Claude Code) the model and context use that `claude-statusline.sh` copies onto the
 pane.
 
+**One-click answers.** Right-click an agent that wants you (a second-row item, or a tab whose agent
+is waiting) for Approve (sends Enter, the prompt's highlighted "Yes"), Reject / interrupt (sends Esc),
+Peek & reply, and Jump. Keys go to the pane whose own agent is waiting.
+
 **Toasts.** When an agent turns waiting, blocked, failed, needs-decision or rate-limited in a window
 no client is looking at, every attached client gets a 4-second message naming the window. `prefix Tab`
 jumps there. `set -g @bn_toast off` silences them.
