@@ -25,6 +25,11 @@ opens today's goals (`workspan daily`). Clicking a tab still switches to it.
 **Second row (`b`).** Off by default. `prefix b` adds a row listing every window whose agent wants
 you (by `session:index` and name, with time in state), how many agents are working, and today's goal
 progress (`goals 2/5`). It is the cockpit (`S`) kept in view, and the choice survives a config reload.
+Click an agent item to switch to that window (in any session); right-click it to peek and reply.
+
+**Peek & reply (`y`).** A popup with the bottom of the agent's screen and one reply line. What you
+type is sent to that pane followed by Enter; Enter alone closes, `:j` jumps there. Without a target it
+peeks at the window `Tab` would jump to.
 
 **Pane borders.** On a split window each border shows its own pane's agent: state, time in that
 state, and (for Claude Code) the model and context use that `claude-statusline.sh` copies onto the
@@ -270,6 +275,7 @@ The three jump keys differ by **scope**, not by mechanism:
 | `A` | New window on this worktree running `workspan agent launch` (Copilot): resumes the worktree's recorded session, else starts fresh. The tab tracks the agent's state through `@bn_agent`. |
 | `G` | The same with Claude (`workspan agent launch claude`). |
 | `S` | Cockpit popup: in-flight windows across sessions. |
+| `y` | Peek at the agent that needs you and reply without switching windows. |
 | `b` | Toggle the second status row: agents needing you, working count, today's goals. |
 | `j` | Jump picker — windows needing you over the `workspan next` queue. |
 | `Tab` | Jump straight to the top window needing you; repeat to cycle. |

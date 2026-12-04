@@ -84,6 +84,13 @@ pub(crate) enum CmdShellUi {
     /// The optional second status row (toggled by prefix b): windows whose agent wants a
     /// human, a working count and today's goal progress, as one line of tmux markup.
     TmuxRow,
+    /// Peek at an agent's screen and reply without leaving your window (prefix y; right-click a
+    /// second-row item). Defaults to the window prefix Tab would jump to.
+    TmuxPeek {
+        /// Window id (`@12`) to peek at.
+        #[arg(long)]
+        window: Option<String>,
+    },
     /// Curated keybinding cheat-sheet popup (bound to prefix ?; replaces
     /// workflow/bin/tmux-help.sh). The workflow bindings worth remembering, grouped. Waits for
     /// Enter before closing.
