@@ -21,13 +21,7 @@ pub fn toast(class: Class, key: &str, source: &str, title: &str, body: &str) -> 
 
 /// [`toast`] for a notification a human explicitly asked for with a flag — see
 /// [`crate::notify::policy::Notification::user_requested`].
-pub fn toast_requested(
-    class: Class,
-    key: &str,
-    source: &str,
-    title: &str,
-    body: &str,
-) -> bool {
+pub fn toast_requested(class: Class, key: &str, source: &str, title: &str, body: &str) -> bool {
     let n = Notification::new(class, key, source, title, body).requested();
     deliver(&n, crate::util::now_epoch_secs()).sent()
 }

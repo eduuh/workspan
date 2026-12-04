@@ -114,7 +114,10 @@ pub fn rebuild_slot(repo: &str, slot: &Path) -> String {
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let Some(_warm) = slot.parent().and_then(crate::wt_pool::slot_lock::try_lock_warm) else {
+    let Some(_warm) = slot
+        .parent()
+        .and_then(crate::wt_pool::slot_lock::try_lock_warm)
+    else {
         return format!("{repo} slot {n}: a pool warm is running — it will build the slot");
     };
     match crate::wt_pool::warm::build_one_slot(repo, slot) {

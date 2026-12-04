@@ -565,7 +565,9 @@ pub fn create_remote_worktree(
     if let Some(existing) = existing_worktree_for(checked_out, worktree_dir, repo, &pr.branch) {
         cprintln!(
             "{YELLOW}PR #{} ({}) already has a worktree: {}{NC}",
-            pr.number, pr.branch, existing
+            pr.number,
+            pr.branch,
+            existing
         );
         println!("cd {existing}");
         return true;
@@ -656,7 +658,10 @@ mod worktree_porcelain_tests {
     #[test]
     fn only_the_slot_aware_listing_includes_pool_slots() {
         let bare = Path::new("/p/bare");
-        assert_eq!(worktree_paths_in(SAMPLE, bare), vec!["/p/worktree/atlas/main"]);
+        assert_eq!(
+            worktree_paths_in(SAMPLE, bare),
+            vec!["/p/worktree/atlas/main"]
+        );
         assert_eq!(
             worktree_and_slot_paths_in(SAMPLE, bare),
             vec!["/p/worktree/atlas/_pool/1", "/p/worktree/atlas/main"]

@@ -2,12 +2,14 @@
 
 use super::*;
 
-
 #[test]
 fn the_reclaim_command_reenters_this_binary_on_its_reclaim_half() {
     let cmd = reclaim_cmd(Path::new("/wt/bn/_pool/4"), false);
     assert!(cmd.contains("wt close --reclaim"), "{cmd}");
-    assert!(cmd.contains("'/wt/bn/_pool/4'"), "the path is quoted: {cmd}");
+    assert!(
+        cmd.contains("'/wt/bn/_pool/4'"),
+        "the path is quoted: {cmd}"
+    );
     assert!(
         !cmd.contains("--confirmed"),
         "an unconfirmed close must not authorise a discard later: {cmd}"

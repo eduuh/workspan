@@ -261,8 +261,7 @@ pub fn cmd_close(
             let root = target_root(&wt_path);
             let wins = tmux_windows_for(&root, &facts.branch);
             kill_tmux_windows_into(&wins, false, &fallback);
-            let (reclaimed, msg) =
-                reclaim::run_now(&repo, &label, &facts.branch, &root, confirmed);
+            let (reclaimed, msg) = reclaim::run_now(&repo, &label, &facts.branch, &root, confirmed);
             flash(&msg);
             if reclaimed && matches!(plan, ClosePlan::ReleaseSlot { .. }) {
                 flash(&reclaim::rebuild_slot(&repo, &root));

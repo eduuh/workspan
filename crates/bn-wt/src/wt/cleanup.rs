@@ -2,8 +2,8 @@
 //! top-level `workspan reset` / `workspan rename` flows. Moved verbatim from the former
 //! wt.rs god file (issue #351).
 
-use super::*;
 use super::local_commits::local_only_commits;
+use super::*;
 
 /// A best-effort desktop toast when a worktree is auto-reclaimed by a background sweep, so a tmux
 /// window disappearing is *explained* rather than mistaken for a killed process. No work is ever
@@ -712,5 +712,3 @@ mod tests {
         assert!(note_path.is_file());
     }
 }
-
-

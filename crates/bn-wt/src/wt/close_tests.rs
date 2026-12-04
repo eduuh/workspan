@@ -130,7 +130,13 @@ fn a_slot_with_a_live_agent_asks_even_when_clean() {
         ..facts()
     };
     assert!(
-        matches!(close_plan(&occupied), ClosePlan::Confirm { occupant: Some(_), .. }),
+        matches!(
+            close_plan(&occupied),
+            ClosePlan::Confirm {
+                occupant: Some(_),
+                ..
+            }
+        ),
         "closing over a live agent must prompt, never kill silently"
     );
     assert!(needs_confirm(&close_plan(&occupied)));
@@ -156,7 +162,10 @@ fn check_is_exactly_the_confirm_branch() {
         slot: Some(3),
         ..facts()
     };
-    let dirty = CloseFacts { dirty: 1, ..clean.clone() };
+    let dirty = CloseFacts {
+        dirty: 1,
+        ..clean.clone()
+    };
     assert!(!needs_confirm(&close_plan(&clean)));
     assert!(needs_confirm(&close_plan(&dirty)));
     assert!(!needs_confirm(&close_plan(&CloseFacts {

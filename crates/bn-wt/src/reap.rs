@@ -15,13 +15,13 @@
 //! harness/orchestrator command classifiers are unit-tested; only the actual `ps`/`lsof`/`tmux`
 //! spawns and signal sends touch the OS.
 
-use bn_core::signal::{process_exists, send_signal, signal_kill, signal_term};
 use crate::proc::{tmux_raw, tmux_run_try, warn_unreachable};
 use bn_core::agent::{AgentHealth, DEFAULT_IDLE_MINS, DEFAULT_STUCK_MINS};
 use bn_core::fleet_gc::{self, AgentObservation, Disposition, PrStatus, ReapPolicy};
 use bn_core::orchestrate::{classify as classify_pane, PaneObservation, PaneState};
 use bn_core::render::Envelope;
 use bn_core::resolver::Config;
+use bn_core::signal::{process_exists, send_signal, signal_kill, signal_term};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

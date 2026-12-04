@@ -120,9 +120,19 @@ fn clone_into(url: &str, name: Option<&str>, bare_dir: &Path, worktree_dir: &Pat
         (None, None) => cprintln!("{BLUE}Cloning {url} as bare repo...{NC}"),
         _ => cprintln!(
             "{BLUE}Cloning {url} as bare repo ({}{}{})...{NC}",
-            filter.as_deref().map(|f| format!("partial: {f}")).unwrap_or_default(),
-            if filter.is_some() && depth.is_some() { ", " } else { "" },
-            depth.as_deref().map(|d| format!("depth {d}")).unwrap_or_default(),
+            filter
+                .as_deref()
+                .map(|f| format!("partial: {f}"))
+                .unwrap_or_default(),
+            if filter.is_some() && depth.is_some() {
+                ", "
+            } else {
+                ""
+            },
+            depth
+                .as_deref()
+                .map(|d| format!("depth {d}"))
+                .unwrap_or_default(),
         ),
     }
     let dest = bare.to_string_lossy().to_string();
@@ -217,7 +227,12 @@ fn clone_with_retries(args: &[&str], bare: &Path) -> bool {
 /// per repo (dotfiles `PARTIAL_CLONE_FILTER`) for monorepos whose full history is too big to clone.
 /// `depth` (from `WT_CLONE_DEPTH`) makes it shallow as well, which also limits it to the default
 /// branch: a build machine that only ever builds main needs neither the history nor the branches.
-fn bare_clone_args(url: &str, dest: &str, filter: Option<&str>, depth: Option<&str>) -> Vec<String> {
+fn bare_clone_args(
+    url: &str,
+    dest: &str,
+    filter: Option<&str>,
+    depth: Option<&str>,
+) -> Vec<String> {
     let mut args = vec!["clone".to_string(), "--bare".to_string()];
     if let Some(f) = filter {
         args.push(format!("--filter={f}"));
@@ -649,15 +664,29 @@ mod partial_clone_tests {
         let src_s = src.to_string_lossy().to_string();
         assert!(run_git(&["init", "-q", "--initial-branch=main", &src_s]));
         assert!(run_git(&[
-            "-C", &src_s, "-c", "user.name=t", "-c", "user.email=t@t", "-c",
-            "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init",
+            "-C",
+            &src_s,
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
         ]));
         let cfg = bn_core::test_support::config(tmp.path());
 
         let first = clone_json(&cfg, &src_s, Some("demo")).expect("clone");
         assert_eq!(first["repo"], "demo");
         assert_eq!(first["default_branch"], "main");
-        assert_eq!((&first["created"], &first["flat"]), (&true.into(), &false.into()));
+        assert_eq!(
+            (&first["created"], &first["flat"]),
+            (&true.into(), &false.into())
+        );
         let main = tmp.path().join("worktree/demo/main");
         assert_eq!(first["worktree"], serde_json::json!(main.to_string_lossy()));
         assert!(main.is_dir());
@@ -666,8 +695,18 @@ mod partial_clone_tests {
             let err = clone_json(&cfg, &src_s, Some(bad)).unwrap_err();
             assert_eq!(err.0, "invalid", "{bad}");
         }
-        assert_eq!(clone_json(&cfg, "https://h.example/o/..", None).unwrap_err().0, "invalid");
-        assert_eq!(clone_json(&cfg, "https://h.example/o/.git", None).unwrap_err().0, "invalid");
+        assert_eq!(
+            clone_json(&cfg, "https://h.example/o/..", None)
+                .unwrap_err()
+                .0,
+            "invalid"
+        );
+        assert_eq!(
+            clone_json(&cfg, "https://h.example/o/.git", None)
+                .unwrap_err()
+                .0,
+            "invalid"
+        );
 
         let again = clone_json(&cfg, &src_s, Some("demo")).expect("already cloned");
         assert_eq!(again["created"], false);

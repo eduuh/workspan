@@ -58,7 +58,15 @@ fn unmerged_in_cherry(text: &str) -> usize {
 /// through the squash. Anything that fails falls back to the by-SHA count — never to zero.
 pub(super) fn local_only_commits(wt: &Path) -> usize {
     let wt = wt.to_string_lossy().to_string();
-    let by_sha = match git_out(&["-C", &wt, "rev-list", "--count", "HEAD", "--not", "--remotes"]) {
+    let by_sha = match git_out(&[
+        "-C",
+        &wt,
+        "rev-list",
+        "--count",
+        "HEAD",
+        "--not",
+        "--remotes",
+    ]) {
         Some(n) => n.trim().parse().unwrap_or(1),
         None => return 1,
     };

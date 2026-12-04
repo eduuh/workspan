@@ -190,4 +190,3 @@ pub fn remote_expr(sock: &Path, expr: &str, timeout: Duration) -> Result<String,
         .to_string();
     Err(RpcError::Failed(msg))
 }
-

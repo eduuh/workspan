@@ -28,7 +28,9 @@ fn git_capture(dir: &Path, args: &[&str]) -> Option<String> {
         .stderr(Stdio::null())
         .output()
         .ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Parsed `git status --porcelain=v2 --branch` state the segment needs.
@@ -159,7 +161,8 @@ pub fn themed(seg: &str, light: bool) -> String {
     if !light {
         return seg.to_string();
     }
-    SWAP.iter().fold(seg.to_string(), |s, (dark, day)| s.replace(dark, day))
+    SWAP.iter()
+        .fold(seg.to_string(), |s, (dark, day)| s.replace(dark, day))
 }
 
 /// Run `git status` for `dir` and render the segment; empty outside a git repo.
@@ -172,7 +175,15 @@ fn compute_git_seg(dir: &Path) -> String {
     // `git_capture` prepends stays valid. Cost: a stat-dirty-but-identical file keeps showing
     // in `dirty` until some other git command refreshes the index — a cosmetic overcount on a
     // counter that is only ever a count.
-    git_capture(dir, &["--no-optional-locks", "status", "--porcelain=v2", "--branch"])
+    git_capture(
+        dir,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v2",
+            "--branch",
+        ],
+    )
     .and_then(|status| {
         let seg = parse_git_status(&status);
         let rendered = render_git_seg(&seg)?;
@@ -219,7 +230,11 @@ fn link_branch(rendered: &str, url: &str) -> String {
     match rendered.split_once("\u{2387} ") {
         Some((head, tail)) => {
             let (name, rest) = tail.split_once(' ').unwrap_or((tail, ""));
-            let rest = if rest.is_empty() { String::new() } else { format!(" {rest}") };
+            let rest = if rest.is_empty() {
+                String::new()
+            } else {
+                format!(" {rest}")
+            };
             format!("{head}#[link={url}]\u{2387} {name}#[nolink]{rest}")
         }
         None => rendered.to_string(),
@@ -310,7 +325,10 @@ mod git_seg_cache_tests {
     fn cache_path_is_stable_per_dir_and_distinct_across_dirs() {
         let a = git_seg_cache_path(std::path::Path::new("/w/BigMono/_pool/2"));
         let b = git_seg_cache_path(std::path::Path::new("/w/BigMono/_pool/3"));
-        assert_eq!(a, git_seg_cache_path(std::path::Path::new("/w/BigMono/_pool/2")));
+        assert_eq!(
+            a,
+            git_seg_cache_path(std::path::Path::new("/w/BigMono/_pool/2"))
+        );
         assert_ne!(a, b);
         assert!(a.parent().is_some_and(|p| p.ends_with("bn-tmuxgit")));
     }
@@ -332,7 +350,10 @@ mod git_seg_cache_tests {
         let cache = tmp.path().join("seg");
         std::fs::write(cache.with_extension("lock"), "").unwrap();
         refresh_git_seg(tmp.path(), &cache);
-        assert!(!cache.exists(), "a held lock means another refresh is running");
+        assert!(
+            !cache.exists(),
+            "a held lock means another refresh is running"
+        );
     }
 }
 

@@ -57,8 +57,8 @@ pub fn get_worktree(
             .join(&ctx.repo)
             .join(wt::sanitize_branch(branch));
         let base = base.or(default.as_deref()).unwrap_or("main");
-        let created = crate::branch_fork::create_worktree(&ctx.bare, &path, branch, base)
-            .map_err(|e| {
+        let created =
+            crate::branch_fork::create_worktree(&ctx.bare, &path, branch, base).map_err(|e| {
                 (
                     "worktree_failed",
                     format!("could not create {}: {e}", path.display()),

@@ -25,5 +25,7 @@ pub fn set_resume_lookup(lookup: ResumeLookup) {
 
 /// The registered lookup's answer, or `None` when nothing is registered (tests, other binaries).
 pub fn worktree_resume(cfg: &Config, worktree: &Path, branch: &str) -> Option<WorktreeResume> {
-    RESUME_LOOKUP.get().and_then(|lookup| lookup(cfg, worktree, branch))
+    RESUME_LOOKUP
+        .get()
+        .and_then(|lookup| lookup(cfg, worktree, branch))
 }

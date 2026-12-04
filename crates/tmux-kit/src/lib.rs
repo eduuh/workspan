@@ -451,7 +451,6 @@ pub fn observe_presence(target: &str, now: i64) -> Presence {
     verdict
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

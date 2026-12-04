@@ -19,10 +19,7 @@ pub fn fail(msg: &str) -> ! {
 /// it prints `msg` to stderr. `command` is the envelope's command tag, `code` a stable error code.
 pub fn fail_json(json: bool, command: &str, code: &str, msg: &str) -> ! {
     if json {
-        println!(
-            "{}",
-            Envelope::failure(command, code, msg).to_json()
-        );
+        println!("{}", Envelope::failure(command, code, msg).to_json());
     } else {
         eprintln!("{msg}");
     }

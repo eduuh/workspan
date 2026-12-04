@@ -6,8 +6,8 @@ pub(crate) use bn_core::render::Envelope;
 pub(crate) use bn_core::resolver::{self, Config, Resolved};
 pub(crate) use bn_core::rollups;
 pub(crate) use bn_core::style;
-pub(crate) use bn_wt::{fail, fail_json, json_ok};
 use bn_wt::{agent_lease, gh, git, main_slot, origin_fetch, proc, reap, wt_pool};
+pub(crate) use bn_wt::{fail, fail_json, json_ok};
 pub(crate) use clap::{Parser, Subcommand};
 pub(crate) use clap_complete::Shell;
 
@@ -397,7 +397,6 @@ fn init_action_log(cfg: &Config, cli_verbose: bool) {
     }
 }
 
-
 // --- workspan task: the strong per-repo TODO.txt --------------------------------------------------
 
 // ---- workspan q — global capture inbox ----
@@ -413,7 +412,6 @@ fn init_action_log(cfg: &Config, cli_verbose: bool) {
 // --- workspan night — the nightly fleet planner ---------------------------------------------------
 
 // ---- the Chief of Staff (#257) -------------------------------------------------------------
-
 
 /// Exit status for a refusal that retrying cannot change.
 ///
@@ -436,7 +434,6 @@ pub(crate) fn refuse_json(json: bool, command: &str, code: &str, msg: &str) -> !
     }
     std::process::exit(EXIT_REFUSED);
 }
-
 
 #[cfg(test)]
 mod prompt_command_tests {

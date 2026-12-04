@@ -6,12 +6,7 @@ use super::*;
 
 /// `workspan wt open` — the prefix+o flow: resolve the current repo, pick or type a branch, ensure its
 /// worktree exists (creating from main if new), then open/select its tmux window. Session-per-repo.
-pub fn cmd_open(
-    cfg: &Config,
-    branch: Option<String>,
-    force_new: bool,
-    no_tmux: bool,
-) -> bool {
+pub fn cmd_open(cfg: &Config, branch: Option<String>, force_new: bool, no_tmux: bool) -> bool {
     let (bare_dir, worktree_dir) = layout(cfg);
     let bare = match resolve_bare_or_pick(&bare_dir) {
         Some(b) => b,
@@ -39,7 +34,10 @@ pub fn cmd_open(
             crate::wt_pool::DirectLease::Leased(slot) => slot,
             crate::wt_pool::DirectLease::Unavailable => return false,
             crate::wt_pool::DirectLease::MissingRepo => {
-                ceprintln!("{RED}No bare repo '{name}' under {}{NC}", bare_dir.display());
+                ceprintln!(
+                    "{RED}No bare repo '{name}' under {}{NC}",
+                    bare_dir.display()
+                );
                 return false;
             }
         }
@@ -187,11 +185,7 @@ pub enum WinAction {
 }
 
 /// Decide the window action from observed state. Pure.
-pub fn decide_window(
-    session_exists: bool,
-    window_exists: bool,
-    force_new: bool,
-) -> WinAction {
+pub fn decide_window(session_exists: bool, window_exists: bool, force_new: bool) -> WinAction {
     match (session_exists, window_exists, force_new) {
         (false, _, _) => WinAction::CreateSession,
         (true, false, _) => WinAction::NewWindow,
@@ -294,15 +288,7 @@ pub fn open_worktree_window_cmd(
     cmd: Option<&str>,
     prime_agent: bool,
 ) -> bool {
-    open_worktree_window_cmd_named(
-        repo,
-        branch,
-        branch,
-        wt_path,
-        force_new,
-        cmd,
-        prime_agent,
-    )
+    open_worktree_window_cmd_named(repo, branch, branch, wt_path, force_new, cmd, prime_agent)
 }
 
 /// Open a worktree using a readable window name while retaining the canonical repo/branch as
@@ -625,8 +611,13 @@ fn is_last_window_in_session(win: &str) -> bool {
     let Some(session) = tmux(&["display-message", "-p", "-t", win, "#{session_name}"]) else {
         return true;
     };
-    let Some(list) = tmux(&["list-windows", "-t", &format!("={session}"), "-F", "#{window_id}"])
-    else {
+    let Some(list) = tmux(&[
+        "list-windows",
+        "-t",
+        &format!("={session}"),
+        "-F",
+        "#{window_id}",
+    ]) else {
         return true;
     };
     list.lines().filter(|l| !l.trim().is_empty()).count() <= 1

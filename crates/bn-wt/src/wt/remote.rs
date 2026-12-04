@@ -491,7 +491,8 @@ pub fn prepare_remote_pr_branch(remote: &Remote, bare_s: &str, pr: &RemotePr) ->
     } else {
         ceprintln!(
             "{RED}remote PR: failed to fetch {} for PR #{}{NC}",
-            pr.branch, pr.number
+            pr.branch,
+            pr.number
         );
         false
     }
@@ -508,15 +509,19 @@ pub fn ado_creator(org_url: &str, repo_path: &str) -> Option<String> {
             return Some(c);
         }
     }
-    if let Ok(cache) = ADO_CREATOR_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+    if let Ok(cache) = ADO_CREATOR_CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
         if let Some(id) = cache.get(org_url).cloned() {
             return Some(id);
         }
     }
-    if let Some(cache) = read_ado_creator_cache()
-        .and_then(|cache| cache.get(org_url).cloned())
-    {
-        if let Ok(mut mem) = ADO_CREATOR_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+    if let Some(cache) = read_ado_creator_cache().and_then(|cache| cache.get(org_url).cloned()) {
+        if let Ok(mut mem) = ADO_CREATOR_CACHE
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+        {
             mem.insert(org_url.to_string(), cache.clone());
         }
         return Some(cache);
@@ -524,7 +529,10 @@ pub fn ado_creator(org_url: &str, repo_path: &str) -> Option<String> {
     let url = format!("{org_url}/_apis/connectionData?api-version=7.1-preview");
     let body = ado_rest_json(repo_path, &url)?;
     let id = parse_ado_creator(&body)?;
-    if let Ok(mut mem) = ADO_CREATOR_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+    if let Ok(mut mem) = ADO_CREATOR_CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
         mem.insert(org_url.to_string(), id.clone());
     }
     upsert_ado_creator_cache(org_url, &id);
@@ -538,7 +546,10 @@ fn ado_repo_path(t: AdoTarget<'_>) -> String {
 
 fn ado_gcm_token(repo_path: &str) -> Option<String> {
     static TOKEN_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-    if let Ok(cache) = TOKEN_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+    if let Ok(cache) = TOKEN_CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
         if let Some(token) = cache.get(repo_path).cloned() {
             return Some(token);
         }
@@ -557,7 +568,10 @@ fn ado_gcm_token(repo_path: &str) -> Option<String> {
         return None;
     }
     let token = parse_git_credential_fill(&String::from_utf8_lossy(&out.stdout))?;
-    if let Ok(mut cache) = TOKEN_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+    if let Ok(mut cache) = TOKEN_CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
         cache.insert(repo_path.to_string(), token.clone());
     }
     Some(token)
@@ -709,12 +723,7 @@ pub fn favourite_branch(remote: &Remote, branch: &str) -> bool {
 }
 
 /// Whether `branch` is already in the repo's ref favourites (so we don't POST a duplicate).
-pub fn ref_favourite_exists(
-    org_url: &str,
-    route: &str,
-    repo_id: &str,
-    branch: &str,
-) -> bool {
+pub fn ref_favourite_exists(org_url: &str, route: &str, repo_id: &str, branch: &str) -> bool {
     let out = Command::new("az")
         .args([
             "devops",
@@ -795,7 +804,10 @@ protocol=https\n\
 host=dev.azure.com\n\
 username=git\n\
 password=secret-token\n";
-        assert_eq!(parse_git_credential_fill(text), Some("secret-token".to_string()));
+        assert_eq!(
+            parse_git_credential_fill(text),
+            Some("secret-token".to_string())
+        );
     }
 
     #[test]

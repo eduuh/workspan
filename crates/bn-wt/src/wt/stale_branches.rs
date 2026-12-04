@@ -11,10 +11,7 @@ use super::*;
 /// Branches in `bare` that are safe to delete, each with the merged head that proves it. Skips the
 /// default branch, reserved names, and anything checked out in a worktree. `merged` maps a branch
 /// name to the head SHAs of its merged PRs.
-pub fn stale_branches(
-    bare: &Path,
-    merged: &HashMap<String, Vec<String>>,
-) -> Vec<(String, String)> {
+pub fn stale_branches(bare: &Path, merged: &HashMap<String, Vec<String>>) -> Vec<(String, String)> {
     let bare_s = bare.to_string_lossy();
     let default = git_out(&["--git-dir", &bare_s, "symbolic-ref", "--short", "HEAD"])
         .unwrap_or_else(|| "main".to_string());
@@ -41,7 +38,14 @@ pub fn stale_branches(
         let heads = merged.get(branch).map(Vec::as_slice).unwrap_or_default();
         let proof = heads.iter().find(|head| {
             head.as_str() == tip
-                || crate::git::git_ok(&["--git-dir", &bare_s, "merge-base", "--is-ancestor", tip, head])
+                || crate::git::git_ok(&[
+                    "--git-dir",
+                    &bare_s,
+                    "merge-base",
+                    "--is-ancestor",
+                    tip,
+                    head,
+                ])
         });
         if let Some(head) = proof {
             out.push((branch.to_string(), head.clone()));
@@ -132,7 +136,13 @@ pub fn sweep_stale_branches(bares: &[PathBuf], execute: bool) -> (u32, u32) {
             let short = &head[..head.len().min(10)];
             if !execute {
                 println!("would delete branch {repo}/{branch} (merged PR @ {short})");
-            } else if run_git(&["--git-dir", &bare.to_string_lossy(), "branch", "-D", &branch]) {
+            } else if run_git(&[
+                "--git-dir",
+                &bare.to_string_lossy(),
+                "branch",
+                "-D",
+                &branch,
+            ]) {
                 cprintln!("{GREEN}deleted branch {repo}/{branch} (merged PR @ {short}){NC}");
                 deleted += 1;
             } else {
@@ -171,9 +181,23 @@ mod tests {
     fn only_unheld_branches_whose_tip_shipped_are_stale() {
         let tmp = tempfile::tempdir().unwrap();
         let bare = tmp.path().join("r.git");
-        git(tmp.path(), &["init", "-q", "--bare", "--initial-branch=main", "r.git"]);
+        git(
+            tmp.path(),
+            &["init", "-q", "--bare", "--initial-branch=main", "r.git"],
+        );
         let main_wt = tmp.path().join("main");
-        git(&bare, &["worktree", "add", "-q", "--orphan", "-b", "main", main_wt.to_str().unwrap()]);
+        git(
+            &bare,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--orphan",
+                "-b",
+                "main",
+                main_wt.to_str().unwrap(),
+            ],
+        );
         commit(&main_wt, "root");
 
         let mk = |name: &str| {
@@ -194,7 +218,10 @@ mod tests {
         git(&main_wt, &["checkout", "-q", "main"]);
         let held = mk("held");
         let held_wt = tmp.path().join("held");
-        git(&bare, &["worktree", "add", "-q", held_wt.to_str().unwrap(), "held"]);
+        git(
+            &bare,
+            &["worktree", "add", "-q", held_wt.to_str().unwrap(), "held"],
+        );
         mk("no-pr");
 
         let merged: HashMap<String, Vec<String>> = [
@@ -211,7 +238,10 @@ mod tests {
         got.sort();
         assert_eq!(
             got,
-            vec![("behind".to_string(), behind_head), ("shipped".to_string(), shipped)]
+            vec![
+                ("behind".to_string(), behind_head),
+                ("shipped".to_string(), shipped)
+            ]
         );
     }
 

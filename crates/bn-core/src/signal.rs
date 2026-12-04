@@ -1,10 +1,6 @@
 //! Process signalling helpers (graceful TERM, then KILL) shared by the reaper, the controller
 //! lease check and the worktree pool.
 
-
-
-
-
 #[allow(
     unsafe_code,
     reason = "signal 0 is the portable non-Linux Unix process-existence probe"

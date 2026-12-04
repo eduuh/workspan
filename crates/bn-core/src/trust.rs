@@ -127,4 +127,3 @@ pub fn apply_folder_trust(path: &str, harness: &str) -> Vec<&'static str> {
     }
     trusted
 }
-
