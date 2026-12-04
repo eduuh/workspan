@@ -84,6 +84,7 @@ pub(crate) mod task_view;
 pub(crate) mod tmux_keys;
 pub(crate) mod tmux_reconcile;
 pub(crate) mod tmux_sessions;
+pub(crate) mod tmux_row;
 pub(crate) mod tmux_status;
 pub(crate) mod trust;
 pub(crate) mod user_cmd;

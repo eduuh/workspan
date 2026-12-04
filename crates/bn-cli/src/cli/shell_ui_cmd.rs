@@ -81,6 +81,9 @@ pub(crate) enum CmdShellUi {
     /// in-flight windows across every session (agent state / silence-watch), fleet health
     /// (`agent supervise`), and the workspan cross-branch summary. Waits for Enter before closing.
     TmuxCockpit,
+    /// The optional second status row (toggled by prefix b): windows whose agent wants a
+    /// human, a working count and today's goal progress, as one line of tmux markup.
+    TmuxRow,
     /// Curated keybinding cheat-sheet popup (bound to prefix ?; replaces
     /// workflow/bin/tmux-help.sh). The workflow bindings worth remembering, grouped. Waits for
     /// Enter before closing.

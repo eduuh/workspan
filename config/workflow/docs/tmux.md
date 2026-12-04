@@ -18,6 +18,22 @@ Segments collapse when they have nothing to say.
 | `!N` / `?N` / `+N` | Other retained failures, unknown outcomes, or additional running commands in this worktree. |
 | `⎇ <branch> ↑n ↓m ●k` | Git: branch, commits ahead `↑` / behind `↓`, dirty file count `●` (faint `●` when clean). |
 
+**Click targets.** The right-hand segments are clickable: tunnels opens `workspan machine tunnels`,
+the run summary opens the run picker (`B`), the git segment opens the branch diff (`e`), and the clock
+opens today's goals (`workspan daily`). Clicking a tab still switches to it.
+
+**Second row (`b`).** Off by default. `prefix b` adds a row listing every window whose agent wants
+you (by `session:index` and name, with time in state), how many agents are working, and today's goal
+progress (`goals 2/5`). It is the cockpit (`S`) kept in view, and the choice survives a config reload.
+
+**Pane borders.** On a split window each border shows its own pane's agent: state, time in that
+state, and (for Claude Code) the model and context use that `claude-statusline.sh` copies onto the
+pane.
+
+**Toasts.** When an agent turns waiting, blocked, failed, needs-decision or rate-limited in a window
+no client is looking at, every attached client gets a 4-second message naming the window. `prefix Tab`
+jumps there. `set -g @bn_toast off` silences them.
+
 **Window tabs.** The active window has a blue pill, inactive ones are dim. Each carries its workspan
 state and, independently, a short command-run badge:
 
@@ -254,6 +270,7 @@ The three jump keys differ by **scope**, not by mechanism:
 | `A` | New window on this worktree running `workspan agent launch` (Copilot): resumes the worktree's recorded session, else starts fresh. The tab tracks the agent's state through `@bn_agent`. |
 | `G` | The same with Claude (`workspan agent launch claude`). |
 | `S` | Cockpit popup: in-flight windows across sessions. |
+| `b` | Toggle the second status row: agents needing you, working count, today's goals. |
 | `j` | Jump picker — windows needing you over the `workspan next` queue. |
 | `Tab` | Jump straight to the top window needing you; repeat to cycle. |
 | `m` | Watch this window: badge it ✓ when it goes quiet. |

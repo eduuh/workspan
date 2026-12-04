@@ -208,29 +208,6 @@ fn toast_if_unseen(state: &str) {
     }
 }
 
-#[cfg(test)]
-mod toast_tests {
-    use super::*;
-
-    #[test]
-    fn only_states_that_want_a_human_raise_a_toast() {
-        for s in ["waiting", "needs-decision", "blocked", "failed", "limited"] {
-            assert!(is_alert_state(s), "{s}");
-        }
-        for s in ["working", "done", ""] {
-            assert!(!is_alert_state(s), "{s}");
-        }
-    }
-
-    #[test]
-    fn the_toast_names_the_window_and_how_to_get_there() {
-        assert_eq!(
-            toast_text("waiting", "work:3 feat-x"),
-            "● work:3 feat-x: agent waiting · prefix Tab to jump"
-        );
-        assert!(toast_text("failed", "w:1 x").starts_with('✗'));
-    }
-}
 
 /// `tmux set-option -p -t $TMUX_PANE <name> <value>` — a pane-scoped user option on the calling
 /// pane. Best-effort, like the window variant.
@@ -298,5 +275,29 @@ pub(crate) fn read_tmux_window_option(name: &str) -> String {
     match cmd.output() {
         Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
         Err(_) => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod toast_tests {
+    use super::*;
+
+    #[test]
+    fn only_states_that_want_a_human_raise_a_toast() {
+        for s in ["waiting", "needs-decision", "blocked", "failed", "limited"] {
+            assert!(is_alert_state(s), "{s}");
+        }
+        for s in ["working", "done", ""] {
+            assert!(!is_alert_state(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn the_toast_names_the_window_and_how_to_get_there() {
+        assert_eq!(
+            toast_text("waiting", "work:3 feat-x"),
+            "● work:3 feat-x: agent waiting · prefix Tab to jump"
+        );
+        assert!(toast_text("failed", "w:1 x").starts_with('✗'));
     }
 }
