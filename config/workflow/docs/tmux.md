@@ -48,7 +48,7 @@ state and, independently, a short command-run badge:
 | `` (dim) | agent **rate-limited** — paused on a usage cap; it resumes on its own. |
 | `◌` (dim) | agent **working**. |
 | `✓` (green) | agent **done** (or a watched build/test went quiet — see `m`). |
-| `RUN` / `PASS` / `FAIL` / `CANCEL` / `UNKNOWN` | Worktree-scoped command results, based on the runner rather than pane silence. |
+| `RUN` / `FAIL` / `CANCEL` / `UNKNOWN` | Worktree-scoped command results, based on the runner rather than pane silence. A pass leaves the tab clean. |
 
 Agent/note badges and the window → worktree link (`@bn_repo`/`@bn_branch`) are refreshed by
 `workspan tmux reconcile`, which runs on every client attach and on the 5-minute cron. Window options do

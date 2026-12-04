@@ -327,9 +327,9 @@ class TmuxTests(RunTestCase):
                            "-c", str(other), "sh").strip()
         self.tmux("refresh-client", "-S")
         self.wait_for(b"FAIL")
-        self.wait_for(b"PASS")
         self.assertIn("FAIL", self.inspect("--badge").stdout)
-        self.assertEqual(self.inspect("--badge", cwd=other).stdout, "PASS")
+        # A passing worktree's tab stays clean; its PASS shows only in the right-hand summary.
+        self.assertEqual(self.inspect("--badge", cwd=other).stdout, "")
         self.tmux("select-window", "-t", second)
         self.screen = b""
         self.tmux("refresh-client", "-S")
