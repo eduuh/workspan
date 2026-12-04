@@ -1,7 +1,6 @@
 use crate::*;
 
 pub(super) fn route(cfg: &Config, action: CmdReview, json: bool) {
-    let _timer = bn_core::log::enabled().then(bn_core::log::Timer::start);
     bn_core::log::action(
         "review",
         "route",
