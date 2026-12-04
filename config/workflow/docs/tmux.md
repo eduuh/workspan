@@ -53,6 +53,7 @@ state and, independently, a short command-run badge:
 | `` (dim) | agent **rate-limited** — paused on a usage cap; it resumes on its own. |
 | `◌` (dim) | agent **working**. |
 | `✓` (green) | agent **done** (or a watched build/test went quiet — see `m`). |
+| `◑85%` (amber/red) | the agent's context is 80%+ / 90%+ full — compact or hand off. |
 | `RUN` / `FAIL` / `CANCEL` / `UNKNOWN` | Worktree-scoped command results, based on the runner rather than pane silence. A pass leaves the tab clean. |
 
 Agent/note badges and the window → worktree link (`@bn_repo`/`@bn_branch`) are refreshed by
