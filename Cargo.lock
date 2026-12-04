@@ -193,18 +193,19 @@ version = "0.6.0"
 dependencies = [
  "bincode",
  "bn-core",
+ "bn-wt",
  "clap",
  "clap_complete",
- "crossterm",
  "dirs",
  "libc",
  "netstat2",
  "notify",
- "nucleo-matcher",
  "serde",
  "serde_json",
  "serde_yaml",
  "tempfile",
+ "tmux-tools",
+ "tui-picker",
  "ureq",
 ]
 
@@ -225,6 +226,7 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "tempfile",
+ "tmux-kit",
  "toml",
  "ureq",
 ]
@@ -252,6 +254,19 @@ dependencies = [
  "serde_yaml",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "bn-wt"
+version = "0.6.0"
+dependencies = [
+ "bn-core",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]
@@ -2332,6 +2347,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
+name = "tmux-kit"
+version = "0.6.0"
+
+[[package]]
+name = "tmux-tools"
+version = "0.6.0"
+dependencies = [
+ "tempfile",
+ "tmux-kit",
+]
+
+[[package]]
 name = "tokio"
 version = "1.52.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2513,6 +2540,14 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
+name = "tui-picker"
+version = "0.6.0"
+dependencies = [
+ "crossterm",
+ "nucleo-matcher",
+]
 
 [[package]]
 name = "unicode-ident"

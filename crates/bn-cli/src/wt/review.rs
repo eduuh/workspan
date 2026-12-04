@@ -744,22 +744,6 @@ pub(crate) fn set_review_sparse(bare_s: &str, branch: &str, wt_s: &str) -> bool 
     run_git(&["-C", wt_s, "checkout"])
 }
 
-/// Fetch a single branch into the bare repo's remote-tracking refs. `-c credential.useHttpPath`
-/// is passed inline (not written to config) because GCM needs the URL path to derive the ADO org
-/// — without it, dev.azure.com fetches fail with "Cannot determine the organization name".
-pub(crate) fn fetch_branch(bare_s: &str, branch: &str) -> bool {
-    let refspec = format!("refs/heads/{branch}:refs/remotes/origin/{branch}");
-    run_git(&[
-        "--git-dir",
-        bare_s,
-        "-c",
-        "credential.useHttpPath=true",
-        "fetch",
-        "origin",
-        &refspec,
-    ])
-}
-
 /// The worktree path a review for `<repo>`'s `branch` lives at under the active layout.
 pub(crate) fn review_worktree_path(cfg: &Config, repo: &str, branch: &str) -> PathBuf {
     let (_, worktree_dir) = layout(cfg);

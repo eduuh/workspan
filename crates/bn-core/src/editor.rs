@@ -15,7 +15,9 @@
 //! stale: liveness is one `connect()`, and a refused connect *is* the answer.
 
 use crate::hash::fnv1a64;
+use crate::runner::{CommandRunner, RealRunner};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The detached tmux session that holds parked editor panes. Leading `_` marks it as bn-internal
 /// so the pickers skip it (see `workspan tat`'s orphan rows and `choose-tree`'s filter).
@@ -113,4 +115,78 @@ pub fn socket_for(worktree: &Path) -> PathBuf {
 /// *the same bytes* the cold (`nvim -c`) path was given, so the two are provably the same input.
 pub fn spec_file_for(worktree: &Path) -> PathBuf {
     runtime_dir().join(format!("{}.land.json", worktree_key(worktree)))
+}
+
+/// Is this editor an nvim we can drive over a socket? Only nvim understands `--listen`, so a
+/// `$EDITOR` of anything else gets a plain pane and loses the RPC half rather than failing to start.
+pub fn is_nvim(editor_bin: &str) -> bool {
+    Path::new(editor_bin)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n == "nvim" || n == "nvim.appimage")
+}
+
+/// Is an nvim listening on this socket? A plain `connect()` — a syscall, not a subprocess — so
+/// `workspan edit where` and the picker's per-row badge stay cheap enough to call in a preview.
+pub fn nvim_alive(sock: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::net::UnixStream::connect(sock).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = sock;
+        false
+    }
+}
+
+#[derive(Debug)]
+pub enum RpcError {
+    /// Nothing is listening — no editor, or one that died without cleaning up.
+    NoEditor,
+    /// nvim is alive but did not answer inside the budget: almost always a modal prompt holding
+    /// the main loop.
+    Timeout(Duration),
+    /// nvim answered, but with an error (a Lua exception, a missing module).
+    Failed(String),
+}
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RpcError::NoEditor => write!(f, "no editor is listening"),
+            RpcError::Timeout(d) => write!(
+                f,
+                "editor did not answer within {}s — it is probably waiting on a prompt",
+                d.as_secs_f32()
+            ),
+            RpcError::Failed(m) => write!(f, "editor rejected the call: {m}"),
+        }
+    }
+}
+
+/// Evaluate a VimL expression in the editor at `sock` and return its printed result.
+pub fn remote_expr(sock: &Path, expr: &str, timeout: Duration) -> Result<String, RpcError> {
+    // A connect() first: it is a syscall rather than a process spawn, so the common "there is no
+    // editor" case costs nothing and never has to wait out the timeout.
+    if !nvim_alive(sock) {
+        return Err(RpcError::NoEditor);
+    }
+    let sock = sock.display().to_string();
+    let out =
+        RealRunner.run_with_timeout("nvim", &["--server", &sock, "--remote-expr", expr], timeout);
+    if out.success {
+        return Ok(out.stdout.trim().to_string());
+    }
+    // `run_bounded` marks a timeout by appending this to stderr after killing the process group.
+    if out.stderr.contains("command timed out after") {
+        return Err(RpcError::Timeout(timeout));
+    }
+    let msg = out
+        .stderr
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("no output")
+        .to_string();
+    Err(RpcError::Failed(msg))
 }

@@ -46,11 +46,7 @@ fn existing_checkout(bare: &str, branch: &str) -> Option<std::path::PathBuf> {
     None
 }
 
-pub(super) fn bare_git_args<'a>(bare: &'a str, tail: &[&'a str]) -> Vec<&'a str> {
-    let mut args = vec!["-c", "safe.bareRepository=all", "--git-dir", bare];
-    args.extend_from_slice(tail);
-    args
-}
+pub(super) use bn_wt::branch_fork::bare_git_args;
 
 /// Ensure the dispatch base exists as a current local worktree. Fetching and resolving happen
 /// against the bare clone so callers work identically from a repo worktree or the orchestrator.
