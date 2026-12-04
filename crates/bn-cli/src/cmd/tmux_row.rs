@@ -82,16 +82,33 @@ pub(crate) fn mesh_lines(mesh: &[(String, Option<Vec<serde_json::Value>>)]) -> S
         for a in agents.iter().flatten() {
             let state = a["state"].as_str().unwrap_or("");
             if alert_tag(state).is_some() {
-                let target = a["target"].as_str().unwrap_or("?");
-                out.push_str(&format!("{host}\t{target}\t{state}\n"));
+                // `target` is another machine's report: a tab or newline in it would forge a cache
+                // line (and with it a host), so control characters never reach the file.
+                let target = no_controls(a["target"].as_str().unwrap_or("?"));
+                out.push_str(&format!("{}\t{target}\t{state}\n", no_controls(host)));
             }
         }
     }
     out
 }
 
+fn no_controls(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// A host that may become a click target. The range name is pasted into a shell command
+/// (`workspan connect '<host>'`), so only ssh-alias characters pass, and it must fit tmux's
+/// 15-byte range name with the `h` prefix.
+pub(crate) fn clickable_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 14
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 /// The mesh part of the row from [`mesh_lines`]. An item is a `range=user|h<host>` click target
-/// (`workspan connect <host>`) when the host fits tmux's 15-byte range name.
+/// (`workspan connect <host>`) when [`clickable_host`] allows it.
 pub(crate) fn mesh_segment(lines: &str) -> String {
     let items: Vec<String> = lines
         .lines()
@@ -102,8 +119,9 @@ pub(crate) fn mesh_segment(lines: &str) -> String {
             };
             let (colour, tag) = alert_tag(state)?;
             let target = target.replace('#', "##");
-            let body = format!("#[fg={colour}]● {tag} #[fg={DIM}]{host}·#[default]{target}");
-            Some(if host.len() <= 14 {
+            let shown = host.replace('#', "##");
+            let body = format!("#[fg={colour}]● {tag} #[fg={DIM}]{shown}·#[default]{target}");
+            Some(if clickable_host(host) {
                 format!("#[range=user|h{host}]{body}#[norange]")
             } else {
                 body
@@ -223,6 +241,30 @@ mod tests {
         let seg = mesh_segment("a-very-long-hostname\tr:b\tblocked\n");
         assert!(!seg.contains("range=user"), "{seg}");
         assert!(seg.contains("blocked"), "{seg}");
+    }
+
+    #[test]
+    fn a_forged_line_in_a_remote_target_cannot_add_a_host() {
+        let mesh = vec![(
+            "devbox".to_string(),
+            Some(vec![serde_json::json!({
+                "target": "x\tblocked\nevil';rm -rf ~;'\tr:b",
+                "state": "waiting"
+            })]),
+        )];
+        let lines = mesh_lines(&mesh);
+        assert_eq!(lines.lines().count(), 1, "{lines:?}");
+        assert!(lines.starts_with("devbox\t"), "{lines:?}");
+    }
+
+    #[test]
+    fn only_plain_alias_hosts_are_clickable() {
+        assert!(clickable_host("devbox-2.lan"));
+        assert!(!clickable_host("x';rm -rf ~;'"));
+        assert!(!clickable_host("a#{b}"));
+        assert!(!clickable_host(""));
+        let seg = mesh_segment("a'b\tr:b\twaiting\n");
+        assert!(!seg.contains("range=user"), "{seg}");
     }
 
     #[test]
