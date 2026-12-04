@@ -27,6 +27,8 @@ opens today's goals (`workspan daily`). The PR segment opens the PR in the brows
 you (by `session:index` and name, with time in state), how many agents are working, and today's goal
 progress (`goals 2/5`). It is the cockpit (`S`) kept in view, and the choice survives a config reload.
 Click an agent item to switch to that window (in any session); right-click it to peek and reply.
+Agents waiting on your other mesh machines show too, as `● needs you devbox·api:fix-x`; clicking one
+runs `workspan connect <host>`. They come from a cache refreshed in the background about once a minute.
 
 **Peek & reply (`y`).** A popup with the bottom of the agent's screen and one reply line. What you
 type is sent to that pane followed by Enter; Enter alone closes, `:j` jumps there. Without a target it

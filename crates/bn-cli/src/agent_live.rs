@@ -626,7 +626,7 @@ fn fmt_tokens(n: i64) -> String {
 
 /// Each mesh machine's live agents, as its own `workspan agent live --json` reported them; `None` for a
 /// machine that did not answer.
-fn mesh_agents() -> Vec<(String, Option<Vec<serde_json::Value>>)> {
+pub(crate) fn mesh_agents() -> Vec<(String, Option<Vec<serde_json::Value>>)> {
     let hosts = crate::cmd::agent::mesh::tunnel_hosts();
     crate::cmd::agent::mesh::live_envelopes(&hosts)
         .into_iter()

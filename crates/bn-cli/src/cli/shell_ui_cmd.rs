@@ -83,7 +83,11 @@ pub(crate) enum CmdShellUi {
     TmuxCockpit,
     /// The optional second status row (toggled by prefix b): windows whose agent wants a
     /// human, a working count and today's goal progress, as one line of tmux markup.
-    TmuxRow,
+    TmuxRow {
+        /// Ask the mesh machines and rewrite the row's cache (what the row call spawns).
+        #[arg(long)]
+        refresh_mesh: bool,
+    },
     /// Focus mode (prefix Z): `start <mins>` holds agent toasts back and shows a countdown,
     /// `stop` ends it now, `end --until <epoch>` is the scheduled end. Ending toasts a summary.
     TmuxFocus {
