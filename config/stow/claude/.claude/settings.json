@@ -56,7 +56,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.bin/bn-capture-model.sh",
+            "command": "$HOME/.bin/workspan-capture-model.sh",
             "timeout": 5
           },
           {
