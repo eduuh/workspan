@@ -6,6 +6,8 @@ pub(crate) use bn_core::render::Envelope;
 pub(crate) use bn_core::resolver::{self, Config, Resolved};
 pub(crate) use bn_core::rollups;
 pub(crate) use bn_core::style;
+pub(crate) use bn_wt::{fail, fail_json, json_ok};
+use bn_wt::{agent_lease, gh, git, main_slot, origin_fetch, proc, reap, wt_pool};
 pub(crate) use clap::{Parser, Subcommand};
 pub(crate) use clap_complete::Shell;
 
@@ -29,7 +31,6 @@ macro_rules! ceprintln {
     };
 }
 
-mod agent_lease;
 mod agent_live;
 mod cli;
 #[rustfmt::skip]
@@ -39,18 +40,12 @@ mod cron_gen;
 mod cs;
 mod edit;
 mod event_loop;
-mod gh;
-mod git;
 mod harness_dispatch;
 mod identity;
 mod jump;
 mod launchd;
-mod main_slot;
 mod mcp;
-mod origin_fetch;
 mod picker;
-mod proc;
-mod reap;
 mod regroup;
 mod retry;
 mod review_pr;
@@ -63,8 +58,6 @@ mod version;
 mod winsched;
 #[rustfmt::skip]
 mod wt;
-mod wt_pool;
-mod wt_pool_refresh;
 
 // The clap command surface (the `Command` enum + every `*Cmd` subcommand enum) lives in `cli`;
 // glob-re-export it so `main()` and the `Cli` parser struct see the variants by bare name.
@@ -241,6 +234,7 @@ fn ensure_utf8_ctype() {
 
 fn main() {
     reset_sigpipe();
+    bn_wt::wt::set_resume_lookup(cmd::sessions::worktree_resume);
     ensure_utf8_ctype();
     let args = match regroup::plan(std::env::args_os().collect()) {
         regroup::Plan::Parse(args) => args,
@@ -403,12 +397,6 @@ fn init_action_log(cfg: &Config, cli_verbose: bool) {
     }
 }
 
-/// Print the success envelope for `tag`/`data` and return `true`, so list/report emitters can
-/// guard their JSON short-circuit as `if as_json && json_ok(tag, data) { return; }`.
-pub(crate) fn json_ok(tag: &str, data: serde_json::Value) -> bool {
-    println!("{}", Envelope::success(tag, data).to_json());
-    true
-}
 
 // --- workspan task: the strong per-repo TODO.txt --------------------------------------------------
 
@@ -426,11 +414,6 @@ pub(crate) fn json_ok(tag: &str, data: serde_json::Value) -> bool {
 
 // ---- the Chief of Staff (#257) -------------------------------------------------------------
 
-/// Print an error to stderr and exit 1. Returns `!` so it composes in match arms.
-pub(crate) fn fail(msg: &str) -> ! {
-    eprintln!("{msg}");
-    std::process::exit(1);
-}
 
 /// Exit status for a refusal that retrying cannot change.
 ///
@@ -454,20 +437,6 @@ pub(crate) fn refuse_json(json: bool, command: &str, code: &str, msg: &str) -> !
     std::process::exit(EXIT_REFUSED);
 }
 
-/// Like [`fail`], but honors `--json`: on `json` it emits the stable `{ok:false,error}` envelope to
-/// **stdout** (so a `--json` consumer never gets empty output — #452) before exiting 1; otherwise
-/// it prints `msg` to stderr. `command` is the envelope's command tag, `code` a stable error code.
-pub(crate) fn fail_json(json: bool, command: &str, code: &str, msg: &str) -> ! {
-    if json {
-        println!(
-            "{}",
-            bn_core::render::Envelope::failure(command, code, msg).to_json()
-        );
-    } else {
-        eprintln!("{msg}");
-    }
-    std::process::exit(1);
-}
 
 #[cfg(test)]
 mod prompt_command_tests {

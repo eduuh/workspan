@@ -193,6 +193,7 @@ version = "0.6.0"
 dependencies = [
  "bincode",
  "bn-core",
+ "bn-wt",
  "clap",
  "clap_complete",
  "dirs",
@@ -253,6 +254,19 @@ dependencies = [
  "serde_yaml",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "bn-wt"
+version = "0.6.0"
+dependencies = [
+ "bn-core",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]

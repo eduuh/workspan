@@ -440,13 +440,7 @@ pub(crate) fn resume_registered_session(
     }
 }
 
-/// A recorded harness session that a recreated window should come back running.
-pub(crate) struct WorktreeResume {
-    pub(crate) harness: String,
-    pub(crate) session_id: String,
-    /// The `workspan agent launch …` line for the window's pane.
-    pub(crate) command: String,
-}
+pub(crate) use bn_wt::wt::WorktreeResume;
 
 /// The resumable session recorded for `worktree` on `branch`, if there is one.
 ///
