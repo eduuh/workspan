@@ -157,8 +157,16 @@ pub(crate) fn emit_tmux_pr(path: &str) {
         let light = std::env::var("BN_TMUX_THEME").is_ok_and(|t| t == "light");
         print!("{}", render(&pr, light));
     }
+    refresh_if_stale(&cache, &["tmux-pr", "--refresh", path], &root);
+}
+
+/// When `cache` is older than [`FRESH_SECS`] and no refresh started in that time (its `.lock`),
+/// start `workspan <args>` detached in `cwd` to rewrite it. The bar's callers print what is cached
+/// and return; the refresh removes the lock when it is done. Shared with the second row's mesh
+/// segment.
+pub(crate) fn refresh_if_stale(cache: &Path, args: &[&str], cwd: &Path) {
     let fresh = Duration::from_secs(FRESH_SECS);
-    if age(&cache).is_some_and(|a| a < fresh) {
+    if age(cache).is_some_and(|a| a < fresh) {
         return;
     }
     let lock = cache.with_extension("lock");
@@ -169,8 +177,8 @@ pub(crate) fn emit_tmux_pr(path: &str) {
     let _ = std::fs::write(&lock, "");
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::process::Command::new(exe)
-            .args(["tmux-pr", "--refresh", path])
-            .current_dir(&root)
+            .args(args)
+            .current_dir(cwd)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

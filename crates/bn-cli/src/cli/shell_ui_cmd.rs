@@ -83,7 +83,22 @@ pub(crate) enum CmdShellUi {
     TmuxCockpit,
     /// The optional second status row (toggled by prefix b): windows whose agent wants a
     /// human, a working count and today's goal progress, as one line of tmux markup.
-    TmuxRow,
+    TmuxRow {
+        /// Ask the mesh machines and rewrite the row's cache (what the row call spawns).
+        #[arg(long)]
+        refresh_mesh: bool,
+    },
+    /// Focus mode (prefix Z): `start <mins>` holds agent toasts back and shows a countdown,
+    /// `stop` ends it now, `end --until <epoch>` is the scheduled end. Ending toasts a summary.
+    TmuxFocus {
+        /// start | stop | end
+        action: String,
+        /// Minutes, for `start` (default 25).
+        mins: Option<u64>,
+        /// The focus end this call was scheduled for (`end` only).
+        #[arg(long)]
+        until: Option<i64>,
+    },
     /// The focused worktree's PR number and CI state for the status bar (`#45 ✓`), from a cache
     /// a detached `--refresh` keeps under a minute old; never calls gh on the bar's own path.
     TmuxPr {
@@ -99,6 +114,9 @@ pub(crate) enum CmdShellUi {
         /// Window id (`@12`) to peek at.
         #[arg(long)]
         window: Option<String>,
+        /// Send this one key (Enter or Escape) to the agent's pane instead of opening the popup.
+        #[arg(long)]
+        key: Option<String>,
     },
     /// Curated keybinding cheat-sheet popup (bound to prefix ?; replaces
     /// workflow/bin/tmux-help.sh). The workflow bindings worth remembering, grouped. Waits for

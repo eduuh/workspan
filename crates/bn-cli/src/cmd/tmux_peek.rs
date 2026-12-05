@@ -6,6 +6,9 @@
 //! reads one line. A non-empty line is typed into that pane and followed by Enter; an empty line
 //! closes the popup and sends nothing. `:j` jumps to the window instead.
 //!
+//! `--key Enter|Escape` skips the popup and sends just that key: the status-bar menu's one-click
+//! Approve and Reject.
+//!
 //! Without `--window` it peeks at the window `prefix Tab` would jump to.
 use crate::*;
 
@@ -67,25 +70,50 @@ fn term_rows() -> usize {
         .unwrap_or(24)
 }
 
-pub(crate) fn emit_tmux_peek(window: Option<String>) {
-    let Some(wid) = window.or_else(crate::jump::next_window_id) else {
-        println!("✓ nothing needs you");
-        std::thread::sleep(std::time::Duration::from_millis(900));
-        return;
-    };
+/// The keys `--key` may send: the one-click answers from the status-bar menu. Enter takes the
+/// prompt's highlighted choice (Claude Code and Copilot highlight "Yes"); Escape rejects a
+/// permission prompt or interrupts a running turn.
+pub(crate) fn allowed_key(key: &str) -> bool {
+    matches!(key, "Enter" | "Escape")
+}
+
+/// The pane in `wid` to act on, per [`pick_pane`].
+fn target_pane(wid: &str) -> Option<String> {
     let rows = crate::proc::tmux_raw(&[
         "list-panes",
         "-t",
-        &wid,
+        wid,
         "-F",
         "#{pane_id}\t#{pane_active}\t#{@bn_pane_agent}",
     ])
     .unwrap_or_default();
-    let Some(pane) = pick_pane(&rows).map(str::to_string) else {
-        println!("window {wid} is gone");
-        std::thread::sleep(std::time::Duration::from_millis(900));
+    pick_pane(&rows).map(str::to_string)
+}
+
+pub(crate) fn emit_tmux_peek(window: Option<String>, key: Option<String>) {
+    let Some(wid) = window.or_else(crate::jump::next_window_id) else {
+        if key.is_none() {
+            println!("✓ nothing needs you");
+            std::thread::sleep(std::time::Duration::from_millis(900));
+        }
         return;
     };
+    let Some(pane) = target_pane(&wid) else {
+        if key.is_none() {
+            println!("window {wid} is gone");
+            std::thread::sleep(std::time::Duration::from_millis(900));
+        }
+        return;
+    };
+    // `--key`: no popup, just the one keypress (the status-bar menu's Approve / Reject).
+    if let Some(key) = key {
+        if allowed_key(&key) {
+            let _ = crate::proc::tmux_raw(&["send-keys", "-t", &pane, &key]);
+        } else {
+            eprintln!("tmux-peek: --key takes Enter or Escape, not {key:?}");
+        }
+        return;
+    }
     let head = crate::proc::tmux_raw(&[
         "display-message",
         "-p",
@@ -143,6 +171,12 @@ mod tests {
     fn the_pane_whose_agent_wants_you_beats_the_active_one() {
         let rows = "%1\t1\tworking\n%2\t0\twaiting\n";
         assert_eq!(pick_pane(rows), Some("%2"));
+    }
+
+    #[test]
+    fn only_the_two_answer_keys_may_be_sent() {
+        assert!(allowed_key("Enter") && allowed_key("Escape"));
+        assert!(!allowed_key("C-c") && !allowed_key("rm -rf"));
     }
 
     #[test]
