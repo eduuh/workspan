@@ -87,6 +87,11 @@ pub(crate) fn token_from(raw: &str) -> Option<String> {
     (!tok.is_empty()).then(|| tok.to_string())
 }
 
+/// Whether a token file is present and readable, for `workspan notify status`.
+pub(crate) fn has_token() -> bool {
+    token().is_some()
+}
+
 fn token() -> Option<String> {
     let path = bn_core::resolver::config_dir().join("ntfy-token");
     token_from(&std::fs::read_to_string(path).ok()?)

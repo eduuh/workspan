@@ -29,6 +29,11 @@ pub(crate) fn emit_notify_status(cfg: &Config, as_json: bool) {
             "held_by_reason": ledger.held_today,
             "sent_by_source": ledger.sent_by_source,
             "quiet": { "focus": quiet.focus, "protected_block": quiet.protected_block },
+            "phone": p.ntfy.as_ref().map(|n| serde_json::json!({
+                "server": n.server,
+                "topic": n.topic,
+                "token": crate::cmd::escalate::has_token(),
+            })),
             "cooldown": cooling
                 .iter()
                 .map(|(key, sent)| serde_json::json!({ "key": key, "quiet_for_secs": p.cooldown_secs - (now - sent) }))
@@ -57,6 +62,18 @@ pub(crate) fn emit_notify_status(cfg: &Config, as_json: bool) {
             ledger.sent_today,
             p.daily_budget
         );
+        // The away-from-tmux phone channel (`workspan watch` → ntfy), when one is configured.
+        if let Some(n) = &p.ntfy {
+            let token = if crate::cmd::escalate::has_token() {
+                "token ✓"
+            } else {
+                "no token (~/.config/bn/ntfy-token)"
+            };
+            println!(
+                "  phone: {}/{} · {token} · waits ignored 10m while away",
+                n.server, n.topic
+            );
+        }
     }
 
     let windows = [
