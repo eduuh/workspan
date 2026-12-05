@@ -16,7 +16,9 @@ description = "bn — wake reactor and sole owner of attention toasts: ONE batch
 # Merged-worktree reclamation runs on a schedule (`wt-cleanup`, below). It touches only a worktree
 # whose PR is confirmed MERGED, refuses a dirty conventional worktree, and handles a pool slot by
 # committing any uncommitted work onto its branch *before* returning it, so the reset has nothing
-# left to destroy. It still never evicts a working agent or a live pane.
+# left to destroy. It still never evicts a working agent or a live pane. The same pass, plus
+# `wt-prune` (lost registrations, stale pool leases), also runs as `idle-cleanup` on `tick-5m`
+# whenever tmux is quiet and load is low, so an idle machine is tidied well before the next slot.
 # The rest stays MANUAL — no cron — because it can kill or delete without a merged PR behind it:
 #   workspan run fleet-reap — GC orphaned agent process trees + dead tmux windows
 #   workspan tmux-prune   — remove tmux sessions that name no repository
@@ -47,7 +49,8 @@ job = "tick-5m"
 on_calendar = "*:0/5"
 persistent = true
 randomized_delay = "30s"
-description = "bn — 5-minute tick: coord-tick (due watchdogs), attention-sync (refresh the prefix-J attention cache), tmux-reconcile, tmux-keylog"
+network = true
+description = "bn — 5-minute tick: coord-tick (due watchdogs), attention-sync (refresh the prefix-J attention cache), tmux-reconcile, tmux-keylog, forge-agent, idle-cleanup (wt-cleanup + wt-prune when tmux is quiet and load is low, at most every 15m)"
 
 [[cron]]
 job = "tick-10m"

@@ -24,10 +24,15 @@ pub(crate) struct Due {
 /// Whether every client has been idle for [`IGNORED_SECS`] (or none is attached), from
 /// `list-clients -F '#{client_activity}'` rows.
 pub(crate) fn away(activity_rows: &str, now: i64) -> bool {
+    away_for(activity_rows, now, IGNORED_SECS)
+}
+
+/// [`away`] with the absence threshold as a parameter: every client idle for `secs`, or none.
+pub(crate) fn away_for(activity_rows: &str, now: i64, secs: i64) -> bool {
     activity_rows
         .lines()
         .filter_map(|l| l.trim().parse::<i64>().ok())
-        .all(|t| now - t >= IGNORED_SECS)
+        .all(|t| now - t >= secs)
 }
 
 /// Windows due a push from `window_id\tsession\tindex\tlabel\t@bn_agent\t@bn_agent_since\t@bn_escalated`.

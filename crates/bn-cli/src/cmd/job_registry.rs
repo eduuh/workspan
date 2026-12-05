@@ -14,6 +14,7 @@ pub(crate) type NativeJob = fn(&Config, Option<&Resolved>) -> i32;
 pub(crate) fn native_job(job: &str) -> Option<NativeJob> {
     match job {
         "wt-cleanup" => Some(job_wt_cleanup),
+        "idle-cleanup" => Some(crate::cmd::idle_cleanup::job_idle_cleanup),
         "fleet-reap" => Some(job_fleet_reap),
         "next-sweep" => Some(job_next_sweep),
         "attention-sync" => Some(job_attention_sync),
@@ -73,12 +74,16 @@ pub(crate) fn native_job(job: &str) -> Option<NativeJob> {
 ///
 /// `tmux-keylog` rides here because its window is set by tmux's `message-limit` (10000 rows, about
 /// 20 minutes of this machine's status polling): five minutes drains it well inside that.
+///
+/// `idle-cleanup` runs last: it is a no-op unless tmux is quiet and load is low, and when it does
+/// run it is the slow one (PR lookups across every repo).
 pub(crate) const TICK_5M: &[&str] = &[
     "coord-tick",
     "attention-sync",
     "tmux-reconcile",
     "tmux-keylog",
     "forge-agent",
+    "idle-cleanup",
 ];
 
 /// The `*:0/10` cadence cluster, in run order.
