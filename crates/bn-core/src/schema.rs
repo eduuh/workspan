@@ -128,6 +128,20 @@ pub const COMMANDS: &[CommandSchema] = &[
         ],
     },
     CommandSchema {
+        tag: "repos-grep",
+        invocation: "workspan --json repos grep <pattern>",
+        summary: "git grep across every repo's default-branch worktree",
+        fields: &[
+            "hits: array — one row per matching line, sorted by repo",
+            "hits[].repo: string — the repo name",
+            "hits[].path: string — path relative to the repo root",
+            "hits[].line: number — 1-based line number",
+            "hits[].text: string — the matching line, trimmed",
+            "hits[].file: string|null — absolute file path; null when searched in the bare clone",
+            "repos: number — repos searched",
+        ],
+    },
+    CommandSchema {
         tag: "repos-foreach",
         invocation: "workspan --json repos foreach <argv...>",
         summary: "one command's result in every repo (note: --json precedes `foreach`)",
