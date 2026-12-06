@@ -36,6 +36,7 @@
 - Edit skills at their workspan source, never generated copies. Run `workspan skills install` to overwrite stale Copilot and Claude copies; set `BN_MCP_SKILLS_DIR="$PWD/config/prompts"` for shipped worktree edits.
 - Retire what is unused: a skill with no use in 90 days and no workspan caller is a removal candidate. List it, never delete without asking.
 - Every skill description is "what it does. Use when ...". Write new ones that way.
+- A skill `.md` holds judgment only. Fixed command sequences, yes/no checks, polling loops, path or format computation and templated reports go in a script (`config/workflow/bin/`, `config/jobs/`) or a `workspan` subcommand, and the skill names that command. Before writing a mechanical step, look for an existing script; when editing a skill that spells one out, move it into code.
 
 ## Code-change handoff
 
