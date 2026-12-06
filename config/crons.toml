@@ -16,7 +16,9 @@ description = "bn — wake reactor and sole owner of attention toasts: ONE batch
 # Merged-worktree reclamation runs on a schedule (`wt-cleanup`, below). It touches only a worktree
 # whose PR is confirmed MERGED, refuses a dirty conventional worktree, and handles a pool slot by
 # committing any uncommitted work onto its branch *before* returning it, so the reset has nothing
-# left to destroy. It still never evicts a working agent or a live pane. The same pass, plus
+# left to destroy. It still never evicts a working agent or a live pane. The same pass also removes
+# the checkout of a branch worktree idle for two weeks (clean, nothing unpushed, nobody in it); the
+# branch is kept, so `wt add <branch>` restores it and nothing is lost. The same pass, plus
 # `wt-prune` (lost registrations, stale pool leases), also runs as `idle-cleanup` on `tick-5m`
 # whenever tmux is quiet and load is low, so an idle machine is tidied well before the next slot.
 # The rest stays MANUAL — no cron — because it can kill or delete without a merged PR behind it:
@@ -147,7 +149,7 @@ on_calendar = "*:5/30"
 persistent = true
 randomized_delay = "3m"
 network = true
-description = "bn — reclaim merged-PR worktrees across all repos: remove clean ones, rescue-commit then return merged pool slots, reap leaked pipeline scratch checkouts (wt-cleanup)"
+description = "bn — reclaim merged-PR worktrees across all repos: remove clean ones, rescue-commit then return merged pool slots, reap leaked pipeline scratch checkouts, remove checkouts idle 14d+ keeping their branch (wt-cleanup)"
 
 [[cron]]
 job = "pool-warm"
