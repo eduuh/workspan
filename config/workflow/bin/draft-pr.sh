@@ -24,6 +24,18 @@ case "$(git remote get-url origin 2>/dev/null)" in
 esac
 command -v gh >/dev/null || die "gh not installed"
 
+# commit-privacy, before anything can be pushed: the identity a new commit would get, and every
+# commit not yet on a remote.
+for who in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+  case "$(git var "$who")" in
+    *@users.noreply.github.com\>*) ;;
+    *) die "$who is not a GitHub noreply address — set it before publishing" ;;
+  esac
+done
+# shellcheck source=noreply-gate.sh
+. "$(dirname "$0")/noreply-gate.sh"
+noreply_gate || die "refusing to push"
+
 record() { workspan pr "$1" >/dev/null 2>&1 || say "warning: could not record $1 with workspan pr"; say "$1"; }
 
 if url=$(gh pr view "$branch" --json url -q .url 2>/dev/null) && [ -n "$url" ]; then
@@ -31,14 +43,6 @@ if url=$(gh pr view "$branch" --json url -q .url 2>/dev/null) && [ -n "$url" ]; 
   record "$url"
   exit 0
 fi
-
-# commit-privacy: never publish a commit under a private address.
-for who in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
-  case "$(git var "$who")" in
-    *@users.noreply.github.com\>*) ;;
-    *) die "$who is not a GitHub noreply address — set it before publishing" ;;
-  esac
-done
 
 git fetch -q origin "$base"
 if [ "$(git rev-list --count "origin/$base..HEAD")" -eq 0 ]; then

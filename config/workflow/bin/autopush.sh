@@ -29,6 +29,13 @@ case "$branch" in "${default:-main}" | main | master) exit 0 ;; esac
 
 log="${XDG_STATE_HOME:-$HOME/.local/state}/workspan/autopush.log"
 mkdir -p "$(dirname "$log")"
+# commit-privacy: never auto-publish a commit carrying a non-noreply address (GitHub origins).
+# shellcheck source=noreply-gate.sh
+. "$(dirname "$0")/noreply-gate.sh"
+if ! why=$(noreply_gate 2>&1); then
+  printf '%s SKIP %s %s: %s\n' "$(date -Is)" "$PWD" "$branch" "$why" >>"$log"
+  exit 0
+fi
 (
   if out=$(git push -q 2>&1); then
     printf '%s ok   %s %s\n' "$(date -Is)" "$PWD" "$branch"
