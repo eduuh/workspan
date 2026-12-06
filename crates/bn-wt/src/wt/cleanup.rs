@@ -133,6 +133,8 @@ pub fn cmd_reap(cfg: &Config, all: bool, all_repos: bool, execute: bool) -> bool
     // treats as "can't tell" and covers with its grace window.
     let cwds = crate::reap::process_cwds();
     let (mut reaped, mut candidates) = (0u32, 0u32);
+    // What this pass actually removed, for the one attention summary at the end.
+    let mut removed_names: Vec<String> = Vec::new();
     for wt_path in paths {
         if !wt_path.is_dir() {
             continue;
@@ -148,6 +150,9 @@ pub fn cmd_reap(cfg: &Config, all: bool, all_repos: bool, execute: bool) -> bool
             if let Some(removed) = reap_scratch(&wt_path, &name, &cwds, execute) {
                 candidates += 1;
                 reaped += u32::from(removed);
+                if removed {
+                    removed_names.push(format!("{name} (leaked scratch)"));
+                }
             }
             continue;
         }
@@ -156,6 +161,9 @@ pub fn cmd_reap(cfg: &Config, all: bool, all_repos: bool, execute: bool) -> bool
             if let Some(removed) = reap_idle(&wt_path, &name, &cwds, execute) {
                 candidates += 1;
                 reaped += u32::from(removed);
+                if removed {
+                    removed_names.push(format!("{name} (idle 2w+, branch kept)"));
+                }
             }
             continue;
         };
@@ -165,6 +173,7 @@ pub fn cmd_reap(cfg: &Config, all: bool, all_repos: bool, execute: bool) -> bool
                 cprintln!("{GREEN}reaped {name} ({reason}){NC}");
                 announce_reap(&name, &reason);
                 reaped += 1;
+                removed_names.push(format!("{name} ({reason})"));
             } else {
                 // Say which gate refused. "removal failed" sent people to `--force`, which is the
                 // one thing that must not happen here: the usual cause is a dirty tree, and the
@@ -189,6 +198,7 @@ pub fn cmd_reap(cfg: &Config, all: bool, all_repos: bool, execute: bool) -> bool
             println!("{found} merged branch(es) — pass --yes to delete");
         }
     }
+    attn_reap_summary(&removed_names);
     if candidates == 0 {
         println!("nothing to reap (no done + safe worktree)");
     } else if execute {
@@ -197,6 +207,26 @@ pub fn cmd_reap(cfg: &Config, all: bool, all_repos: bool, execute: bool) -> bool
         println!("{candidates} reapable — pass --yes to reap");
     }
     true
+}
+
+/// One `info` attention item per sweep that removed something, listing only what it removed — so a
+/// worktree that vanished overnight is explained on the board. Nothing reaped, nothing raised.
+fn attn_reap_summary(removed: &[String]) {
+    if removed.is_empty() {
+        return;
+    }
+    let title = format!("wt reap: reclaimed {} worktree(s)", removed.len());
+    let detail = removed.join("\n");
+    let _ = bn_core::attention::add_new(
+        &bn_core::attention::NewAttn {
+            source: "wt-reap",
+            title: &title,
+            severity: "info",
+            detail: Some(&detail),
+            ..Default::default()
+        },
+        &today(),
+    );
 }
 
 /// Seconds since `path` was last modified, or `0` when that can't be read. Zero reads as brand new
