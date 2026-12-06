@@ -31,4 +31,8 @@ pub(crate) enum PlanCmd {
     Status,
     /// Promote a draft relative path or session id to plans/active.md.
     Promote { draft: String },
+    /// Print the active plan's first unchecked `## Steps` checkbox (`n/total text`), or `done`.
+    Next,
+    /// Tick step N of the active plan's `## Steps` checklist (as numbered by `plan next`).
+    Check { n: usize },
 }
