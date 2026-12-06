@@ -6,11 +6,11 @@ keywords: [start-session, status review, task, entire, start, begin, session, ki
 arguments:
   - { name: focus, description: Optional area to focus this session on, required: false }
 ---
-1. Run `workspan discover` with the requested focus ({{focus}}), then inspect
-   `git status --short --branch` and `workspan task --repo . --json`.
-2. Read the assigned task's context at the path printed by `workspan task doc <id>`.
-   Do not claim or create a task merely to orient. For an existing plan, use
-   `workspan plan status` and read the reported active file.
+1. Run `~/.config/bn/repo/config/workflow/bin/orient.sh "{{focus}}"`. It prints `workspan discover`
+   for the focus, git status, how far behind the base the branch is, the governing task's context
+   document, this repo's open tasks, and the active plan's next step. Read it; do not claim or
+   create a task merely to orient.
+2. If the branch is behind and you are about to edit it, run `workspan wt base-check --update`.
 3. Use the resumed conversation or Entire's captured session history for prior reasoning.
    Do not reconstruct a parallel session log. If needed history is unavailable, state the gap.
 4. Summarize the goal, blockers, and first concrete action in 1-2 lines. Prioritize the supplied
