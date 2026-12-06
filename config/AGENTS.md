@@ -53,6 +53,10 @@
 - Every commit is pushed. The `autopush.sh` PostToolUse hook pushes after each `git commit` on a
   tracked feature branch (never the default branch, never forced); failures go to
   `~/.local/state/workspan/autopush.log`. Turn it off for a session with `BN_AUTOPUSH_OFF=1`.
+- A merge cleans up after itself. The `merge-cleanup.sh` PostToolUse hook runs `workspan wt cleanup`
+  after a `gh pr merge` whose PR is now merged. From inside a pool slot that closes the agent's
+  window and returns the slot from a temp dir, with the outcome on `workspan attn`; expect your
+  session to end. Log: `~/.local/state/workspan/merge-cleanup.log`; off with `BN_MERGE_CLEANUP_OFF=1`.
 
 ## Git
 
