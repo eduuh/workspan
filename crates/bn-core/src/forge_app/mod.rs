@@ -127,6 +127,35 @@ fn write_token_at(path: &Path, key: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// A pasted key with what terminals and copy buttons add around it removed: bracketed-paste
+/// markers and other control characters, surrounding quotes or backticks, a `Bearer ` prefix.
+pub fn normalize_pasted_key(raw: &str) -> String {
+    let k = raw
+        .replace("\u{1b}[200~", "")
+        .replace("\u{1b}[201~", "")
+        .replace(|c: char| c.is_control(), "");
+    let k = k
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\'' || c == '`')
+        .trim();
+    let k = k.strip_prefix("Bearer ").unwrap_or(k).trim();
+    k.to_string()
+}
+
+/// Why `key` is not a Forge key, without repeating any of it: safe to print.
+pub fn key_rejection(key: &str) -> &'static str {
+    let k = key.trim();
+    if k.is_empty() {
+        "nothing was pasted"
+    } else if !k.starts_with("fam_") {
+        "it does not start with fam_ (copy the agent key itself, not its name or id)"
+    } else if k.chars().any(char::is_whitespace) {
+        "it contains spaces or line breaks"
+    } else {
+        "it is too short"
+    }
+}
+
 /// `true` when `key` looks like a Forge family API key (`fam_…`). A shape check for friendlier
 /// errors, not validation: the server is the authority.
 pub fn looks_like_key(key: &str) -> bool {
@@ -137,6 +166,26 @@ pub fn looks_like_key(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pasted_keys_lose_terminal_and_copy_noise() {
+        for raw in [
+            "fam_abcdef123",
+            "  fam_abcdef123\n",
+            "\u{1b}[200~fam_abcdef123\u{1b}[201~",
+            "\"fam_abcdef123\"",
+            "`fam_abcdef123`",
+            "Bearer fam_abcdef123",
+            "fam_abcdef123\r\n",
+        ] {
+            let k = normalize_pasted_key(raw);
+            assert_eq!(k, "fam_abcdef123", "{raw:?}");
+            assert!(looks_like_key(&k));
+        }
+        assert_eq!(key_rejection(""), "nothing was pasted");
+        assert!(key_rejection("sk_live_x").contains("fam_"));
+        assert!(!key_rejection("sk_live_secret").contains("secret"));
+    }
 
     #[test]
     fn token_file_is_written_private_and_read_back_trimmed() {

@@ -163,8 +163,12 @@ pub(crate) fn api_origin(forge_url: &str) -> String {
 }
 
 fn save_key(key: &str) -> Result<std::path::PathBuf, String> {
+    let key = &forge_app::normalize_pasted_key(key);
     if !forge_app::looks_like_key(key) {
-        return Err("that is not a Forge family key (expected fam_...); nothing was saved".into());
+        return Err(format!(
+            "that is not a Forge family key: {}; nothing was saved",
+            forge_app::key_rejection(key)
+        ));
     }
     forge_app::write_token(key).map_err(|e| format!("could not save the Forge key: {e}"))
 }
