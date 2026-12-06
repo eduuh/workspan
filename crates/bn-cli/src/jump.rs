@@ -264,7 +264,8 @@ pub fn run(cfg: &Config) {
 
     // The header (and the "desk is clear" message) fills in on `load`, once fzf knows the count.
     // {2}=kind {3}=target {4}=title. Enter returns the row; we dispatch below. ctrl-r reloads.
-    let hdr = r#"[ "$FZF_TOTAL_COUNT" -eq 0 ] && printf "\033[1;32m✓ nothing needs you — desk is clear\033[0m" || printf "%d item(s) · ↵ go/open · ctrl-r reload" "$FZF_TOTAL_COUNT""#;
+    // The list fills the popup; the preview starts hidden and ctrl-p toggles it.
+    let hdr = r#"[ "$FZF_TOTAL_COUNT" -eq 0 ] && printf "\033[1;32m✓ nothing needs you — desk is clear\033[0m" || printf "%d item(s) · ↵ go/open · ctrl-p preview · ctrl-r reload" "$FZF_TOTAL_COUNT""#;
     let child = Command::new("fzf")
         .arg("--reverse")
         .arg("--ansi")
@@ -273,7 +274,8 @@ pub fn run(cfg: &Config) {
         .arg(format!(
             "--preview={workspan} jump --pick-stage preview {{2}} {{3}} {{4}} {{5}}"
         ))
-        .arg("--preview-window=right:55%:wrap")
+        .arg("--preview-window=down:60%:wrap:hidden")
+        .arg("--bind=ctrl-p:toggle-preview")
         .arg(format!(
             "--bind=start:reload({workspan} jump --pick-stage list)"
         ))
