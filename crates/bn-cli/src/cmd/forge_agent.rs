@@ -9,11 +9,11 @@
 //!    repo is cloned here, claim it (Forge's conditional update makes exactly one node win), and
 //!    `workspan dispatch` an agent onto it. A dispatch that fails releases the claim straight away.
 //!
-//! The rules live in [`bn_core::forge_agent`]; this file is the IO around them. Forge is reached
+//! The rules live in [`bn_core::forge_app::agent`]; this file is the IO around them. Forge is reached
 //! through `workspan-mcp --forge-call`, so this binary needs no HTTP client.
 
 use crate::*;
-use bn_core::forge_agent::{self as fa, Endpoint, LiveView, Run, RunAction, Runs};
+use bn_core::forge_app::agent::{self as fa, Endpoint, LiveView, Run, RunAction, Runs};
 use serde_json::{json, Value};
 use std::io::Write as _;
 use std::path::PathBuf;

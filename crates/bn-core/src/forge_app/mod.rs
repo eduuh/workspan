@@ -10,12 +10,14 @@
 //! - [`store`]: [`store::ForgeTaskStore`], the [`crate::task_store::TaskStore`] that maps Forge
 //!   activities to workspan tasks on load and pushes only what changed on save.
 //! - [`session`]: one client per endpoint and key per process, so stores share an MCP session.
+//! - [`agent`]: the agent loop's rules (claim, heartbeat, reconcile) for `workspan forge connect|watch|run-once`.
 //! - [`ids`]: the per-endpoint high-water mark that keeps workspan ids from being reused.
 //! - this module: where the credential comes from ([`resolve_token`], [`write_token`]).
 //!
 //! The credential is a `fam_` API key minted for the family's agent member (`workspan forge login`). It
 //! travels only in the `Authorization` header and is never logged or printed.
 
+pub mod agent;
 pub mod client;
 pub mod ids;
 mod mapping;

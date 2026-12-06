@@ -75,8 +75,8 @@ pub(super) struct ConfigFile {
     pool: Option<PoolSection>,
     dispatch: Option<DispatchSection>,
     pipeline: Option<super::PipelineConfig>,
-    /// `[forge_agent]`: the Forge task loop. See [`crate::forge_agent`].
-    forge_agent: Option<crate::forge_agent::ForgeAgentConfig>,
+    /// `[forge_agent]`: the Forge task loop. See [`crate::forge_app::agent`].
+    forge_agent: Option<crate::forge_app::agent::ForgeAgentConfig>,
     orchestrate: Option<OrchestrateSection>,
     /// `[machine]`: what this machine should do less of. Absent, it is allowed everything.
     machine: Option<MachineProfile>,
@@ -266,7 +266,7 @@ impl ConfigFile {
         self.pipeline.clone()
     }
 
-    pub(super) fn forge_agent(&self) -> Option<crate::forge_agent::ForgeAgentConfig> {
+    pub(super) fn forge_agent(&self) -> Option<crate::forge_app::agent::ForgeAgentConfig> {
         self.forge_agent.clone()
     }
 
