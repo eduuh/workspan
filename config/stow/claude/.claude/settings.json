@@ -102,6 +102,11 @@
             "type": "command",
             "command": "$HOME/.config/bn/repo/config/workflow/bin/autopush.sh",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.config/bn/repo/config/workflow/bin/merge-cleanup.sh",
+            "timeout": 10
           }
         ]
       }

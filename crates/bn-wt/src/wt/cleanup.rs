@@ -334,6 +334,10 @@ pub fn cleanup_one(
     force: bool,
 ) -> Result<(), ()> {
     if let Some(slot) = crate::wt_pool::pool_slot_root(wt_path) {
+        if let Some(own) = own_window_in(&slot, worktree_dir) {
+            hand_off_own_slot(&slot, worktree_dir, &own, force);
+            return Ok(());
+        }
         let outcome = crate::wt_pool::release_slot(cfg, &slot, force);
         if let Some(msg) = outcome.message() {
             println!("{msg}");
@@ -349,6 +353,79 @@ pub fn cleanup_one(
         };
     }
     cleanup_one_with_policy(cfg, wt_path, worktree_dir, force, CleanupPolicy::Strict)
+}
+
+/// The tmux window we are running in, when we are running inside worker slot `slot`: cleanup was
+/// asked for from the slot's own agent or shell, which is itself the occupant that makes
+/// `release_slot` refuse. `None` outside tmux, outside the slot, and in the main slot.
+fn own_window_in(slot: &Path, worktree_dir: &Path) -> Option<String> {
+    std::env::var("TMUX_PANE").ok()?;
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let repo = slot
+        .parent()?
+        .parent()?
+        .file_name()?
+        .to_string_lossy()
+        .to_string();
+    if canon(slot) == canon(&crate::main_slot::path(worktree_dir, &repo))
+        || !canon(&cwd()).starts_with(canon(slot))
+    {
+        return None;
+    }
+    crate::reap::current_window_id()
+}
+
+/// Leave slot `slot` and return it: the tmux server runs the return from a temp dir a moment
+/// later, records the outcome on the attention list, and our own window (the agent in the slot) is
+/// closed. The return has to outlive us — while our window is alive it is the occupant the return
+/// would refuse.
+fn hand_off_own_slot(slot: &Path, worktree_dir: &Path, own_window: &str, force: bool) {
+    let repo = slot
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        .map(|r| r.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let slot_s = slot.to_string_lossy().to_string();
+    let branch = checked_out_branch(&slot_s).unwrap_or_default();
+    let exe = shq(&std::env::current_exe()
+        .unwrap_or_else(|_| PathBuf::from("workspan"))
+        .to_string_lossy());
+    let attn = |text: &str, severity: &str| {
+        format!(
+            "{exe} attn add {} --severity {severity} --source wt-cleanup --repo {} --branch {} \
+             --key {}",
+            shq(text),
+            shq(&repo),
+            shq(&branch),
+            shq(&format!("wt-cleanup:{slot_s}:{branch}")),
+        )
+    };
+    let label = format!("{repo}/{branch}");
+    let job = format!(
+        "sleep 2; if {exe} wt cleanup {}{}; then {}; else {}; fi >/dev/null 2>&1",
+        shq(&slot_s),
+        if force { " --force" } else { "" },
+        attn(
+            &format!("Cleaned up {label}: agent window closed, pool slot returned"),
+            "info"
+        ),
+        attn(
+            &format!("Cleanup of {label} closed its agent window but could not return {slot_s}"),
+            "warn"
+        ),
+    );
+    let tmp = std::env::temp_dir();
+    // `run-shell` expands tmux formats (`#{..}`, `#(..)`) before the shell sees the command, and
+    // a branch name may contain `#`: double it so the text reaches the shell literally.
+    let job = job.replace('#', "##");
+    let _ = tmux_run(&["run-shell", "-b", "-c", &tmp.to_string_lossy(), &job]);
+    cprintln!("{GREEN}Closing this window and returning {slot_s}; the result lands on the attention list{NC}");
+    kill_tmux_windows_into(
+        &[own_window.to_string()],
+        true,
+        &respawn_fallback(worktree_dir, &repo),
+    );
 }
 
 /// Automatic reap may discard clean commits made after a confirmed merged PR head, while keeping
