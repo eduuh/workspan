@@ -72,9 +72,16 @@ pub(crate) fn emit_ref(
             name,
             text,
             section,
+            src,
+            observed,
             scope,
         }) => match scope_of(cfg, &scope) {
-            Ok(scope) => emit_append(&scope, &name, &text.join(" "), section.as_deref(), json),
+            Ok(scope) => {
+                let text =
+                    references::with_provenance(&text.join(" "), src.as_deref(), observed)
+                        .unwrap_or_else(|e| fail_json(json, "ref_append", "no_provenance", &e));
+                emit_append(&scope, &name, &text, section.as_deref(), json)
+            }
             Err(msg) => fail_json(json, "ref_append", "no_repo", &msg),
         },
     }

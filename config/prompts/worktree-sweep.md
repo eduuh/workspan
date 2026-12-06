@@ -123,5 +123,5 @@ State plainly:
   an achievement: it means the number will be just as large next week.
 
 If the sweep turned up a leak class nothing collects automatically, record it once with
-`workspan ref append conventions --repo --section gotchas "<fact> (source, date)"`, and if it is worth fixing in workspan itself file it with `workspan task add` rather than
+`workspan ref append conventions --repo --section gotchas --observed "<fact>"`, and if it is worth fixing in workspan itself file it with `workspan task add` rather than
 sweeping it by hand every week.

@@ -49,6 +49,13 @@ pub(crate) enum RefCmd {
         /// Section heading to append under: `facts` (default), `gotchas`, or any other.
         #[arg(long, value_name = "SECTION")]
         section: Option<String>,
+        /// Where the fact was read: appends `(src: <PATH>, <today>)`.
+        #[arg(long, value_name = "PATH")]
+        src: Option<String>,
+        /// The fact was seen happening: appends `(observed, <today>)`. Without --src or
+        /// --observed the text must already end with one of those forms.
+        #[arg(long)]
+        observed: bool,
         #[command(flatten)]
         scope: RefScopeArg,
     },
