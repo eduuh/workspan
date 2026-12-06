@@ -646,9 +646,9 @@ pub(super) fn confirm_choices(steps: &[crate::cmd::wt_reset::ResetStep]) -> Vec<
 /// port is arbitrary local command execution for as long as the picker is open — far too much to
 /// spend on a spinner. fzf gates the endpoint on `FZF_API_KEY` (401 without it), so each picker
 /// gets a fresh random one that never leaves this process and its child.
-pub(super) struct Listen {
-    pub(super) port: u16,
-    pub(super) key: String,
+pub(crate) struct Listen {
+    pub(crate) port: u16,
+    pub(crate) key: String,
 }
 
 impl Listen {
@@ -657,7 +657,7 @@ impl Listen {
     /// The port comes from asking the OS for an ephemeral one and immediately releasing it, so the
     /// number is known to have been free a moment ago. That leaves a small race with anything else
     /// binding in between; losing it costs the spinner, not the picker.
-    pub(super) fn reserve() -> Option<Listen> {
+    pub(crate) fn reserve() -> Option<Listen> {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .ok()?
             .local_addr()

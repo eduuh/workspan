@@ -14,7 +14,7 @@
 //! `psmux` stays shell-side.
 
 mod codespaces;
-mod commands;
+pub(crate) mod commands;
 pub(crate) mod discovery;
 mod keys;
 mod paths;

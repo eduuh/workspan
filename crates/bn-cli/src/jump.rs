@@ -566,23 +566,17 @@ pub fn sidebar_follow(win: &str) {
     }
 }
 
-/// A localhost port nothing holds right now, for fzf's `--listen`.
-fn free_port() -> Option<u16> {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .ok()
-        .map(|a| a.port())
-}
-
-/// Every 3 seconds, post `action` to the fzf listening on `port`. The thread ends on its own once
+/// Every 3 seconds, post `action` to the fzf listening on `port`, authenticated with `key` (fzf
+/// answers 401 without it: `--listen` accepts `execute(…)`, so an open port is local command
+/// execution). The thread ends on its own once
 /// fzf is gone and the connection is refused; the handle is only held to scope it to one fzf run.
-fn spawn_poller(port: u16, action: String) -> std::thread::JoinHandle<()> {
+fn spawn_poller(port: u16, key: String, action: String) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut refused = 0;
         loop {
             std::thread::sleep(std::time::Duration::from_secs(3));
             let req = format!(
-                "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{action}",
+                "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Api-Key: {key}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{action}",
                 action.len()
             );
             match std::net::TcpStream::connect(("127.0.0.1", port)) {
@@ -619,18 +613,26 @@ pub fn sidebar() {
     let empty_closes = r#"[ "$FZF_TOTAL_COUNT" -eq 0 ] && echo abort || true"#;
     let me = std::env::var("TMUX_PANE").unwrap_or_default();
     loop {
-        let Some(port) = free_port() else { return };
-        let poller = spawn_poller(port, format!("reload-sync({list})"));
-        let out = Command::new("fzf")
-            .args(["--reverse", "--ansi", "--delimiter=\t", "--with-nth=1"])
+        // No port or no key: run without the listener. The list still works, it just does not
+        // refresh by itself; never open an unauthenticated endpoint.
+        let listen = crate::tat::commands::Listen::reserve();
+        let poller = listen
+            .as_ref()
+            .map(|l| spawn_poller(l.port, l.key.clone(), format!("reload-sync({list})")));
+        let mut fzf = Command::new("fzf");
+        fzf.args(["--reverse", "--ansi", "--delimiter=\t", "--with-nth=1"])
             .args(["--track", "--id-nth=3", "--no-scrollbar"])
-            .arg(format!("--listen=127.0.0.1:{port}"))
             .arg("--header=needs you · ↵ go · esc close")
             .arg(format!("--bind=start:reload-sync({list})"))
             .arg(format!("--bind=load:transform:{empty_closes}"))
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .output();
+            .stdout(Stdio::piped());
+        if let Some(l) = &listen {
+            // The key reaches fzf through its environment only, never a readable command line.
+            fzf.arg(format!("--listen=127.0.0.1:{}", l.port))
+                .env("FZF_API_KEY", &l.key);
+        }
+        let out = fzf.output();
         drop(poller);
         // Esc, abort on an empty list, or no fzf at all: the pane is done.
         let Ok(out) = out else { return };
