@@ -13,7 +13,7 @@ This is PULL-ONLY: read from ADO, write into bn. Never write back to ADO.
 The mechanics are scripted. From the target repo's worktree, run:
 
 ```bash
-~/.bn/config/repo/config/scripts/pull-ado.sh
+~/.config/bn/repo/config/scripts/pull-ado.sh
 ```
 
 Its default repo is the basename of the git repo you run it from, so outside the target repo

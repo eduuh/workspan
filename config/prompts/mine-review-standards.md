@@ -28,14 +28,14 @@ task goal — it names the target repo, the ADO source repo, and the reference d
    ```bash
    corpus=$(mktemp "${TMPDIR:-/tmp}/pr-comments.XXXXXXXX.json") || exit 1
    chmod 600 "$corpus" || exit 1
-   if ! ~/.bn/config/repo/config/scripts/ado-pr-comments.sh --source <source_repo> --max 200 > "$corpus"; then
+   if ! ~/.config/bn/repo/config/scripts/ado-pr-comments.sh --source <source_repo> --max 200 > "$corpus"; then
      rm -f -- "$corpus"
      exit 1
    fi
    printf 'Private corpus path: %s\n' "$corpus"
    # optional: --org <org|url> --project <project>   # default to your `az devops configure`
    ```
-   The script ships in workspan's repo, which `~/.bn/config/repo` links to (`config/scripts/` from a workspan
+   The script ships in workspan's repo, which `~/.config/bn/repo` links to (`config/scripts/` from a workspan
    checkout). A larger corpus makes a stronger standard. If it exits non-zero (no `az`, not
    logged in, unresolved org/project, unknown repo), **STOP and report exactly what failed and
    how to fix it** — never invent standards from nothing.
