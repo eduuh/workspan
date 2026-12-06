@@ -1,5 +1,20 @@
 #!/bin/sh
+# tmux-codespace-diff.sh [--base REF] [pane] — pick a Codespace SSH alias and open nvim Diffview in
+# that remote checkout, against REF (default: the remote's origin/HEAD, else origin/main). Prints
+# the three-dot stat first and stops on an empty committed diff.
 set -eu
+
+base=
+if [ "${1:-}" = "--base" ]; then
+  base=${2:?--base needs a ref}
+  shift 2
+fi
+case "$base" in
+  -*|*[!A-Za-z0-9_./-]*)
+    echo "tmux-codespace-diff: invalid base ref" >&2
+    exit 2
+    ;;
+esac
 
 if [ "${1:-}" != "--popup" ]; then
   pane=${1:-${TMUX_PANE:-}}
@@ -11,7 +26,7 @@ if [ "${1:-}" != "--popup" ]; then
   script=$(readlink -f "$0")
   script_quoted=$(printf "'%s'" "$(printf '%s' "$script" | sed "s/'/'\\\\''/g")")
   exec tmux display-popup -EE -t "$pane" -w 97% -h 97% -d "$path" \
-    "exec $script_quoted --popup"
+    "exec $script_quoted ${base:+--base $base} --popup"
 fi
 
 # Pick a host from ~/.ssh/config; cs-* aliases are listed first.
@@ -37,5 +52,9 @@ IFS= read -r remote_path || exit 1
 remote_path=${remote_path:-$default_path}
 remote_path_quoted=$(printf "'%s'" "$(printf '%s' "$remote_path" | sed "s/'/'\\\\''/g")")
 
-exec ssh -tt "$alias" \
-  "cd -- $remote_path_quoted && base=\$(git merge-base origin/main HEAD) && nvim -c \"DiffviewOpen \$base\""
+exec ssh -tt "$alias" "cd -- $remote_path_quoted && \
+  b=${base:-\$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD || echo origin/main)} && \
+  stat=\$(git diff --shortstat \"\$b...HEAD\") && \
+  if [ -z \"\$stat\" ]; then echo \"no committed changes vs \$b...HEAD\"; git status --short; printf 'Enter to close'; read -r _; exit 0; fi && \
+  echo \"\$b...HEAD: \$stat\" && \
+  nvim -c \"DiffviewOpen \$(git merge-base \$b HEAD)\""

@@ -14,9 +14,10 @@ the pipeline's existing planning gate rather than inventing one.
 Render `workspan skills render build-from-plan-workflow --arg continuous={{continuous}}` and follow
 that execution loop. The approved plan's steps and done-when criteria are the contract.
 
-When all criteria are verified, follow commit privacy and the repository's delivery rules, push
-the exact gated commit, and open the authorized PR. Record the PR on the existing task/provider
-and report it to the pipeline's completion protocol. Do not advance to critique on a failed gate,
+When all criteria are verified, commit under commit privacy, then run
+`~/.config/bn/repo/config/workflow/bin/draft-pr.sh "<conventional title>"`: it checks the noreply
+identity, pushes the exact gated commit, opens or finds the PR and records it on the branch.
+Report the PR to the pipeline's completion protocol. Do not advance to critique on a failed gate,
 or mark unrelated tasks done.
 
 Keep blockers and necessary scope decisions on the task, reusable repo facts in references, and

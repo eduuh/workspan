@@ -152,7 +152,7 @@ fn ship_solo_seed_uses_the_solo_stance_even_under_yolo() {
         assert!(!s.contains("propose a concrete plan"));
         assert!(!s.contains("unattended worktree"));
         // Exactly one completion protocol and one reflect hook, like every ship seed.
-        assert_eq!(s.matches("workspan agent done --summary").count(), 1);
+        assert_eq!(s.matches("finish.sh agent").count(), 1);
         assert_eq!(s.matches("workspan reflect \"skill:").count(), 1);
     }
 }
@@ -165,7 +165,7 @@ fn explicit_skill_ship_seed_is_interactive_by_default() {
     assert!(s.contains("--- WORKFLOW: build-from-plan ---"));
     assert!(s.contains("CONCURRENCY DISCIPLINE"));
     // Exactly one completion protocol and one reflect hook.
-    assert_eq!(s.matches("workspan agent done --summary").count(), 1);
+    assert_eq!(s.matches("finish.sh agent").count(), 1);
     assert_eq!(s.matches("workspan reflect \"skill:").count(), 1);
 }
 
@@ -196,10 +196,11 @@ fn plan_gate_suppresses_bootstrap_verification_and_completion() {
     // gate owns the plan file, and the two instructions contradicted each other pre-fix.
     assert!(!s.contains("Markdown execution contract"));
     assert!(!s.contains("workspan agent done --summary"));
+    assert!(!s.contains("finish.sh agent"));
     assert!(!s.contains("Gate completion on `workspan verify`"));
     // The appended gate then carries exactly one copy of each.
     let full = format!("{s}{}", gate(true));
-    assert_eq!(full.matches("workspan agent done --summary").count(), 1);
+    assert_eq!(full.matches("finish.sh agent").count(), 1);
     assert_eq!(full.matches("Gate completion on `workspan verify`").count(), 1);
     // And the approved branch promotes the reviewed draft to the active plan.
     assert!(full.contains("workspan plan promote sid-1"));

@@ -87,6 +87,15 @@ pub(crate) enum ForgeAppCmd {
         #[arg(long, default_value_t = 1)]
         max: usize,
     },
+    /// Why this machine would or would not claim one Forge task, check by check (the sweep's own
+    /// filters), plus the completion checks once it has a PR. Exits 1 when any check fails.
+    Doctor {
+        /// The Forge activity id.
+        id: String,
+        /// The same --max the sweep runs with.
+        #[arg(long, default_value_t = 1)]
+        max: usize,
+    },
     /// List claimable Forge workspan tasks for a local agent profile.
     ///
     /// Reads `~/.config/wira360/agents/<agent>.json`, validates the OAuth-only MCP profile, then

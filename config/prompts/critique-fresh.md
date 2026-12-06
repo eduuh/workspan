@@ -36,8 +36,10 @@ below applies only when its envelope was supplied.
    failing command or test over an opinion. Include what you *ruled out* in the review evidence, not
    just what you found — the ruled-out paths are half the value.
 
-4. **Judge, then deliver the verdict through the callback — nothing else.** Pass only if verify
-   is green, every done-when criterion holds, and you found no blocking issue. Your entire
+4. **Judge, then deliver the verdict through the callback — nothing else.** Pass only if every
+   done-when criterion holds and you found no blocking issue. The `--pass` callback itself refuses
+   unless a `workspan verify` run passed on a clean tree at the head under review, so run verify
+   (step 3) before passing; a refusal is a FAIL, not something to work around. Your entire
    verdict is the single callback command the envelope gives you: `--pass`, or `--fail
    --findings-file <path>` with each finding written to that file as one precise, reproducible
    entry (what's wrong, where, how to reproduce). The driver owns everything after the callback —

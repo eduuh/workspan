@@ -241,6 +241,25 @@ pub enum WtCmd {
         #[arg(long, value_name = "SECS", default_value_t = 600)]
         ci_wait: u64,
     },
+    /// Reclaim this repo's finished worktrees in the safe order: reap, pool prune, prune. Dry run
+    /// unless --apply. Each step keeps its own refusals (dirty, leased, open or unknown PR).
+    Sweep {
+        /// Act instead of reporting.
+        #[arg(long)]
+        apply: bool,
+        /// Also classify this repo's tmux windows; with --apply close the dead ones and those whose
+        /// worktree is gone. Finished `machine` cron windows are only listed.
+        #[arg(long)]
+        windows: bool,
+    },
+    /// Is this branch current with the remote's default branch? Exit 0 level/updated, 10 behind,
+    /// 11 dirty, 12 detached, 13 conflict (aborted), 14 non-noreply committer, 15 no base.
+    BaseCheck {
+        /// Bring it current: rebase if unpublished, merge the base in if published. Stops on a
+        /// dirty tree; aborts a conflict instead of resolving it.
+        #[arg(long)]
+        update: bool,
+    },
     /// Surface worktrees with uncommitted changes — the ones `cleanup` can't remove until you
     /// commit or stash. The "stuck worktree" report (local + fast; add --pr to flag merged ones).
     Status {

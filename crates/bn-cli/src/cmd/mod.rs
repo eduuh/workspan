@@ -80,6 +80,8 @@ pub(crate) mod setup;
 pub(crate) mod skills;
 pub(crate) mod task;
 pub(crate) mod task_workflow;
+pub(crate) mod task_triage_apply;
+pub(crate) mod task_enhance_check;
 pub(crate) mod task_capture;
 pub(crate) mod task_set;
 pub(crate) mod task_view;

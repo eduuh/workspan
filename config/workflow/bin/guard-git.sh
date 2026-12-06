@@ -2,7 +2,8 @@
 # guard-git.sh — deny destructive git commands from Copilot (preToolUse) and Claude (PreToolUse).
 #
 # Reads the hook payload on stdin. Copilot sends {toolName, toolArgs}; Claude sends
-# {tool_name, tool_input}. Denies force-push, reset --hard, branch -D, clean -f and bare stash.
+# {tool_name, tool_input}. Denies force-push, reset --hard, branch -D, clean -f, bare stash,
+# discarding the whole tree (checkout/restore .) and staging it whole (bare add -A / add .).
 # Escape hatch: BN_GUARD_OFF=1 (workspan pool cleanup legitimately resets worktrees).
 set -u
 
@@ -81,6 +82,10 @@ elif printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])git[[:space:]]+([^;&|]*[[:
   reason="clean -f"
 elif printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])git[[:space:]]+([^;&|]*[[:space:]])?stash([[:space:]]+(push|pop|drop|clear|apply))?[[:space:]]*($|[;&|])'; then
   reason="bare git stash (shared across worktrees)"
+elif printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])git[[:space:]]+([^;&|]*[[:space:]])?(checkout|restore)([[:space:]]+(--|-f|--force|--worktree|-W))*[[:space:]]+\.[[:space:]]*($|[;&|])'; then
+  reason="discarding every change in the tree (checkout/restore .)"
+elif printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])git[[:space:]]+([^;&|]*[[:space:]])?add[[:space:]]+(-A|--all|\.)[[:space:]]*($|[;&|])'; then
+  reason="staging the whole tree (git add -A / git add .) — stage only the files you changed"
 elif unnamed_tmux_session; then
   reason="tmux session without -s (tmux would number it). Name it after the repo: tmux new-session -d -s <repo>"
 fi

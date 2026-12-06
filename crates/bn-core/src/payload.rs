@@ -421,6 +421,7 @@ pub fn next_data(actions: &[crate::next::Action]) -> Value {
                     "category".into(),
                     serde_json::to_value(a.category()).unwrap_or(Value::Null),
                 );
+                m.insert("class".into(), json!(a.class()));
             }
             v
         })

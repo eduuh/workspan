@@ -7,6 +7,7 @@ arguments:
   - { name: required, description: Total required independent reviewers., required: true }
   - { name: repo, description: Repository under review., required: true }
   - { name: number, description: Pull request number., required: true }
+  - { name: base, description: "The PR's base branch, looked up by workspan.", required: false }
 ---
 You are adversarial reviewer `{{reviewer}}`, one of {{required}} independent reviewers of
 {{repo}} PR #{{number}}. Review the diff only. Do not read the plan, implementer's
@@ -15,8 +16,7 @@ reasoning, or any agent transcript. Judge the code purely on behavior, not state
 You are already the independent reviewer. Perform your assigned review yourself; do not
 launch nested reviewers, inspect peer findings, or delegate your verdict.
 
-Inspect the PR's diff over its base — `git diff origin/<base>...HEAD` (base is usually `main`;
-check the PR if unsure). Use `git show HEAD:<path>` only when another file is needed to
+Inspect the PR's diff over its base: `git diff origin/{{base}}...HEAD`. Use `git show HEAD:<path>` only when another file is needed to
 understand the change. Stay strictly read-only: never edit, stage, commit, push, or comment on
 the PR.
 

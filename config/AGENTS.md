@@ -36,6 +36,7 @@
 - Edit skills at their workspan source, never generated copies. Run `workspan skills install` to overwrite stale Copilot and Claude copies; set `BN_MCP_SKILLS_DIR="$PWD/config/prompts"` for shipped worktree edits.
 - Retire what is unused: a skill with no use in 90 days and no workspan caller is a removal candidate. List it, never delete without asking.
 - Every skill description is "what it does. Use when ...". Write new ones that way.
+- A skill `.md` holds judgment only. Fixed command sequences, yes/no checks, polling loops, path or format computation and templated reports go in a script (`config/workflow/bin/`, `config/jobs/`) or a `workspan` subcommand, and the skill names that command. Before writing a mechanical step, look for an existing script; when editing a skill that spells one out, move it into code.
 
 ## Code-change handoff
 
@@ -62,7 +63,7 @@
 ## Git
 
 - Load `commit-privacy` before creating or publishing commits, including merges, rebases, and cherry-picks. Require the user's approved noreply identity; do not rely on `user.email` alone.
-- Before editing a feature branch, run `git fetch origin` and bring it up to date with `origin/main`: rebase while it is local-only, merge `origin/main` once it is on the remote (a pushed branch is never rewritten, since force-push is denied). If the worktree is dirty, the branch is shared or protected, or fetch/rebase/merge conflicts, stop and ask before proceeding.
+- Before editing a feature branch, run `workspan wt base-check --update`: it rebases a local-only branch, merges `origin/main` into a pushed one (never rewriting it), and stops with a named exit code on a dirty tree, a detached HEAD, a conflict (aborted) or a non-noreply committer. On any stop, ask before proceeding.
 - Commit each logical unit with a conventional message (`feat:`, `fix:`, `chore:`).
 - Never bare `git stash` / `git stash pop`; the stash is shared across worktrees.
 - Never force-push, reset --hard, or delete branches without being asked.

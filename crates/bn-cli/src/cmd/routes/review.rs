@@ -116,6 +116,7 @@ pub(super) fn route(cfg: &Config, action: CmdReview, json: bool) {
             action,
             since,
             all,
+            min,
             repo,
             skill,
             mine,
@@ -136,7 +137,7 @@ pub(super) fn route(cfg: &Config, action: CmdReview, json: bool) {
                     skill,
                     author,
                 };
-                emit_learnings(cfg, &filter, json);
+                emit_learnings(cfg, &filter, min, json);
             }
             Some(LearningsCmd::Promote { query, note }) => emit_learnings_review(
                 cfg,
@@ -165,7 +166,15 @@ pub(super) fn route(cfg: &Config, action: CmdReview, json: bool) {
                 quorum,
                 labels,
                 paths,
-            }) => emit_review_submit(
+            }) => {
+                let (repo, branch) = match (repo, branch) {
+                    (Some(r), Some(b)) => (r, b),
+                    (r, b) => {
+                        let ctx = crate::cmd::core_cmds::resolve_or_exit(cfg);
+                        (r.unwrap_or(ctx.repo), b.unwrap_or(ctx.branch))
+                    }
+                };
+                emit_review_submit(
                 &repo,
                 &branch,
                 session.as_deref(),
@@ -178,8 +187,10 @@ pub(super) fn route(cfg: &Config, action: CmdReview, json: bool) {
                     paths,
                 },
                 json,
-            ),
+            )
+            }
             Some(ReviewCmd::Status { id }) => emit_review_status(&id, json),
+            Some(ReviewCmd::Wait { id, timeout }) => emit_review_wait(&id, timeout, json),
             Some(ReviewCmd::Show { id, reviewer }) => {
                 emit_review_show(&id, reviewer.as_deref(), json)
             }

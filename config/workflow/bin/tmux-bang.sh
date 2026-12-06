@@ -2,13 +2,16 @@
 # tmux-bang.sh — run a command the user has to interact with (sudo, a login, a confirmation)
 # in a pane beside the agent, as if they had typed `! <command>` themselves.
 #
-# Usage: tmux-bang.sh [--window NAME] [--wait] '<command>'
+# Usage: tmux-bang.sh [--window NAME] [--cwd DIR] [--no-confirm] [--wait] '<command>'
 #
 # The pane shows the command (control characters made visible) and runs it only after the user
 # answers y; a refusal exits 125. A `sudo` shim adds -A with SUDO_ASKPASS=bn-askpass, so a plain
 # `sudo …` gets its password from 1Password (one approval per pane). Output is logged with
 # script(1) so the pane stays a real terminal. On success the pane closes; on failure it waits
 # for Enter so the user can read the error. The exit code is signalled on a tmux channel.
+#
+# --no-confirm is the agent's own long job (a build, a test suite): no prompt, and the pane closes
+# whatever the exit code — read the log and exit file instead of the pane. --cwd sets where it runs.
 #
 # Without --wait it prints the pane, log, exit file and channel and returns at once.
 # With --wait it blocks until the command finishes, prints the log tail and exits with its
@@ -17,16 +20,20 @@ set -eu
 
 window=
 wait=
+confirm=1
+cwd=$PWD
 while [ $# -gt 0 ]; do
   case $1 in
     --window) window=${2:?--window needs a name}; shift 2 ;;
     --wait) wait=1; shift ;;
+    --no-confirm) confirm=; shift ;;
+    --cwd) cwd=${2:?--cwd needs a directory}; shift 2 ;;
     --) shift; break ;;
     -*) echo "tmux-bang.sh: unknown option $1" >&2; exit 64 ;;
     *) break ;;
   esac
 done
-[ $# -eq 1 ] || { echo "usage: tmux-bang.sh [--window NAME] [--wait] '<command>'" >&2; exit 64; }
+[ $# -eq 1 ] || { echo "usage: tmux-bang.sh [--window NAME] [--cwd DIR] [--no-confirm] [--wait] '<command>'" >&2; exit 64; }
 cmd=$1
 
 if [ -z "${TMUX:-}" ] || [ -z "${TMUX_PANE:-}" ] || ! command -v tmux >/dev/null 2>&1; then
@@ -55,14 +62,20 @@ export PATH='$dir/bin':"\$PATH"
 # Read once: the text shown is the text run, whatever happens to the file afterwards.
 BN_BANG_CMD=\$(cat '$dir/cmd'); export BN_BANG_CMD
 lines=\$(printf '%s\n' "\$BN_BANG_CMD" | wc -l)
-printf '\033[1m── agent asks you to run (%s line(s)) ──\033[0m\n' "\$lines"
-printf '%s\n' "\$BN_BANG_CMD" | cat -v
-printf '\nRun it? [y/N] '
-read -r answer
-case "\$answer" in
-  y|Y|yes) ;;
-  *) echo 125 > '$dir/exit'; tmux wait-for -S '$chan'; echo declined; exit 125 ;;
-esac
+confirm='$confirm'
+if [ -n "\$confirm" ]; then
+  printf '\033[1m── agent asks you to run (%s line(s)) ──\033[0m\n' "\$lines"
+  printf '%s\n' "\$BN_BANG_CMD" | cat -v
+  printf '\nRun it? [y/N] '
+  read -r answer
+  case "\$answer" in
+    y|Y|yes) ;;
+    *) echo 125 > '$dir/exit'; tmux wait-for -S '$chan'; echo declined; exit 125 ;;
+  esac
+else
+  printf '\033[1m── agent job ──\033[0m\n'
+  printf '%s\n' "\$BN_BANG_CMD" | cat -v
+fi
 if script --version >/dev/null 2>&1; then
   script -qefc 'sh -c "\$BN_BANG_CMD"' '$dir/log'
 else
@@ -71,7 +84,7 @@ fi
 code=\$?
 printf '%s\n' "\$code" > '$dir/exit'
 tmux wait-for -S '$chan'
-if [ "\$code" -ne 0 ]; then
+if [ "\$code" -ne 0 ] && [ -n "\$confirm" ]; then
   printf '\n── exited %s — press Enter to close ──' "\$code"
   read -r _
 fi
@@ -82,9 +95,9 @@ chmod +x "$dir/run"
 open() {
   if [ -n "$window" ]; then
     tmux new-window -d -t "$(tmux display-message -p -t "$TMUX_PANE" '#{session_name}'):" \
-      -n "$window" -c "$PWD" -P -F '#{pane_id}' "sh '$dir/run'"
+      -n "$window" -c "$cwd" -P -F '#{pane_id}' "sh '$dir/run'"
   else
-    tmux split-window -d -h -t "$TMUX_PANE" -c "$PWD" -P -F '#{pane_id}' "sh '$dir/run'"
+    tmux split-window -d -h -t "$TMUX_PANE" -c "$cwd" -P -F '#{pane_id}' "sh '$dir/run'"
   fi
 }
 pane=$(open 2>/dev/null || true)

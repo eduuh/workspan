@@ -68,13 +68,24 @@ pub(crate) fn emit_ref(
             Ok(scope) => emit_edit(&scope, &name, json),
             Err(msg) => fail_json(json, "ref_edit", "no_repo", &msg),
         },
+        Some(RefCmd::Write { name, keep, scope }) => match scope_of(cfg, &scope) {
+            Ok(scope) => emit_write(&scope, &name, &keep, json),
+            Err(msg) => fail_json(json, "ref_write", "no_repo", &msg),
+        },
         Some(RefCmd::Append {
             name,
             text,
             section,
+            src,
+            observed,
             scope,
         }) => match scope_of(cfg, &scope) {
-            Ok(scope) => emit_append(&scope, &name, &text.join(" "), section.as_deref(), json),
+            Ok(scope) => {
+                let text =
+                    references::with_provenance(&text.join(" "), src.as_deref(), observed)
+                        .unwrap_or_else(|e| fail_json(json, "ref_append", "no_provenance", &e));
+                emit_append(&scope, &name, &text, section.as_deref(), json)
+            }
             Err(msg) => fail_json(json, "ref_append", "no_repo", &msg),
         },
     }
@@ -287,5 +298,27 @@ fn emit_append(scope: &Scope, name: &str, text: &str, section: Option<&str>, jso
             "io_error",
             &format!("workspan ref append: {e}"),
         ),
+    }
+}
+
+/// `workspan ref write <name> [--keep <heading>]...` — the new body from stdin, kept sections from the
+/// current note.
+fn emit_write(scope: &Scope, name: &str, keep: &[String], json: bool) {
+    let mut new = String::new();
+    if std::io::Read::read_to_string(&mut std::io::stdin(), &mut new).is_err() || new.trim().is_empty() {
+        fail_json(json, "ref_write", "empty", "workspan ref write: no body on stdin");
+    }
+    let (path, _) = references::ensure_file_in(scope, name)
+        .unwrap_or_else(|e| fail_json(json, "ref_write", "io", &format!("workspan ref write: {e}")));
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let body = references::replace_keeping(&old, &new, keep);
+    if let Err(e) = std::fs::write(&path, &body) {
+        fail_json(json, "ref_write", "io", &format!("workspan ref write: {e}"));
+    }
+    if json {
+        let data = serde_json::json!({ "path": path.display().to_string(), "kept": keep });
+        println!("{}", Envelope::success("ref_write", data).to_json());
+    } else {
+        println!("Wrote {}", path.display());
     }
 }

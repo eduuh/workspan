@@ -88,6 +88,7 @@ pub mod payload;
 pub mod pipeline;
 pub mod plan;
 pub mod plan_review;
+pub mod plan_steps;
 pub mod pool;
 pub mod pr_observe;
 pub mod prior_boot;

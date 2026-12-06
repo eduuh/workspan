@@ -48,8 +48,9 @@ diagnostic logging that changes code.
 6. **Capture the learning.** Record the non-obvious cause with `workspan learned "…"` — the thing that
    would've saved you an hour. Then ask whether it is *durable repo knowledge*: will it trip up
    the next session on this repo, not just this branch? If so, fold it into the repo's reference
-   notes with `workspan_ref_append` — one line, under `gotchas`, ending in where it came from and
-   today's date (see `/workspan:repo-reference`). This is the step that stops the same cause
+   notes with `workspan_ref_append` — one line, under `gotchas` (CLI: `workspan ref append <note>
+   --repo --section gotchas --src <path>|--observed "<fact>"`, which adds the date; see
+   `/workspan:repo-reference`). This is the step that stops the same cause
    being root-caused twice. Close the assigned bug with `workspan task do <id>` only when verified.
 
 7. **Report.** One line: *root cause → fix → verify PASS*. Then the repro, the cause, what changed,
