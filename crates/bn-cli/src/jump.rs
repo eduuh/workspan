@@ -530,8 +530,8 @@ fn set_opt(name: &str, value: &str) {
 pub fn back() {
     let back = tmux(&["show-options", "-gqv", BACK_OPT]).unwrap_or_default();
     // A window that closed since is gone from the server; `display-message -t` then fails.
-    let alive = !back.is_empty()
-        && tmux(&["display-message", "-p", "-t", &back, "#{window_id}"]).is_some();
+    let alive =
+        !back.is_empty() && tmux(&["display-message", "-p", "-t", &back, "#{window_id}"]).is_some();
     if !alive {
         warn_unreachable(
             "jump",
