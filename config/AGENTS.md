@@ -5,6 +5,7 @@
 - Answer first, then only the detail the reader needs. No preamble, no recap of what you were asked.
 - Prefer one targeted tool call over a sweep. Read the part of a file you need, not the whole file.
 - Use Copilot fleet or Claude subagents for substantial research. Keep short lookups local, start with the smallest useful team, and expand only for independent work. Return concise findings with sources.
+- The code explains itself. Write no separate docs (`docs/` pages, module READMEs, design notes) and no comments that restate the code; comment only a non-obvious "why".
 - Do only what was asked. Mention adjacent problems if needed use subagent to investigate this never the main agent.
 - Keep one owner for integration. Workers must not launch further agents without that owner's approval.
 - Run long batch commands through `workspan cmd run -- <command...>` for heartbeats, logs and inactivity warnings. Start them in the background and wait once on their completion signal; do not poll from the agent.

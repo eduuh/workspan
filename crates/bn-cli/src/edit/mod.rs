@@ -3,8 +3,7 @@
 //! Replaces the disposable `prefix e` popup (`display-popup -E 'nvim .'`), where nvim was a direct
 //! child of the popup and the only way out was quitting it. Here the editor is a real pane that
 //! *hides* — broken out into a detached hold session and joined back on demand — so buffers, undo
-//! and LSP survive being dismissed. `config/workflow/docs/tmux.md` has documented this behaviour
-//! all along; this is the code catching up to it.
+//! and LSP survive being dismissed.
 //!
 //! Identity, socket derivation and the tmux option names live in [`bn_core::editor`]; the state
 //! machine in [`session`]; the tmux argv in [`pane`]. Everything here is orchestration.

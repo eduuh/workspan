@@ -75,7 +75,7 @@ existing users do not need to move their configuration or task data. New clones 
 `bare/workspan.git` and `worktree/workspan/<branch>`; existing `workspan` clones and active worktrees
 stay where they are.
 
-Configuration: [docs/config.md](docs/config.md). Releases: [docs/releases.md](docs/releases.md).
+Configuration: [docs/config.md](docs/config.md).
 The name overlaps an existing WorkSpan software brand; this project is independent of that company.
 
 ## Layout
@@ -88,9 +88,9 @@ The name overlaps an existing WorkSpan software brand; this project is independe
 | `crates/bn-e2e` | Hermetic end-to-end tests |
 | `config/` | Shared skills, agents, jobs, tmux configuration and stow packages |
 
-## Contributing
+## Security
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: [SECURITY.md](SECURITY.md).
+[SECURITY.md](SECURITY.md).
 
 ## License
 

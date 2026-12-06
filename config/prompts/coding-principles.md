@@ -8,5 +8,6 @@ keywords: [coding-principles, coding, principles, language-agnostic, maintainabi
 2. Load `workspan skills render coding-principles-reference` and apply its standards within the
    requested scope. It is the full reference, not another workflow.
 3. Prefer the simplest maintainable change. Preserve existing behavior, handle errors
-   explicitly, and avoid unrelated cleanup or speculative abstractions.
+   explicitly, and avoid unrelated cleanup or speculative abstractions. Let the code explain
+   itself: no separate docs files, and comments only for a non-obvious "why".
 4. Verify with the repository's relevant checks before reporting completion.
