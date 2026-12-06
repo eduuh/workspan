@@ -35,6 +35,10 @@ cd "$root"
 # A pool slot's directory name is not the repo name; the shared git dir is.
 repo=$(basename "$(git rev-parse --path-format=absolute --git-common-dir)" .git)
 [ "$repo" != "" ] && [ "$repo" != ".git" ] || repo=$(basename "$root")
+# Names below are pasted into the generated scripts, so a file name must not carry shell syntax.
+safe_names() { grep -E '^[A-Za-z0-9._/-]+$' || true; }
+repo=$(printf '%s\n' "$repo" | safe_names)
+[ -n "$repo" ] || { echo "setup-workspan: repo name has characters a script cannot hold safely" >&2; exit 2; }
 jobs=.bn/jobs
 
 build=""     # build.sh body
@@ -72,8 +76,8 @@ if [ -f package.json ]; then
   artifact=${artifact:-dist}
 fi
 
-sln=$(find . -maxdepth 2 \( -name '*.sln' -o -name '*.slnx' \) -not -path './node_modules/*' 2>/dev/null | head -n 1)
-[ -n "$sln" ] || sln=$(find . -maxdepth 2 -name '*.csproj' -not -path './node_modules/*' 2>/dev/null | head -n 1)
+sln=$(find . -maxdepth 2 \( -name '*.sln' -o -name '*.slnx' \) -not -path './node_modules/*' 2>/dev/null | safe_names | head -n 1)
+[ -n "$sln" ] || sln=$(find . -maxdepth 2 -name '*.csproj' -not -path './node_modules/*' 2>/dev/null | safe_names | head -n 1)
 if [ -n "$sln" ]; then
   found="$found dotnet"
   sln=${sln#./}
@@ -102,7 +106,7 @@ if [ -z "$build" ] && [ -f Makefile ]; then
   add build "make"
 fi
 
-dockerfiles=$(ls Dockerfile Dockerfile.* ./*.Dockerfile ./*.dockerfile 2>/dev/null | sed 's|^\./||' | tr '\n' ' ' | sed 's/ $//')
+dockerfiles=$(ls Dockerfile Dockerfile.* ./*.Dockerfile ./*.dockerfile 2>/dev/null | sed 's|^\./||' | safe_names | tr '\n' ' ' | sed 's/ $//')
 [ -n "$dockerfiles" ] && found="$found docker"
 
 if [ -z "$found" ]; then
