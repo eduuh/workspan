@@ -64,22 +64,24 @@ pub fn token_path() -> PathBuf {
 }
 
 /// The Forge key and where it came from: a non-blank `BN_FORGE_TOKEN` first, then a non-blank
-/// token file, then an OAuth sign-in (refreshed when it is about to expire). `None` when none of
-/// them holds one.
-pub fn resolve_token() -> Option<(String, TokenSource)> {
+/// token file, then an OAuth sign-in (refreshed when it is about to expire). Fails with
+/// [`missing_token_error`] when none of them holds one, or with the refresh's reason when the
+/// OAuth sign-in expired and could not be refreshed.
+pub fn resolve_token() -> io::Result<(String, TokenSource)> {
     if let Ok(v) = std::env::var(TOKEN_ENV) {
         let v = v.trim();
         if !v.is_empty() {
-            return Some((v.to_string(), TokenSource::Env));
+            return Ok((v.to_string(), TokenSource::Env));
         }
     }
     let path = token_path();
     if let Some(t) = read_token_file(&path) {
-        return Some((t, TokenSource::File(path)));
+        return Ok((t, TokenSource::File(path)));
     }
     let path = oauth::path();
-    oauth::access_token_at(&path, crate::util::now_epoch_secs())
+    oauth::access_token_at(&path, crate::util::now_epoch_secs())?
         .map(|t| (t, TokenSource::OAuth(path)))
+        .ok_or_else(missing_token_error)
 }
 
 fn read_token_file(path: &Path) -> Option<String> {

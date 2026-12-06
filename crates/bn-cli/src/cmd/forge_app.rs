@@ -282,8 +282,10 @@ fn status(cfg: &Config, json: bool) -> i32 {
         endpoint: cfg.tasks_forge_url.clone(),
         ..StatusReport::default()
     };
-    let Some((token, source)) = forge_app::resolve_token() else {
-        let msg = forge_app::missing_token_error().to_string();
+    let (token, source) = match forge_app::resolve_token() {
+        Ok(found) => found,
+        Err(e) => {
+        let msg = e.to_string();
         if json {
             println!("{}", Envelope::failure("forge status", "no_token", msg).to_json());
         } else {
@@ -292,6 +294,7 @@ fn status(cfg: &Config, json: bool) -> i32 {
             eprintln!("workspan forge status: {msg}");
         }
         return 1;
+        }
     };
     report.token_source = Some(source.describe());
     let api = forge_app::client::HttpForgeApi::new(cfg.tasks_forge_url.clone(), token);
