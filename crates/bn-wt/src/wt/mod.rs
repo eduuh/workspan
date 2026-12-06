@@ -168,8 +168,9 @@ pub enum WtCmd {
         worktree: Option<String>,
     },
     /// Reap worktrees whose WORK IS DONE and safe to remove — the orchestration's "clean up once
-    /// finished" sweep. Reaps worktrees whose PR is merged.
-    /// Skips open/no-PR worktrees and dirty worktrees.
+    /// finished" sweep. Reaps worktrees whose PR is merged, and removes the
+    /// checkout (keeping the branch) of one idle for two weeks with nothing unpushed.
+    /// Otherwise skips open/no-PR worktrees; never touches a dirty one.
     /// Dry-run by default; `--yes` executes. Default target: current worktree; `--all` sweeps the
     /// current repo; `--all-repos` sweeps every repo.
     Reap {
