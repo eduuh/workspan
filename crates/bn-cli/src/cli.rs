@@ -31,6 +31,8 @@ mod critic_cmd;
 pub(crate) use critic_cmd::CriticCmd;
 mod review_cmd;
 pub(crate) use review_cmd::ReviewCmd;
+mod learnings_cmd;
+pub(crate) use learnings_cmd::LearningsCmd;
 mod on_cmd;
 pub(crate) use on_cmd::OnCmd;
 mod control_cmd;
@@ -270,12 +272,16 @@ pub(crate) enum CmdReview {
     Learnings {
         #[command(subcommand)]
         action: Option<LearningsCmd>,
-        /// Rolling window of N days instead of the configured weekly anchor.
-        #[arg(long)]
+        /// Rolling window instead of the configured weekly anchor: days (`28`), or `14d` / `4w`.
+        #[arg(long, value_parser = crate::cmd::learnings::parse_days)]
         since: Option<i64>,
         /// Widen to the entire daily history (overrides the window).
         #[arg(long)]
         all: bool,
+        /// Only themes (a skill, a repo) with at least N entries: the same complaint twice is a
+        /// signal, a one-off gripe is noise.
+        #[arg(long, value_name = "N")]
+        min: Option<usize>,
         /// Only learnings recorded in this repo (basename, e.g. `workspan`).
         #[arg(long)]
         repo: Option<String>,
@@ -992,29 +998,6 @@ pub(crate) enum McpCmd {
         /// when stdin is not a terminal, so cron and piped installs behave this way already.
         #[arg(long)]
         no_prompt: bool,
-    },
-}
-
-#[derive(Subcommand, Debug)]
-pub(crate) enum LearningsCmd {
-    /// Promote a learning to durable — mark it worth keeping (the human-in-the-loop "keep"). The
-    /// query is a learning key from the view (e.g. `l3f9a12bc`) or a unique case-insensitive text
-    /// substring; an ambiguous substring lists the candidates so you can rerun with a key.
-    Promote {
-        /// Learning key (from the view) or a unique text substring.
-        query: Vec<String>,
-        /// Optional rationale recorded alongside the decision.
-        #[arg(long)]
-        note: Option<String>,
-    },
-    /// Dismiss a one-off learning so it stops surfacing as unreviewed (the human-in-the-loop
-    /// "drop"). Same key-or-substring resolution as `promote`.
-    Dismiss {
-        /// Learning key (from the view) or a unique text substring.
-        query: Vec<String>,
-        /// Optional rationale recorded alongside the decision.
-        #[arg(long)]
-        note: Option<String>,
     },
 }
 

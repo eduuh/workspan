@@ -116,6 +116,7 @@ pub(super) fn route(cfg: &Config, action: CmdReview, json: bool) {
             action,
             since,
             all,
+            min,
             repo,
             skill,
             mine,
@@ -136,7 +137,7 @@ pub(super) fn route(cfg: &Config, action: CmdReview, json: bool) {
                     skill,
                     author,
                 };
-                emit_learnings(cfg, &filter, json);
+                emit_learnings(cfg, &filter, min, json);
             }
             Some(LearningsCmd::Promote { query, note }) => emit_learnings_review(
                 cfg,
