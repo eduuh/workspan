@@ -34,11 +34,11 @@ pub(crate) enum ForgeAgentCmd {
     /// `workspan forge login` key (running `forge login` first when there is none), checks the
     /// connection, then runs a tick straight away.
     Connect {
-        /// Read a pasted `fam_` key from stdin without opening a browser (for pipes and scripts).
+        /// Use a pasted `fam_` agent key instead of the OAuth sign-in (for pipes and scripts).
         #[arg(long, conflicts_with = "automate")]
         paste: bool,
-        /// Mint the key by automating a dedicated browser profile (`workspan forge login`)
-        /// instead of opening Forge's settings in your default browser for you to copy it.
+        /// Mint a `fam_` agent key by automating a dedicated browser profile (`workspan forge
+        /// login`) instead of the OAuth sign-in.
         #[arg(long)]
         automate: bool,
         /// Then connect every mesh machine too, sending the key over ssh stdin.
@@ -128,8 +128,17 @@ fn endpoint(cfg: &Config) -> Option<Endpoint> {
         if !fa::experimental(&cfg.forge_agent) {
             return None;
         }
-        let (token, _) = bn_core::forge_app::resolve_token()?;
-        fa::login_endpoint(&cfg.tasks_forge_url, &token, &cfg.forge_agent)
+        let (token, source) = bn_core::forge_app::resolve_token()?;
+        match source {
+            // An OAuth access token has no `fam_` shape to check; the server is the judge.
+            bn_core::forge_app::TokenSource::OAuth(_) => (cfg.forge_agent.enabled != Some(false))
+                .then(|| Endpoint {
+                    name: "forge-oauth".into(),
+                    url: cfg.tasks_forge_url.clone(),
+                    token,
+                }),
+            _ => fa::login_endpoint(&cfg.tasks_forge_url, &token, &cfg.forge_agent),
+        }
     })
 }
 
@@ -534,8 +543,53 @@ fn release(cfg: &Config, id: &str, json: bool) -> i32 {
     }
 }
 
-/// Where a family admin creates an agent key.
+/// Where Forge shows the MCP connection details (client id and secret).
 const FORGE_KEY_PAGE: &str = "https://forge.wira360.com/settings?tab=family";
+
+/// OAuth sign-in in the default browser. The client secret comes from an earlier sign-in, or is
+/// asked for once (hidden) and kept in `forge-oauth.json`.
+fn oauth_sign_in(cfg: &Config) -> Result<(), String> {
+    use bn_core::forge_app::oauth;
+    let path = oauth::path();
+    let prior = oauth::load(&path);
+    let client_id = prior
+        .as_ref()
+        .map_or(oauth::DEFAULT_CLIENT_ID.to_string(), |s| s.client_id.clone());
+    let secret = match prior.map(|s| s.client_secret).filter(|s| !s.is_empty()) {
+        Some(s) => s,
+        None => {
+            if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                return Err(format!(
+                    "no Forge OAuth client secret yet: run `workspan forge connect` in a terminal \
+                     (the secret is under MCP connection at {FORGE_KEY_PAGE})"
+                ));
+            }
+            eprint!(
+                "Paste the Client secret from MCP connection at {FORGE_KEY_PAGE} (hidden), then Enter: "
+            );
+            let _ = std::io::stderr().flush();
+            crate::mcp::read_hidden()
+                .map(|s| bn_core::forge_app::normalize_pasted_key(&s))
+                .filter(|s| !s.is_empty())
+                .ok_or("no client secret was pasted")?
+        }
+    };
+    eprintln!("Sign in to Forge in your browser (waiting up to 5 minutes)...");
+    let open = |url: &str| {
+        open_in_browser(url);
+        eprintln!("If no browser opened, visit:\n  {url}");
+    };
+    oauth::sign_in(
+        &path,
+        &cfg.tasks_forge_url,
+        &client_id,
+        &secret,
+        std::time::Duration::from_secs(300),
+        &open,
+    )
+    .map(|_| eprintln!("Signed in; saved to {}", path.display()))
+    .map_err(|e| e.to_string())
+}
 
 /// Open `url` in the default browser. Best effort: the URL is printed either way.
 fn open_in_browser(url: &str) {
@@ -559,23 +613,21 @@ fn connect(cfg: &Config, paste: bool, automate: bool, mesh: bool, yes: bool, jso
         fail_json(json, "forge_agent", "disabled", "[forge_agent] enabled = false");
     }
     if endpoint(cfg).is_none() {
-        // No key yet. Default: Forge's settings in the default browser (your own sign-in), then a
-        // hidden paste prompt. `--automate` mints it through the playwright profile instead.
-        if !paste && !automate {
-            open_in_browser(FORGE_KEY_PAGE);
-            eprintln!(
-                "Opened {FORGE_KEY_PAGE} in your browser. Create an agent key there and copy it."
-            );
-        }
-        let exe = std::env::current_exe().unwrap_or_else(|_| "workspan".into());
-        let mut login = Command::new(exe);
-        login.args(["forge", "login"]);
-        if !automate {
-            login.arg("--paste");
-        }
-        let ok = login.status().is_ok_and(|s| s.success());
-        if !ok {
-            fail_json(json, "forge_agent", "login_failed", "workspan forge login did not finish");
+        // No credential yet. Default: OAuth sign-in in the default browser, as Forge's "MCP
+        // connection" settings describe. `--paste` takes a `fam_` agent key; `--automate` mints
+        // one through the playwright profile.
+        if paste || automate {
+            let exe = std::env::current_exe().unwrap_or_else(|_| "workspan".into());
+            let mut login = Command::new(exe);
+            login.args(["forge", "login"]);
+            if paste {
+                login.arg("--paste");
+            }
+            if !login.status().is_ok_and(|s| s.success()) {
+                fail_json(json, "forge_agent", "login_failed", "workspan forge login did not finish");
+            }
+        } else if let Err(e) = oauth_sign_in(cfg) {
+            fail_json(json, "forge_agent", "sign_in_failed", &e);
         }
     }
     let Some(ep) = endpoint(cfg) else {

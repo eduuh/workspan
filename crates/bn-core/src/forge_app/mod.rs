@@ -21,6 +21,7 @@ pub mod agent;
 pub mod client;
 pub mod ids;
 mod mapping;
+pub mod oauth;
 pub mod session;
 pub mod store;
 
@@ -42,6 +43,8 @@ pub enum TokenSource {
     Env,
     /// `<config_dir>/forge-token`.
     File(PathBuf),
+    /// An OAuth sign-in, `<config_dir>/forge-oauth.json`.
+    OAuth(PathBuf),
 }
 
 impl TokenSource {
@@ -50,6 +53,7 @@ impl TokenSource {
         match self {
             TokenSource::Env => format!("env {TOKEN_ENV}"),
             TokenSource::File(p) => format!("file {}", p.display()),
+            TokenSource::OAuth(p) => format!("oauth {}", p.display()),
         }
     }
 }
@@ -60,7 +64,8 @@ pub fn token_path() -> PathBuf {
 }
 
 /// The Forge key and where it came from: a non-blank `BN_FORGE_TOKEN` first, then a non-blank
-/// token file. `None` when neither holds one.
+/// token file, then an OAuth sign-in (refreshed when it is about to expire). `None` when none of
+/// them holds one.
 pub fn resolve_token() -> Option<(String, TokenSource)> {
     if let Ok(v) = std::env::var(TOKEN_ENV) {
         let v = v.trim();
@@ -69,7 +74,12 @@ pub fn resolve_token() -> Option<(String, TokenSource)> {
         }
     }
     let path = token_path();
-    read_token_file(&path).map(|t| (t, TokenSource::File(path)))
+    if let Some(t) = read_token_file(&path) {
+        return Some((t, TokenSource::File(path)));
+    }
+    let path = oauth::path();
+    oauth::access_token_at(&path, crate::util::now_epoch_secs())
+        .map(|t| (t, TokenSource::OAuth(path)))
 }
 
 fn read_token_file(path: &Path) -> Option<String> {

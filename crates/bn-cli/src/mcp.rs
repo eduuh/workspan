@@ -172,7 +172,7 @@ fn read_line() -> Option<String> {
     unsafe_code,
     reason = "disabling terminal echo requires the libc termios APIs"
 )]
-fn read_hidden() -> Option<String> {
+pub(crate) fn read_hidden() -> Option<String> {
     use std::os::unix::io::AsRawFd;
     let fd = std::io::stdin().as_raw_fd();
     // SAFETY: termios is a plain C struct fully initialised by tcgetattr before it is read.
@@ -193,7 +193,7 @@ fn read_hidden() -> Option<String> {
 }
 
 #[cfg(not(unix))]
-fn read_hidden() -> Option<String> {
+pub(crate) fn read_hidden() -> Option<String> {
     read_line()
 }
 
