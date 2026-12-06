@@ -353,11 +353,20 @@ pub fn kill_window_trees(wins: &[String]) -> usize {
     killed
 }
 
-/// The tmux window id the caller is attached to, or `None` when not inside tmux.
-fn current_window_id() -> Option<String> {
-    std::env::var("TMUX")
-        .ok()
-        .and_then(|_| tmux_raw(&["display-message", "-p", "#{window_id}"]))
+/// The tmux window id the caller runs in, or `None` when not inside tmux.
+///
+/// Asked of `$TMUX_PANE`, not the client: a bare `display-message -p` answers with the window the
+/// attached client is *looking at*, so a cleanup running in a background window would tree-kill
+/// itself.
+pub fn current_window_id() -> Option<String> {
+    std::env::var("TMUX").ok()?;
+    let mut args = vec!["display-message", "-p"];
+    let pane = std::env::var("TMUX_PANE").unwrap_or_default();
+    if !pane.is_empty() {
+        args.extend(["-t", pane.as_str()]);
+    }
+    args.push("#{window_id}");
+    tmux_raw(&args)
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
 }

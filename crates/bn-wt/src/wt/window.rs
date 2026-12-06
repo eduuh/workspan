@@ -684,9 +684,7 @@ pub fn kill_tmux_windows_into(wins: &[String], cwd_inside: bool, fallback: &Path
     // Kill each (non-current) window's pane process trees first — a bare `kill-window` under
     // `remain-on-exit on` would otherwise leave the agent reparented and alive.
     crate::reap::kill_window_trees(wins);
-    let cur = std::env::var("TMUX")
-        .ok()
-        .and_then(|_| tmux(&["display-message", "-p", "#{window_id}"]));
+    let cur = crate::reap::current_window_id();
     let mut current_matched = false;
     for win in wins {
         if cur.as_deref() == Some(win) {
