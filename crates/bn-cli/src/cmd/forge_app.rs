@@ -206,8 +206,15 @@ fn login_paste(json: bool) -> i32 {
     let key = if stdin.is_terminal() {
         eprint!("Paste the Forge key (fam_...), then press Enter: ");
         let echo_off = set_echo(false);
+        // Skip blank lines: a stray Enter (say, from confirming the command) is not a key.
         let mut line = String::new();
-        let read = stdin.lock().read_line(&mut line);
+        let read = loop {
+            line.clear();
+            match stdin.lock().read_line(&mut line) {
+                Ok(n) if n > 0 && line.trim().is_empty() => continue,
+                other => break other,
+            }
+        };
         if echo_off {
             set_echo(true);
         }
