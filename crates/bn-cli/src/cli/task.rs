@@ -143,6 +143,10 @@ pub(crate) enum TaskCmd {
         /// Render the prompt instead of launching an agent.
         #[arg(long)]
         dry_run: bool,
+        /// Only judge the task: print `pass` or each open gap, and exit 0 when it passes, 1 when
+        /// it does not. No agent, no writes.
+        #[arg(long, requires = "id", conflicts_with_all = ["due", "dry_run"])]
+        check: bool,
     },
     /// Decide what is genuinely doable today: rank every open task deterministically, then let an
     /// agent reorder the shortlist and stamp `day:`. Writes its reasoning to the day's triage note.
