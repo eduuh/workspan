@@ -241,6 +241,14 @@ pub enum WtCmd {
         #[arg(long, value_name = "SECS", default_value_t = 600)]
         ci_wait: u64,
     },
+    /// Is this branch current with the remote's default branch? Exit 0 level/updated, 10 behind,
+    /// 11 dirty, 12 detached, 13 conflict (aborted), 14 non-noreply committer, 15 no base.
+    BaseCheck {
+        /// Bring it current: rebase if unpublished, merge the base in if published. Stops on a
+        /// dirty tree; aborts a conflict instead of resolving it.
+        #[arg(long)]
+        update: bool,
+    },
     /// Surface worktrees with uncommitted changes — the ones `cleanup` can't remove until you
     /// commit or stash. The "stuck worktree" report (local + fast; add --pr to flag merged ones).
     Status {

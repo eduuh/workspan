@@ -28,16 +28,16 @@ some. This worktree was cut from main, but *when* is the question — a pool slo
 re-dispatched branch, or a branch someone left half-finished can all sit behind, and a stale base
 stays invisible until the PR comes up CONFLICTING or CI fails on a change that isn't yours.
 
-    git fetch origin
-    git log --oneline HEAD..origin/main    # substitute this repo's default branch
+First confirm the worktree and branch are owned by this task alone; a revision explicitly
+selected for investigation is never moved. Then:
 
-Already level: carry on. Before updating a branch, confirm the worktree and branch are exclusively
-owned by this task. Stop on dirty or shared state; do not stage or commit preexisting work merely
-to update the base. Never auto-stash. Preserve a revision explicitly selected for investigation.
-For an authorized update of a clean, owned, unpublished feature branch, load `commit-privacy`,
-rebase onto `origin/main`, and rerun the affected gates. If already published, stop unless rewriting
-that branch's history was explicitly authorized; owning its PR is not permission to force-push.
-If the rebase conflicts, stop and report the conflict rather than guessing a resolution.
+    workspan wt base-check --update
+
+It fetches, rebases an unpublished branch or merges the base into a published one (never
+rewriting pushed history), and checks the committer is the noreply address first. Exit 0: carry
+on, rerunning affected gates if it says `updated`. Any other exit stops you; report its line.
+`dirty` means preexisting work: do not stage, commit or stash it to update. `conflict` was aborted:
+report the files rather than guessing a resolution.
 
 {{bootstrap}}
 {{verification}}

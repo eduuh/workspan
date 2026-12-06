@@ -24,6 +24,7 @@ use std::time::Duration;
 
 pub(crate) use bn_wt::wt::*;
 
+mod base_check;
 mod gate;
 pub(crate) mod merge;
 mod review;
@@ -72,6 +73,7 @@ pub fn run(cfg: &Config, action: WtCmd, json: bool) {
             };
             json_exit("wt-pool-get", result)
         }
+        (json, WtCmd::BaseCheck { update }) => std::process::exit(base_check::run(update, json)),
         (_, action) => action,
     };
     std::process::exit(run_code(cfg, action));
@@ -171,6 +173,7 @@ pub fn run_code(cfg: &Config, action: WtCmd) -> i32 {
             }
         }
         WtCmd::Status { all, pr } => cmd_status(cfg, all, pr),
+        WtCmd::BaseCheck { update } => return base_check::run(update, false),
         WtCmd::Pool { action } => crate::wt_pool::run(cfg, action),
     };
     if ok {
