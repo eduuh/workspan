@@ -66,8 +66,8 @@ and `ws` as its short alias while keeping `workspan` as an executable compatibil
 An existing unrelated `ws` command is never replaced. Set `WORKSPAN_INSTALL_WP=1` during
 installation to request an optional `wp` alias; an existing `wp` command is never replaced.
 
-The `setup-bn` skill remains a compatibility alias for `setup-workspan`. Existing `BN_*` environment
-variables, `~/.config/bn`, `.bn` project files, worktree paths, internal crate names, and release
+Existing `BN_*` environment variables, `~/.config/bn`, `.bn` project files, worktree paths,
+internal crate names, and release
 binary names remain compatible. Branch-note commands and MCP tools are retired. Workspan tasks
 (file or Forge), task context, plans, and execution state do not require a branch note. Entire
 owns session history. Existing historical note files are preserved, not imported or deleted;
