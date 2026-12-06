@@ -22,7 +22,8 @@ pub(crate) enum CmdAutomation {
     },
     /// Jump to whatever needs you (prefix `j`): an fzf popup stacking live tmux windows that need
     /// you (waiting / done / blocker badges) over the cross-repo `workspan next` queue. ↵ switches to the
-    /// window or opens the link; ctrl-r reloads. Plain list when fzf is absent.
+    /// window or opens the link; ctrl-p shows the preview; ctrl-r reloads. Plain list when fzf is
+    /// absent.
     Jump {
         /// Fast-path (prefix Tab): jump straight to the top-ranked window, no picker.
         #[arg(long)]
