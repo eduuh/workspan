@@ -292,7 +292,7 @@ fn main() {
                 ..
             }))
         ) {
-            maybe_reconcile_timers(&cfg);
+            let _ = maybe_reconcile_timers(&cfg);
         }
     }
 

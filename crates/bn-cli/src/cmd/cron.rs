@@ -174,7 +174,7 @@ pub(crate) use drift::{cron_drift, cron_drift_against, print_cron_disabled_notic
 use drift::{print_cron_health, push_cron_disabled_warning};
 #[path = "cron/reconcile.rs"]
 mod reconcile;
-pub(crate) use reconcile::maybe_reconcile_timers;
+pub(crate) use reconcile::{job_cron_reconcile, maybe_reconcile_timers};
 use reconcile::registered_bn_path;
 
 pub(crate) fn emit_cron_dashboard(cfg: &Config, ctx: Option<&Resolved>, as_json: bool) {
