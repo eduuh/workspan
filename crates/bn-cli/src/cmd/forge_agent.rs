@@ -44,7 +44,7 @@ pub(crate) enum ForgeAgentCmd {
         /// Then connect every mesh machine too, sending the key over ssh stdin.
         #[arg(long)]
         mesh: bool,
-        /// Make Forge the task provider (`[tasks] provider = "forge"` in the shared config.toml)
+        /// Make Forge the task provider (`[tasks] provider = "forge"` in this machine's config.toml)
         /// without asking.
         #[arg(long)]
         yes: bool,
@@ -672,20 +672,22 @@ fn connect(cfg: &Config, paste: bool, automate: bool, mesh: bool, yes: bool, jso
     if mesh { connect_mesh(&ep, true).max(code) } else { code }
 }
 
-/// Make Forge the task provider in the shared config.toml, the one every machine reads. Asks on a
-/// terminal unless `yes`; never asks under `--json`. Returns the provider in effect afterwards.
+/// Make Forge the task provider in **this machine's** config.toml. Not the shared one: a machine
+/// whose workspan cannot sign in to Forge yet would lose every `workspan task`, so each machine
+/// switches when it connects. Asks on a terminal unless `yes`; never asks under `--json`.
+/// Returns the provider in effect afterwards.
 fn make_forge_default(cfg: &Config, yes: bool, json: bool) -> &'static str {
     use bn_core::task_store::TaskProviderKind;
     if cfg.tasks_provider == TaskProviderKind::ForgeApp {
         return "forge";
     }
-    let path = bn_core::resolver::shared_config_path();
+    let path = bn_core::resolver::machine_config_path();
     if !yes {
         if json || !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
             return "file";
         }
         print!(
-            "Make Forge the task provider on every machine ({})?\n  \
+            "Make Forge the task provider on this machine ({})?\n  \
              Tasks in tasks.txt stay there and stop showing in `workspan task`. [y/N] ",
             path.display()
         );
@@ -719,6 +721,15 @@ fn make_forge_default(cfg: &Config, yes: bool, json: bool) -> &'static str {
 /// `forge connect` there. 1 when any machine failed.
 fn connect_mesh(ep: &Endpoint, verbose: bool) -> i32 {
     use crate::cmd::agent::mesh::{tunnel_hosts, REMOTE_PATH};
+    if ep.name == "forge-oauth" {
+        // An OAuth access token expires and is tied to this machine's sign-in; handing it (or the
+        // refresh token) to other machines would share one session. Each machine signs in itself.
+        eprintln!(
+            "forge-agent: --mesh needs a fam_ agent key; with an OAuth sign-in, run \
+             `workspan forge connect` on each machine"
+        );
+        return 1;
+    }
     let hosts = tunnel_hosts();
     if hosts.is_empty() {
         eprintln!("forge-agent: no mesh machines (workspan machine join / tunnel-setup)");

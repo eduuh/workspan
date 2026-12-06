@@ -59,7 +59,7 @@ pub(crate) enum ForgeAppCmd {
         /// Then connect every mesh machine too, sending the key over ssh stdin.
         #[arg(long)]
         mesh: bool,
-        /// Make Forge the task provider (`[tasks] provider = "forge"` in the shared config.toml)
+        /// Make Forge the task provider (`[tasks] provider = "forge"` in this machine's config.toml)
         /// without asking.
         #[arg(long)]
         yes: bool,

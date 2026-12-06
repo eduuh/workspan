@@ -243,9 +243,9 @@ A claim is a lease, not a lock. While the agent runs, the tick renews it. If the
 | `experimental` | `false` | Turns on the fast-connect path. `BN_FORGE_EXPERIMENTAL=1` also turns it on. See below. |
 
 **Experimental fast connect.** With `experimental` on:
-- `workspan forge connect` connects the machine in one step. It uses the Forge MCP entry, or the `workspan forge login` key against `[tasks] forge_url` (it runs the login first when there is no key; `--paste` takes a pasted key). It checks the connection, prints the round-trip time and the number of claimable tasks, then runs a tick straight away.
+- `workspan forge connect` connects the machine in one step. It uses a saved credential (a Forge MCP entry, the `forge login` key, or an earlier sign-in). With none, it signs in with OAuth in your default browser, the way Forge's **Settings → Family → MCP connection** describes: authorization code with PKCE over a loopback redirect. It asks once for the client secret shown there and keeps it with the tokens in `<config_dir>/forge-oauth.json` (0600, never synced); tokens refresh on their own. `--paste` takes a `fam_` agent key instead, and `--automate` mints one through a dedicated browser profile. It checks the connection, prints the round-trip time and the number of claimable tasks, and offers to set `[tasks] provider = "forge"` in **this machine's** config.toml. It never touches the shared file, because a machine whose workspan cannot sign in yet would lose `workspan task`. Then it runs a tick straight away.
 - Each tick reuses one in-process MCP session for all its calls, instead of starting a new `workspan-mcp --forge-call` process for each call.
-- `workspan forge connect --mesh` then connects every mesh machine the same way. The key travels over ssh stdin. To make those machines' own ticks use experimental mode, set `experimental = true` in the shared config.toml.
+- `workspan forge connect --mesh` then connects every mesh machine the same way. The key travels over ssh stdin. This works with a `fam_` key only; with an OAuth sign-in, run `connect` on each machine. To make those machines' own ticks use experimental mode, set `experimental = true` in the shared config.toml.
 - `workspan forge watch [--every 30]` ticks in the foreground, so a task starts within seconds of being assigned.
 
 ### `[log]`
