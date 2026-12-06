@@ -13,6 +13,17 @@ pub(crate) enum ReposCmd {
     /// The inventory: every bare clone under the worktree layout's bare root, with its default
     /// branch, branch/worktree counts and last-commit age. The default when no subcommand is given.
     List,
+    /// Every branch worktree across the fleet that needs you: uncommitted changes, commits not
+    /// pushed (or no upstream at all), and how far it trails the repo's default branch. Local
+    /// only — no fetch, no PR lookup — so "behind" is against the last fetched remote ref.
+    Status {
+        /// Also list worktrees with nothing to do (clean and pushed).
+        #[arg(long)]
+        all: bool,
+        /// Restrict to these repos by name (repeatable). Default: every cloned repo.
+        #[arg(long, value_name = "NAME")]
+        repo: Vec<String>,
+    },
     /// Run a command once per repo, in parallel, and report every repo's exit code.
     ///
     /// Runs in each repo's default-branch worktree (`<worktree_dir>/<repo>/main`), which every
