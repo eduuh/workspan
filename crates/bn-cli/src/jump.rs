@@ -493,9 +493,62 @@ fn active_pane(wid: &str) -> Option<String> {
     })
 }
 
+/// Server options holding the way back for `workspan jump --back` (prefix `BSpace`): the window a
+/// jump left, and the window it landed on.
+const BACK_OPT: &str = "@bn_jump_back";
+const LANDED_OPT: &str = "@bn_jump_landed";
+
+/// Jump to a window, first remembering where you were so `prefix BSpace` can return.
+fn goto(wid: &str) {
+    remember_origin(wid);
+    switch_to(wid);
+}
+
+/// Record the current window as the way back before jumping to `target`. While you are still on the
+/// window the previous jump landed on (cycling with `prefix Tab`), the first origin is kept, so
+/// back returns to where the chain started rather than to the last agent.
+pub(crate) fn remember_origin(target: &str) {
+    let Some(cur) = tmux(&["display-message", "-p", "#{window_id}"]) else {
+        return;
+    };
+    if cur.is_empty() || cur == target {
+        return;
+    }
+    let landed = tmux(&["show-options", "-gqv", LANDED_OPT]).unwrap_or_default();
+    if cur != landed {
+        set_opt(BACK_OPT, &cur);
+    }
+    set_opt(LANDED_OPT, target);
+}
+
+fn set_opt(name: &str, value: &str) {
+    warn_unreachable("jump", tmux_run_try(&["set-option", "-g", name, value]));
+}
+
+/// `workspan jump --back` (prefix `BSpace`): return to the window the last jump left. It swaps the
+/// two ends, so pressing it again goes back to where you jumped.
+pub fn back() {
+    let back = tmux(&["show-options", "-gqv", BACK_OPT]).unwrap_or_default();
+    // A window that closed since is gone from the server; `display-message -t` then fails.
+    let alive =
+        !back.is_empty() && tmux(&["display-message", "-p", "-t", &back, "#{window_id}"]).is_some();
+    if !alive {
+        warn_unreachable(
+            "jump",
+            tmux_run_try(&["display-message", "no jump to go back from"]),
+        );
+        return;
+    }
+    if let Some(cur) = tmux(&["display-message", "-p", "#{window_id}"]) {
+        set_opt(BACK_OPT, &cur);
+    }
+    set_opt(LANDED_OPT, &back);
+    switch_to(&back);
+}
+
 /// Switch the calling client to a window (ids are server-global): resolve its session, switch the
 /// client there, then select the window.
-fn goto(wid: &str) {
+fn switch_to(wid: &str) {
     if let Some(sess) = tmux(&["display-message", "-p", "-t", wid, "#{session_name}"]) {
         warn_unreachable("jump", tmux_run_try(&["switch-client", "-t", &sess]));
     }

@@ -8,11 +8,14 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
         CmdAutomation::Jump {
             next,
             session,
+            back,
             pick_stage,
             pick_fields,
         } => {
             if let Some(s) = pick_stage {
                 jump::stage(cfg, s, &pick_fields)
+            } else if back {
+                jump::back()
             } else if next {
                 jump::next()
             } else if session {
