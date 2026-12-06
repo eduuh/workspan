@@ -10,15 +10,18 @@
 //! - [`store`]: [`store::ForgeTaskStore`], the [`crate::task_store::TaskStore`] that maps Forge
 //!   activities to workspan tasks on load and pushes only what changed on save.
 //! - [`session`]: one client per endpoint and key per process, so stores share an MCP session.
+//! - [`agent`]: the agent loop's rules (claim, heartbeat, reconcile) for `workspan forge connect|watch|run-once`.
 //! - [`ids`]: the per-endpoint high-water mark that keeps workspan ids from being reused.
 //! - this module: where the credential comes from ([`resolve_token`], [`write_token`]).
 //!
 //! The credential is a `fam_` API key minted for the family's agent member (`workspan forge login`). It
 //! travels only in the `Authorization` header and is never logged or printed.
 
+pub mod agent;
 pub mod client;
 pub mod ids;
 mod mapping;
+pub mod oauth;
 pub mod session;
 pub mod store;
 
@@ -40,6 +43,8 @@ pub enum TokenSource {
     Env,
     /// `<config_dir>/forge-token`.
     File(PathBuf),
+    /// An OAuth sign-in, `<config_dir>/forge-oauth.json`.
+    OAuth(PathBuf),
 }
 
 impl TokenSource {
@@ -48,6 +53,7 @@ impl TokenSource {
         match self {
             TokenSource::Env => format!("env {TOKEN_ENV}"),
             TokenSource::File(p) => format!("file {}", p.display()),
+            TokenSource::OAuth(p) => format!("oauth {}", p.display()),
         }
     }
 }
@@ -58,7 +64,8 @@ pub fn token_path() -> PathBuf {
 }
 
 /// The Forge key and where it came from: a non-blank `BN_FORGE_TOKEN` first, then a non-blank
-/// token file. `None` when neither holds one.
+/// token file, then an OAuth sign-in (refreshed when it is about to expire). `None` when none of
+/// them holds one.
 pub fn resolve_token() -> Option<(String, TokenSource)> {
     if let Ok(v) = std::env::var(TOKEN_ENV) {
         let v = v.trim();
@@ -67,7 +74,12 @@ pub fn resolve_token() -> Option<(String, TokenSource)> {
         }
     }
     let path = token_path();
-    read_token_file(&path).map(|t| (t, TokenSource::File(path)))
+    if let Some(t) = read_token_file(&path) {
+        return Some((t, TokenSource::File(path)));
+    }
+    let path = oauth::path();
+    oauth::access_token_at(&path, crate::util::now_epoch_secs())
+        .map(|t| (t, TokenSource::OAuth(path)))
 }
 
 fn read_token_file(path: &Path) -> Option<String> {
@@ -125,6 +137,35 @@ fn write_token_at(path: &Path, key: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// A pasted key with what terminals and copy buttons add around it removed: bracketed-paste
+/// markers and other control characters, surrounding quotes or backticks, a `Bearer ` prefix.
+pub fn normalize_pasted_key(raw: &str) -> String {
+    let k = raw
+        .replace("\u{1b}[200~", "")
+        .replace("\u{1b}[201~", "")
+        .replace(|c: char| c.is_control(), "");
+    let k = k
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\'' || c == '`')
+        .trim();
+    let k = k.strip_prefix("Bearer ").unwrap_or(k).trim();
+    k.to_string()
+}
+
+/// Why `key` is not a Forge key, without repeating any of it: safe to print.
+pub fn key_rejection(key: &str) -> &'static str {
+    let k = key.trim();
+    if k.is_empty() {
+        "nothing was pasted"
+    } else if !k.starts_with("fam_") {
+        "it does not start with fam_ (copy the agent key itself, not its name or id)"
+    } else if k.chars().any(char::is_whitespace) {
+        "it contains spaces or line breaks"
+    } else {
+        "it is too short"
+    }
+}
+
 /// `true` when `key` looks like a Forge family API key (`fam_…`). A shape check for friendlier
 /// errors, not validation: the server is the authority.
 pub fn looks_like_key(key: &str) -> bool {
@@ -135,6 +176,26 @@ pub fn looks_like_key(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pasted_keys_lose_terminal_and_copy_noise() {
+        for raw in [
+            "fam_abcdef123",
+            "  fam_abcdef123\n",
+            "\u{1b}[200~fam_abcdef123\u{1b}[201~",
+            "\"fam_abcdef123\"",
+            "`fam_abcdef123`",
+            "Bearer fam_abcdef123",
+            "fam_abcdef123\r\n",
+        ] {
+            let k = normalize_pasted_key(raw);
+            assert_eq!(k, "fam_abcdef123", "{raw:?}");
+            assert!(looks_like_key(&k));
+        }
+        assert_eq!(key_rejection(""), "nothing was pasted");
+        assert!(key_rejection("sk_live_x").contains("fam_"));
+        assert!(!key_rejection("sk_live_secret").contains("secret"));
+    }
 
     #[test]
     fn token_file_is_written_private_and_read_back_trimmed() {

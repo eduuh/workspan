@@ -126,7 +126,7 @@ esac
 #
 # Binaries come from the latest versioned GitHub release, never from a compile here. Every merge
 # to main publishes one (`vX.Y.Z`, all platforms, only after the full CI gate passed on that exact
-# commit — see docs/releases.md), so a new machine is wired up in the time two archives take to
+# commit), so a new machine is wired up in the time two archives take to
 # download instead of the minutes a cold cargo build costs. That is the whole point of the split:
 # no machine should need a working cargo to RUN bn. When the binaries you need are not in that
 # release yet (an unmerged branch, a local patch, a platform the release skips), run ./build.sh

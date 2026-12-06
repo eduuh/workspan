@@ -213,6 +213,7 @@ dependencies = [
 name = "bn-core"
 version = "0.6.0"
 dependencies = [
+ "base64 0.22.1",
  "bincode",
  "bn-core",
  "chrono",
@@ -221,6 +222,7 @@ dependencies = [
  "gethostname",
  "iana-time-zone",
  "libc",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

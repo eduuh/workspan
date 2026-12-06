@@ -43,6 +43,7 @@ Config {
         max_runtime_mins: 120,
         harness: None,
         mcp_config: None,
+        experimental: false,
     },
     nodes: [],
     coarse_sizes: CoarseSizes {

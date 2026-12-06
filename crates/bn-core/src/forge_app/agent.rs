@@ -38,6 +38,10 @@ pub struct ForgeAgentConfig {
     /// `~/.claude.json`. Keeps the agent key out of your own Claude sessions, which would otherwise
     /// act in Forge as the agent. `BN_FORGE_AGENT_MCP_CONFIG` overrides it.
     pub mcp_config: Option<String>,
+    /// Opt in to the experimental fast-connect path: `forge connect`, the `forge login` key as
+    /// a fallback endpoint, one in-process MCP session per tick, and `forge watch`.
+    /// `BN_FORGE_EXPERIMENTAL=1` turns it on too.
+    pub experimental: bool,
 }
 
 impl Default for ForgeAgentConfig {
@@ -50,6 +54,7 @@ impl Default for ForgeAgentConfig {
             max_runtime_mins: 120,
             harness: None,
             mcp_config: None,
+            experimental: false,
         }
     }
 }
@@ -71,6 +76,89 @@ impl std::fmt::Debug for Endpoint {
             .field("url", &self.url)
             .finish_non_exhaustive()
     }
+}
+
+/// True when the experimental fast-connect path is on: `[forge_agent] experimental = true`, or a
+/// truthy `BN_FORGE_EXPERIMENTAL` (anything but empty, `0`, `false`, `off`, `no`).
+pub fn experimental(cfg: &ForgeAgentConfig) -> bool {
+    cfg.experimental || env_truthy(std::env::var("BN_FORGE_EXPERIMENTAL").ok().as_deref())
+}
+
+fn env_truthy(v: Option<&str>) -> bool {
+    v.map(|v| v.trim().to_ascii_lowercase())
+        .is_some_and(|v| !matches!(v.as_str(), "" | "0" | "false" | "off" | "no"))
+}
+
+/// The endpoint from the `workspan forge login` key, for a machine with no Forge MCP entry. `None`
+/// when the loop is disabled or the key is not an agent `fam_` key.
+pub fn login_endpoint(url: &str, token: &str, cfg: &ForgeAgentConfig) -> Option<Endpoint> {
+    let token = token.trim();
+    let token = token.strip_prefix("Bearer ").unwrap_or(token).trim();
+    (cfg.enabled != Some(false) && url.starts_with("http") && token.starts_with(KEY_PREFIX)).then(
+        || Endpoint {
+            name: "forge-login".into(),
+            url: url.to_string(),
+            token: token.to_string(),
+        },
+    )
+}
+
+/// `config.toml` text with `[tasks] provider = "forge"`, keeping every other line (comments
+/// included) as it was. `None` when it already says `"forge"`, so the caller writes nothing.
+pub fn with_forge_provider(text: &str) -> Option<String> {
+    const LINE: &str = "provider = \"forge\"";
+    let mut out: Vec<String> = Vec::new();
+    let mut in_tasks = false;
+    let mut seen_tasks = false;
+    let mut done = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            if in_tasks && !done {
+                // `[tasks]` had no provider line: add one at the end of the section.
+                let at = out
+                    .iter()
+                    .rposition(|l| !l.trim().is_empty())
+                    .map_or(0, |i| i + 1);
+                out.insert(at, LINE.to_string());
+                done = true;
+            }
+            in_tasks = t.split('#').next().unwrap_or("").trim() == "[tasks]";
+            seen_tasks |= in_tasks;
+        } else if in_tasks && !done {
+            if let Some(rest) = t.strip_prefix("provider") {
+                if let Some(value) = rest.trim_start().strip_prefix('=') {
+                    let value = value
+                        .split('#')
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .trim_matches('"');
+                    if value == "forge" {
+                        return None;
+                    }
+                    out.push(LINE.to_string());
+                    done = true;
+                    continue;
+                }
+            }
+        }
+        out.push(line.to_string());
+    }
+    if in_tasks && !done {
+        let at = out
+            .iter()
+            .rposition(|l| !l.trim().is_empty())
+            .map_or(0, |i| i + 1);
+        out.insert(at, LINE.to_string());
+    } else if !seen_tasks {
+        if out.last().is_some_and(|l| !l.trim().is_empty()) {
+            out.push(String::new());
+        }
+        out.push("[tasks]".to_string());
+        out.push(LINE.to_string());
+    }
+    Some(out.join("\n") + "\n")
 }
 
 /// Forge API keys start with this.
@@ -353,6 +441,76 @@ mod tests {
             ..Default::default()
         };
         assert!(discover_endpoint(&text, &named).is_none());
+    }
+
+    #[test]
+    fn experimental_is_off_by_default_and_parses() {
+        assert!(!ForgeAgentConfig::default().experimental);
+        let cfg: ForgeAgentConfig = toml::from_str("experimental = true").unwrap();
+        assert!(cfg.experimental);
+        for on in ["1", "true", "yes", "on"] {
+            assert!(env_truthy(Some(on)), "{on}");
+        }
+        for off in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("false"),
+            Some("OFF"),
+            Some("no"),
+        ] {
+            assert!(!env_truthy(off), "{off:?}");
+        }
+    }
+
+    #[test]
+    fn login_endpoint_needs_an_agent_key_and_an_enabled_loop() {
+        let cfg = ForgeAgentConfig::default();
+        let ep = login_endpoint("https://api.wira360.com/mcp", "Bearer fam_k\n", &cfg).unwrap();
+        assert_eq!(ep.token, "fam_k");
+        assert_eq!(ep.name, "forge-login");
+        assert!(login_endpoint("https://x/mcp", "ghp_k", &cfg).is_none());
+        assert!(login_endpoint("not-a-url", "fam_k", &cfg).is_none());
+        let off = ForgeAgentConfig {
+            enabled: Some(false),
+            ..Default::default()
+        };
+        assert!(login_endpoint("https://x/mcp", "fam_k", &off).is_none());
+    }
+
+    #[test]
+    fn forge_provider_is_set_without_touching_the_rest() {
+        // Replaces an existing provider, keeping comments and other keys.
+        let text =
+            "# mine\n[tasks]\nprovider = \"file\" # old\nforge_url = \"u\"\n\n[log]\nx = 1\n";
+        assert_eq!(
+            with_forge_provider(text).unwrap(),
+            "# mine\n[tasks]\nprovider = \"forge\"\nforge_url = \"u\"\n\n[log]\nx = 1\n"
+        );
+        // Adds the key to a [tasks] section that has none, before the next section.
+        let text = "[tasks]\nforge_url = \"u\"\n\n[log]\n";
+        assert_eq!(
+            with_forge_provider(text).unwrap(),
+            "[tasks]\nforge_url = \"u\"\nprovider = \"forge\"\n\n[log]\n"
+        );
+        // Adds the section when there is none, including to an empty file.
+        assert_eq!(
+            with_forge_provider("[log]\nx = 1\n").unwrap(),
+            "[log]\nx = 1\n\n[tasks]\nprovider = \"forge\"\n"
+        );
+        assert_eq!(
+            with_forge_provider("").unwrap(),
+            "[tasks]\nprovider = \"forge\"\n"
+        );
+        // Already forge: nothing to write. Another section's provider is left alone.
+        assert!(with_forge_provider("[tasks]\nprovider = \"forge\"\n").is_none());
+        let other = with_forge_provider("[git]\nprovider = \"x\"\n").unwrap();
+        assert!(other.contains("[git]\nprovider = \"x\""));
+        assert!(other.ends_with("[tasks]\nprovider = \"forge\"\n"));
+        // The result parses and says forge.
+        let v: toml::Value =
+            toml::from_str(&with_forge_provider("[tasks]\nprovider='file'\n").unwrap()).unwrap();
+        assert_eq!(v["tasks"]["provider"].as_str(), Some("forge"));
     }
 
     #[test]

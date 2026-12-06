@@ -223,7 +223,7 @@ pub struct Config {
     /// use the built-in stage-specific defaults.
     pub pipeline: PipelineConfig,
     /// `[forge_agent]`: the Forge task loop's limits. Defaults when absent.
-    pub forge_agent: crate::forge_agent::ForgeAgentConfig,
+    pub forge_agent: crate::forge_app::agent::ForgeAgentConfig,
     /// `[nodes.<node_id>]` (#729): the declarative multi-node worker registry — each node's
     /// [`crate::backlog::ExecutionTarget`], capability labels, and RAM budget, resolved to
     /// [`crate::hosts::NodeRecord`]s (sorted by `node_id` for deterministic first-fit placement).
@@ -348,7 +348,7 @@ impl Default for Config {
             hosts: HashMap::new(),
             repos: HashMap::new(),
             pipeline: PipelineConfig::default(),
-            forge_agent: crate::forge_agent::ForgeAgentConfig::default(),
+            forge_agent: crate::forge_app::agent::ForgeAgentConfig::default(),
             nodes: Vec::new(),
             coarse_sizes: crate::calib::CoarseSizes::default(),
             pool_scheduled: Vec::new(),
