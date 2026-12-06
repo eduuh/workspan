@@ -416,6 +416,9 @@ fn hand_off_own_slot(slot: &Path, worktree_dir: &Path, own_window: &str, force: 
         ),
     );
     let tmp = std::env::temp_dir();
+    // `run-shell` expands tmux formats (`#{..}`, `#(..)`) before the shell sees the command, and
+    // a branch name may contain `#`: double it so the text reaches the shell literally.
+    let job = job.replace('#', "##");
     let _ = tmux_run(&["run-shell", "-b", "-c", &tmp.to_string_lossy(), &job]);
     cprintln!("{GREEN}Closing this window and returning {slot_s}; the result lands on the attention list{NC}");
     kill_tmux_windows_into(
