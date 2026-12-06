@@ -56,6 +56,7 @@ and the PR link on the governing task/provider as they become known. Use
 id or silently fall back from Forge to a local store. Entire owns captured session reasoning and
 checkpoints. Do not maintain a second session ledger or handoff packet.
 
-CONCURRENCY DISCIPLINE: never run destructive or tree-global git commands such as `git stash`,
-`git reset --hard`, `git checkout .`, or bare `git add -A`/`git add .`. Stage only files you
-changed, prefer targeted builds/tests/searches, and stay inside this worktree.
+CONCURRENCY DISCIPLINE: the git guard hook denies destructive or tree-global git commands (bare
+stash, `reset --hard`, `checkout .`/`restore .`, bare `add -A`/`add .`, force-push). A denial is
+the answer, not an obstacle: stage only files you changed, prefer targeted builds/tests/searches,
+and stay inside this worktree.

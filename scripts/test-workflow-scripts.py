@@ -208,5 +208,24 @@ class SmallScriptTests(ScriptTest):
         self.assertIn("no tunnel hosts", r.stderr)
 
 
+class GuardGitTests(ScriptTest):
+    def decide(self, command):
+        payload = '{"tool_name":"Bash","tool_input":{"command":%s}}' % __import__("json").dumps(command)
+        r = subprocess.run(["bash", str(BIN / "guard-git.sh")], input=payload, env=self.env,
+                           capture_output=True, text=True, timeout=30)
+        return "deny" in r.stdout
+
+    def test_tree_wide_discard_and_staging_are_denied(self):
+        for c in ["git checkout .", "git checkout -- .", "git restore .", "git add -A",
+                  "git add .", "git add --all && git commit -m x", "git -C /w restore ."]:
+            self.assertTrue(self.decide(c), c)
+
+    def test_targeted_forms_pass(self):
+        for c in ["git add src/a.rs", "git add -A crates config", "git checkout main",
+                  "git checkout -- src/a.rs", "git restore --staged .", "git add ./src",
+                  "git status && git diff ."]:
+            self.assertFalse(self.decide(c), c)
+
+
 if __name__ == "__main__":
     unittest.main()
