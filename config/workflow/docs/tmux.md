@@ -135,7 +135,7 @@ The left pill shows the session name and **flips to reverse-video `PREFIX`** the
 | `t` | Kill current session, switch to next. |
 | `.` | Rename current session. |
 | `C-d` | Detach this client (leave tmux). `d` is the diff picker. |
-| `C-p` / `BSpace` | Project / worktree picker without the frecency preview. |
+| `C-p` | Project / worktree picker without the frecency preview. |
 | `C-w` | Project picker scoped to the Windows-filesystem repos. |
 
 ## Worktrees (as windows)
@@ -292,6 +292,7 @@ The three jump keys differ by **scope**, not by mechanism:
 | `b` | Toggle the second status row: agents needing you, working count, today's goals. |
 | `j` | Jump picker — windows needing you over the `workspan next` queue. |
 | `Tab` | Jump straight to the top window needing you; repeat to cycle. |
+| `BSpace` | Go back to the window you were on before the last jump (`Tab`, `j`, `` ` ``, peek `:j`); press again to go forward. |
 | `m` | Watch this window: badge it ✓ when it goes quiet. |
 
 ## Text tools and pane logs

@@ -11,6 +11,7 @@ use super::*;
 fn announce_reap(name: &str, reason: &str) {
     let body = match reason {
         "merged PR" => "PR merged — worktree reclaimed; the code is on main.",
+        "idle" => "Idle two weeks — checkout reclaimed; the branch is kept (wt add to restore).",
         _ => "Worktree reclaimed by the cleanup sweep.",
     };
     // Lifecycle: the sweep already did the work and nothing was lost, so under the default bar
@@ -132,6 +133,8 @@ pub fn cmd_reap(cfg: &Config, all: bool, all_repos: bool, execute: bool) -> bool
     // treats as "can't tell" and covers with its grace window.
     let cwds = crate::reap::process_cwds();
     let (mut reaped, mut candidates) = (0u32, 0u32);
+    // What this pass actually removed, for the one attention summary at the end.
+    let mut removed_names: Vec<String> = Vec::new();
     for wt_path in paths {
         if !wt_path.is_dir() {
             continue;
@@ -147,10 +150,21 @@ pub fn cmd_reap(cfg: &Config, all: bool, all_repos: bool, execute: bool) -> bool
             if let Some(removed) = reap_scratch(&wt_path, &name, &cwds, execute) {
                 candidates += 1;
                 reaped += u32::from(removed);
+                if removed {
+                    removed_names.push(format!("{name} (leaked scratch)"));
+                }
             }
             continue;
         }
         let Some((reason, force)) = reap_reason(&wt_path) else {
+            // Not done — but abandoned? Two idle weeks reclaim the checkout, never the branch.
+            if let Some(removed) = reap_idle(&wt_path, &name, &cwds, execute) {
+                candidates += 1;
+                reaped += u32::from(removed);
+                if removed {
+                    removed_names.push(format!("{name} (idle 2w+, branch kept)"));
+                }
+            }
             continue;
         };
         candidates += 1;
@@ -159,6 +173,7 @@ pub fn cmd_reap(cfg: &Config, all: bool, all_repos: bool, execute: bool) -> bool
                 cprintln!("{GREEN}reaped {name} ({reason}){NC}");
                 announce_reap(&name, &reason);
                 reaped += 1;
+                removed_names.push(format!("{name} ({reason})"));
             } else {
                 // Say which gate refused. "removal failed" sent people to `--force`, which is the
                 // one thing that must not happen here: the usual cause is a dirty tree, and the
@@ -183,6 +198,7 @@ pub fn cmd_reap(cfg: &Config, all: bool, all_repos: bool, execute: bool) -> bool
             println!("{found} merged branch(es) — pass --yes to delete");
         }
     }
+    attn_reap_summary(&removed_names);
     if candidates == 0 {
         println!("nothing to reap (no done + safe worktree)");
     } else if execute {
@@ -191,6 +207,26 @@ pub fn cmd_reap(cfg: &Config, all: bool, all_repos: bool, execute: bool) -> bool
         println!("{candidates} reapable — pass --yes to reap");
     }
     true
+}
+
+/// One `info` attention item per sweep that removed something, listing only what it removed — so a
+/// worktree that vanished overnight is explained on the board. Nothing reaped, nothing raised.
+fn attn_reap_summary(removed: &[String]) {
+    if removed.is_empty() {
+        return;
+    }
+    let title = format!("wt reap: reclaimed {} worktree(s)", removed.len());
+    let detail = removed.join("\n");
+    let _ = bn_core::attention::add_new(
+        &bn_core::attention::NewAttn {
+            source: "wt-reap",
+            title: &title,
+            severity: "info",
+            detail: Some(&detail),
+            ..Default::default()
+        },
+        &today(),
+    );
 }
 
 /// Seconds since `path` was last modified, or `0` when that can't be read. Zero reads as brand new
@@ -203,6 +239,83 @@ fn age_secs(path: &Path) -> i64 {
         .and_then(|t| t.elapsed().ok())
         .map(|age| age.as_secs().min(i64::MAX as u64) as i64)
         .unwrap_or(0)
+}
+
+/// Seconds since the newest activity in a branch worktree: its HEAD reflog (every commit, checkout,
+/// reset or rebase appends to it), its last commit, and its directory. `0` when none can be read,
+/// which reads as fresh to [`bn_core::idle_gc::classify`].
+fn idle_secs(wt_path: &Path) -> i64 {
+    let wt = wt_path.to_string_lossy();
+    let mut ages = vec![age_secs(wt_path)];
+    if let Some(git_dir) = git_out(&["-C", &wt, "rev-parse", "--absolute-git-dir"]) {
+        let reflog = Path::new(git_dir.trim()).join("logs/HEAD");
+        if reflog.is_file() {
+            ages.push(age_secs(&reflog));
+        }
+    }
+    if let Some(ct) = git_out(&["-C", &wt, "log", "-1", "--format=%ct"])
+        .and_then(|s| s.trim().parse::<i64>().ok())
+    {
+        ages.push((bn_core::util::now_epoch_secs() - ct).max(0));
+    }
+    ages.into_iter().min().unwrap_or(0)
+}
+
+/// Reclaim a branch worktree idle for two weeks (see [`bn_core::idle_gc`]).
+///
+/// Returns `None` when the policy keeps it, `Some(removed)` when it is a candidate. Only the
+/// checkout goes — a plain `git worktree remove` without `--force`, so git itself refuses anything
+/// dirty — and the branch stays, so `wt add <branch>` restores it. Pool slots are left to
+/// `wt pool prune`.
+fn reap_idle(
+    wt_path: &Path,
+    name: &str,
+    cwds: &[(i32, std::path::PathBuf)],
+    execute: bool,
+) -> Option<bool> {
+    if crate::wt_pool::pool_slot_root(wt_path).is_some() {
+        return None;
+    }
+    let wt = wt_path.to_string_lossy();
+    let branch = checked_out_branch(&wt)?;
+    if bn_core::agent::is_reserved_branch(&branch) {
+        return None;
+    }
+    let prefix = wt_path.join("");
+    let occupied = cwds.iter().any(|(_, cwd)| cwd.starts_with(&prefix))
+        || !tmux_windows_for(wt_path, &branch).is_empty();
+    let obs = bn_core::idle_gc::IdleObservation {
+        occupied,
+        dirty_files: dirty_count(&wt),
+        local_only_commits: local_only_commits(wt_path),
+        idle_secs: idle_secs(wt_path),
+    };
+    if !bn_core::idle_gc::classify(&obs, bn_core::idle_gc::DEFAULT_MIN_IDLE_SECS).is_reap() {
+        return None;
+    }
+    let days = obs.idle_secs / 86_400;
+    if !execute {
+        println!("would reap {name} (idle {days}d; branch {branch} kept)");
+        return Some(false);
+    }
+    let Some(bare) = find_bare_repo(wt_path) else {
+        cprintln!("{YELLOW}skip {name} — no bare repo found{NC}");
+        return Some(false);
+    };
+    let removed = crate::git::git_ok(&[
+        "--git-dir",
+        &bare.to_string_lossy(),
+        "worktree",
+        "remove",
+        &wt,
+    ]);
+    if removed {
+        cprintln!("{GREEN}reaped {name} (idle {days}d; branch {branch} kept){NC}");
+        announce_reap(name, "idle");
+    } else {
+        cprintln!("{YELLOW}skip {name} — removal failed{NC}");
+    }
+    Some(removed)
 }
 
 /// Sweep one `.agent-*` pipeline scratch checkout (see [`bn_core::scratch_gc`]).

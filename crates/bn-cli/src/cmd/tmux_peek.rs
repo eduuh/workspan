@@ -144,6 +144,7 @@ pub(crate) fn emit_tmux_peek(window: Option<String>, key: Option<String>) {
     match parse_reply(&buf) {
         Reply::Close => {}
         Reply::Jump => {
+            crate::jump::remember_origin(&wid);
             let _ = crate::proc::tmux_raw(&["switch-client", "-t", &wid]);
         }
         Reply::Send(text) => {

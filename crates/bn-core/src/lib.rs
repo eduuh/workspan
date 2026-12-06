@@ -62,6 +62,7 @@ pub mod hash;
 pub mod hosts;
 pub mod id;
 pub mod idle;
+pub mod idle_gc;
 pub mod inbox;
 pub mod insights;
 pub mod issues;
