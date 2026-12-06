@@ -26,6 +26,7 @@ pub(crate) use bn_wt::wt::*;
 
 mod base_check;
 mod gate;
+mod sweep;
 pub(crate) mod merge;
 mod review;
 
@@ -174,6 +175,7 @@ pub fn run_code(cfg: &Config, action: WtCmd) -> i32 {
         }
         WtCmd::Status { all, pr } => cmd_status(cfg, all, pr),
         WtCmd::BaseCheck { update } => return base_check::run(update, false),
+        WtCmd::Sweep { apply, windows } => sweep::cmd_sweep(cfg, apply, windows),
         WtCmd::Pool { action } => crate::wt_pool::run(cfg, action),
     };
     if ok {
