@@ -290,6 +290,8 @@ mod preflight_tests {
 
     #[test]
     fn an_empty_branch_is_refused_and_names_uncommitted_work() {
+        // Spawns git: hold the env lock so a test swapping PATH cannot hide it.
+        let _env = bn_core::test_support::env_lock();
         let t = repo();
         std::fs::write(t.path().join("a"), "2\n").unwrap();
         let e = preflight(t.path(), "main").unwrap_err();
@@ -301,6 +303,8 @@ mod preflight_tests {
 
     #[test]
     fn a_branch_with_commits_reports_the_three_dot_stat() {
+        // Spawns git: hold the env lock so a test swapping PATH cannot hide it.
+        let _env = bn_core::test_support::env_lock();
         let t = repo();
         std::fs::write(t.path().join("b"), "1\n").unwrap();
         git(t.path(), &["add", "b"]);

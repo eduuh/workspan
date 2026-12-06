@@ -221,6 +221,8 @@ mod tests {
 
     #[test]
     fn level_when_nothing_new_on_main() {
+        // Spawns git: hold the env lock so a test swapping PATH cannot hide it.
+        let _env = bn_core::test_support::env_lock();
         let (_t, _seed, work) = fixture();
         sh(&work, &["fetch", "-q"]);
         sh(&work, &["rebase", "-q", "origin/main"]);
@@ -229,6 +231,8 @@ mod tests {
 
     #[test]
     fn behind_reports_without_touching() {
+        // Spawns git: hold the env lock so a test swapping PATH cannot hide it.
+        let _env = bn_core::test_support::env_lock();
         let (_t, _seed, work) = fixture();
         let r = check(&work, false);
         assert_eq!((r.state, r.behind, r.published), (BaseState::Behind, 1, false));
@@ -236,6 +240,8 @@ mod tests {
 
     #[test]
     fn dirty_stops_even_with_update() {
+        // Spawns git: hold the env lock so a test swapping PATH cannot hide it.
+        let _env = bn_core::test_support::env_lock();
         let (_t, _seed, work) = fixture();
         fs::write(work.join("b"), "dirty\n").unwrap();
         assert_eq!(check(&work, true).state, BaseState::Dirty);
@@ -243,6 +249,8 @@ mod tests {
 
     #[test]
     fn unpublished_update_rebases() {
+        // Spawns git: hold the env lock so a test swapping PATH cannot hide it.
+        let _env = bn_core::test_support::env_lock();
         let (_t, _seed, work) = fixture();
         assert_eq!(check(&work, true).state, BaseState::Updated);
         assert_eq!(git(&work, &["rev-list", "--merges", "--count", "HEAD"]).unwrap(), "0");
@@ -251,6 +259,8 @@ mod tests {
 
     #[test]
     fn published_update_merges() {
+        // Spawns git: hold the env lock so a test swapping PATH cannot hide it.
+        let _env = bn_core::test_support::env_lock();
         let (_t, _seed, work) = fixture();
         sh(&work, &["push", "-q", "origin", "feat"]);
         let r = check(&work, true);
@@ -261,6 +271,8 @@ mod tests {
 
     #[test]
     fn conflict_aborts_and_names_files() {
+        // Spawns git: hold the env lock so a test swapping PATH cannot hide it.
+        let _env = bn_core::test_support::env_lock();
         let (_t, seed, work) = fixture();
         commit(&seed, "b", "theirs\n");
         sh(&seed, &["push", "-q", "origin", "main"]);
@@ -274,6 +286,8 @@ mod tests {
 
     #[test]
     fn detached_head_stops() {
+        // Spawns git: hold the env lock so a test swapping PATH cannot hide it.
+        let _env = bn_core::test_support::env_lock();
         let (_t, _seed, work) = fixture();
         sh(&work, &["checkout", "-q", "--detach"]);
         assert_eq!(check(&work, true).state, BaseState::Detached);
