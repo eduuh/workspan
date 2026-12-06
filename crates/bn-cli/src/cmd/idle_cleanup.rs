@@ -8,6 +8,10 @@
 //! - **load is low** — the 1-minute load average per core is under
 //!   `BN_IDLE_CLEANUP_MAX_LOAD_PCT` percent (default 50). An unreadable load does not block.
 //!
+//! Nothing here is tuned to one machine: the load limit is a fraction of whatever core count the
+//! host reports, and both signals read the same way on Linux, WSL (`/proc/loadavg`) and macOS
+//! (`sysctl vm.loadavg`), via `bn_core::machine::read_loadavg1`.
+//!
 //! When both hold, and the last idle run is at least `BN_IDLE_CLEANUP_COOLDOWN_MINS` (default 15)
 //! old, it runs `wt-cleanup` (merged-PR worktrees, leaked scratch checkouts) and then `wt-prune`
 //! (lost registrations, stale pool leases nobody is in). Both keep their own safety gates: no dirty
@@ -120,6 +124,13 @@ mod tests {
     #[test]
     fn skips_under_high_load() {
         assert!(gate("", NOW, Some(2.0), 4, None, &P).is_err());
+    }
+
+    #[test]
+    fn load_limit_scales_with_the_hosts_core_count() {
+        // The same absolute load is busy for a small box and idle for a big one.
+        assert!(gate("", NOW, Some(4.0), 4, None, &P).is_err());
+        assert!(gate("", NOW, Some(4.0), 16, None, &P).is_ok());
     }
 
     #[test]
