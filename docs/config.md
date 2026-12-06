@@ -245,6 +245,7 @@ A claim is a lease, not a lock. While the agent runs, the tick renews it. If the
 **Experimental fast connect.** With `experimental` on:
 - `workspan forge-agent connect` connects the machine in one step. It uses the Forge MCP entry, or the `workspan forge login` key against `[tasks] forge_url` (it runs the login first when there is no key; `--paste` takes a pasted key). It checks the connection, prints the round-trip time and the number of claimable tasks, then runs a tick straight away.
 - Each tick reuses one in-process MCP session for all its calls, instead of starting a new `workspan-mcp --forge-call` process for each call.
+- `workspan forge-agent connect --mesh` then connects every mesh machine the same way. The key travels over ssh stdin. To make those machines' own ticks use experimental mode, set `experimental = true` in the shared config.toml.
 - `workspan forge-agent watch [--every 30]` ticks in the foreground, so a task starts within seconds of being assigned.
 
 ### `[log]`

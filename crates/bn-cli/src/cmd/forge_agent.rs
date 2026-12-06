@@ -37,6 +37,9 @@ pub(crate) enum ForgeAgentCmd {
         /// Read a pasted `fam_` key from stdin instead of opening the browser login.
         #[arg(long)]
         paste: bool,
+        /// Then connect every mesh machine too, sending the key over ssh stdin.
+        #[arg(long)]
+        mesh: bool,
     },
     /// Experimental: tick every `--every` seconds in the foreground, so work is picked up in
     /// seconds rather than at the next five-minute tick. Ctrl-C stops it.
@@ -53,7 +56,7 @@ pub(crate) fn emit_forge_agent(cfg: &Config, action: ForgeAgentCmd, json: bool) 
         ForgeAgentCmd::Status => status(cfg, json),
         ForgeAgentCmd::RunOnce => tick(cfg, true),
         ForgeAgentCmd::Release { id } => release(cfg, &id, json),
-        ForgeAgentCmd::Connect { paste } => connect(cfg, paste, json),
+        ForgeAgentCmd::Connect { paste, mesh } => connect(cfg, paste, mesh, json),
         ForgeAgentCmd::Watch { every } => watch(cfg, every),
     }
 }
@@ -512,7 +515,7 @@ const EXPERIMENTAL_HINT: &str =
     "experimental: set `[forge_agent] experimental = true` or BN_FORGE_EXPERIMENTAL=1";
 
 /// `workspan forge-agent connect`: find or mint a key, prove the connection, tick at once.
-fn connect(cfg: &Config, paste: bool, json: bool) -> i32 {
+fn connect(cfg: &Config, paste: bool, mesh: bool, json: bool) -> i32 {
     if !fa::experimental(&cfg.forge_agent) {
         fail_json(json, "forge_agent", "experimental_off", EXPERIMENTAL_HINT);
     }
@@ -560,7 +563,8 @@ fn connect(cfg: &Config, paste: bool, json: bool) -> i32 {
             "latency_ms": ms, "claimable": claimable,
         });
         println!("{}", Envelope::success("forge_agent", data).to_json());
-        return tick(cfg, false);
+        let code = tick(cfg, false);
+        return if mesh { connect_mesh(&ep, false).max(code) } else { code };
     }
     println!(
         "forge-agent: connected to {} ({}) as {} in {ms}ms — {claimable} claimable",
@@ -568,7 +572,65 @@ fn connect(cfg: &Config, paste: bool, json: bool) -> i32 {
         ep.name,
         claimer()
     );
-    tick(cfg, true)
+    let code = tick(cfg, true);
+    if mesh { connect_mesh(&ep, true).max(code) } else { code }
+}
+
+/// Connect every mesh machine: `forge login --paste` with the key on ssh stdin (never argv), then
+/// `forge-agent connect` there. 1 when any machine failed.
+fn connect_mesh(ep: &Endpoint, verbose: bool) -> i32 {
+    use crate::cmd::agent::mesh::{tunnel_hosts, REMOTE_PATH};
+    let hosts = tunnel_hosts();
+    if hosts.is_empty() {
+        eprintln!("forge-agent: no mesh machines (workspan machine join / tunnel-setup)");
+        return 1;
+    }
+    let remote = format!(
+        "{REMOTE_PATH} workspan forge login --paste >/dev/null && \
+         BN_FORGE_EXPERIMENTAL=1 workspan forge-agent connect"
+    );
+    let mut failed = 0;
+    for host in &hosts {
+        let child = Command::new("ssh")
+            .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host.as_str()])
+            .arg(&remote)
+            .stdin(Stdio::piped())
+            .stdout(if verbose { Stdio::piped() } else { Stdio::null() })
+            .stderr(Stdio::piped())
+            .spawn();
+        let out = child.and_then(|mut c| {
+            if let Some(mut stdin) = c.stdin.take() {
+                writeln!(stdin, "{}", ep.token)?;
+            }
+            c.wait_with_output()
+        });
+        match out {
+            // Quiet (`--json`) keeps stdout to the one envelope.
+            Ok(o) if o.status.success() => {
+                if verbose {
+                    let line = String::from_utf8_lossy(&o.stdout);
+                    println!("{host}: {}", line.lines().next().unwrap_or("connected"));
+                }
+            }
+            Ok(o) => {
+                failed += 1;
+                let err = String::from_utf8_lossy(&o.stderr);
+                eprintln!("{host}: failed — {}", err.lines().last().unwrap_or("ssh error"));
+            }
+            Err(e) => {
+                failed += 1;
+                eprintln!("{host}: failed — {e}");
+            }
+        }
+    }
+    if failed == 0 && verbose {
+        println!(
+            "mesh: {} machine(s) connected. For their own ticks to use experimental mode, set \
+             `[forge_agent] experimental = true` in the shared config.toml.",
+            hosts.len()
+        );
+    }
+    i32::from(failed > 0)
 }
 
 /// `workspan forge-agent watch`: tick in a loop until interrupted.
