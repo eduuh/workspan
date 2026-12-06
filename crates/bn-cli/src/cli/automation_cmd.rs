@@ -34,6 +34,9 @@ pub(crate) enum CmdAutomation {
         /// Session-scoped window picker (every session).
         #[arg(long)]
         session: bool,
+        /// Go back (prefix `BSpace`): return to the window the last jump left. Again goes forward.
+        #[arg(long)]
+        back: bool,
         /// Internal: the fzf callback stage a `jump` session re-invokes (list/preview).
         #[arg(long, hide = true, value_enum)]
         pick_stage: Option<jump::JumpStage>,
