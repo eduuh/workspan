@@ -434,19 +434,21 @@ fn grep(
 fn pick_hit(hits: &[Hit]) -> i32 {
     use std::io::Write;
     use std::process::Stdio;
-    // Tab-separated: display, file, line. Bare-dir hits have no file to open or preview.
+    // Tab-separated: index, file, line, display. Only the index is read back; file and line come
+    // from the hit itself, so matched text (which a repo controls) can never become an argument.
+    // Display goes last with tabs/newlines flattened, so it cannot shift the preview's columns.
     let rows: Vec<String> = hits
         .iter()
-        .map(|h| {
+        .enumerate()
+        .map(|(i, h)| {
             let file = h
                 .file
                 .as_ref()
-                .map(|f| f.to_string_lossy().to_string())
+                .map(|f| f.to_string_lossy().replace(['\t', '\n'], " "))
                 .unwrap_or_default();
-            format!(
-                "{}/{}:{}: {}\t{file}\t{}",
-                h.repo, h.path, h.line, h.text, h.line
-            )
+            let shown = format!("{}/{}:{}: {}", h.repo, h.path, h.line, h.text)
+                .replace(['\t', '\n', '\r'], " ");
+            format!("{i}\t{file}\t{}\t{shown}", h.line)
         })
         .collect();
     let Ok(mut child) = Command::new("fzf")
@@ -455,7 +457,7 @@ fn pick_hit(hits: &[Hit]) -> i32 {
             "--delimiter",
             "\t",
             "--with-nth",
-            "1",
+            "4",
             "--header",
             "workspan repos grep · enter opens in $EDITOR, esc cancels",
             "--preview",
@@ -481,17 +483,25 @@ fn pick_hit(hits: &[Hit]) -> i32 {
         return 1;
     };
     let row = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
-    let mut cols = row.split('\t');
-    let (Some(shown), Some(file), Some(line)) = (cols.next(), cols.next(), cols.next()) else {
+    let Some(hit) = row
+        .split('\t')
+        .next()
+        .and_then(|i| i.parse::<usize>().ok())
+        .and_then(|i| hits.get(i))
+    else {
         return 0; // cancelled
     };
-    if file.is_empty() {
-        println!("{shown}  (no worktree to open; searched the bare clone)");
+    let Some(file) = &hit.file else {
+        println!(
+            "{}/{}:{}  (no worktree to open; searched the bare clone)",
+            hit.repo, hit.path, hit.line
+        );
         return 0;
-    }
+    };
     let editor = std::env::var("EDITOR").unwrap_or_else(|_| "nvim".to_string());
     let status = Command::new(&editor)
-        .arg(format!("+{line}"))
+        .arg(format!("+{}", hit.line))
+        .arg("--")
         .arg(file)
         .status();
     i32::from(!status.is_ok_and(|s| s.success()))
