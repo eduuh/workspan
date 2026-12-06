@@ -127,20 +127,16 @@ This works wherever the target runs. When the target is not live here, workspan 
 
 ## Upgrade workspan everywhere
 
-On each machine, in its `bn/main` worktree, as a `remote-job.sh` job (see above):
-
 ```sh
-git pull --ff-only && ./build.sh && workspan run tunnel-setup
+sh ~/.config/bn/repo/config/jobs/machine-upgrade.sh            # dry run: what each host would do
+sh ~/.config/bn/repo/config/jobs/machine-upgrade.sh --go [machine...]
 ```
 
-A machine with no GitHub credentials asks for a username on `git pull` and hangs there. Push to it from a machine that has the commits instead, then fast-forward it:
-
-```sh
-git push ssh://<machine>/home/<user>/projects/bare/bn.git origin/main:refs/remotes/origin/main
-ssh <machine> 'git -C ~/projects/worktree/bn/main merge --ff-only origin/main'
-```
-
-Check with `workspan run fleet` (or `sh ~/.config/bn/repo/config/jobs/fleet.sh <repo>`): every machine should show the same workspan git hash.
+It fast-forwards each machine's main worktree to this machine's `origin/main` (pushing over ssh
+when the machine has no GitHub credentials, so nothing hangs on a login prompt), builds with
+`./build.sh` and runs `workspan run tunnel-setup` as a `remote-job.sh` job on every machine at
+once, then checks each machine's `workspan --version` hash against `origin/main`. Default: every
+tunnel host. `workspan run fleet` shows the same hashes at any time.
 
 To try an unmerged branch on another machine, remember that workspan's bare clones fetch only `main`: `git pull` in that branch's worktree fetches nothing new. Use `git fetch origin <branch> && git merge --ff-only FETCH_HEAD`, then `./build.sh`.
 
