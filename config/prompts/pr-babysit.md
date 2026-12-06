@@ -15,9 +15,10 @@ Your assignment: **{{task}}**
   before checkout or merge; stop on dirty, shared, or uncertain state. Load `commit-privacy`
   before creating or publishing commits. Never force-push; only add authorized commits.
 - Never merge, close or retitle a PR, and never touch a PR not in your checklist.
-- Conflicts: merge `origin/<base>` into the branch (a merge commit, not a rebase, so nobody's
-  local copy is rewritten). Resolve keeping both sides' intent; when the two genuinely disagree,
-  stop on that PR and say so rather than guess.
+- Conflicts: run `workspan wt base-check --update` on the checked-out branch. On a published
+  branch it merges `origin/<base>` (never a rebase), so `updated` means it merged cleanly. `conflict`
+  aborts and names the files: then `git merge origin/<base>` yourself and resolve keeping both
+  sides' intent; when the two genuinely disagree, stop on that PR and say so rather than guess.
 - Red CI: reproduce the failing check locally and fix the cause on the branch. Never delete or
   weaken a test or check.
 - Stuck 20 minutes on one PR: comment the concrete blocker on it, update the task, and move on.
