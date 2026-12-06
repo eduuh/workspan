@@ -113,25 +113,17 @@ Nearby code plus applicable repository instructions is usually sufficient. Inves
 - Clear folder structure reflecting architecture
 - Avoid "god files" (files > 500 lines)
 
-## Commenting Principles
+## Comments and Docs
 
-### When to Comment
-- **Document "what"**: Describe what the code does
-- **Explain "why"**: Clarify reasoning behind decisions
-- **Note limitations**: Document known constraints or edge cases
-- **API documentation**: Public interfaces need clear documentation
+The code explains itself. Make it readable through names, types and small functions, not prose.
 
-### Comment Scope
-- Comment the "what" and "why"; the code itself communicates the "how"
-- Record historical context in version control commit messages, not in comments
-- Delete commented-out code (retrieve from git history when needed)
-- Write comments that add information beyond what the code states
-
-### Comment Quality
-- Write comments that remain accurate regardless of future code changes; avoid references to dates, versions, or temporary state
-- Update comments when changing code
-- Use proper grammar and formatting
-- Write for future maintainers
+- No separate docs: no `docs/` pages, module READMEs, design write-ups or architecture notes in
+  the repo. The top-level README stays short; history belongs in commit messages.
+- Comment only a non-obvious "why" (a constraint, a workaround, a surprising choice) in one or
+  two lines. Never restate what the code does, narrate history, or point at other docs.
+- No docstrings on every function; document a public API only where its contract is not clear
+  from the signature.
+- Delete commented-out code and comments that have gone stale.
 
 ## Refactoring Approach
 
@@ -184,20 +176,6 @@ Nearby code plus applicable repository instructions is usually sufficient. Inves
 - OWASP Top 10:2025 shifted from symptoms to root causes; added "Software Supply Chain Failures" (A03) and "Mishandling of Exceptional Conditions" (A10)
 - Recent research indicates AI-generated code shows elevated rates of access control gaps — treat authentication and authorization as high-priority review targets
 - OpenSSF published "Security-Focused Guide for AI Code Assistant Instructions" — recommends language-specific, actionable constraints over generic advice
-
-## Documentation
-
-### Code Documentation
-- Document public APIs and interfaces
-- Include usage examples for complex functionality
-- Maintain README files for modules
-- Update documentation in the same commit that changes the corresponding behavior
-
-### Architecture Documentation
-- Document high-level design decisions
-- Explain integration points
-- Clarify data flows and boundaries
-- Record trade-offs and alternatives considered
 
 ## Version Control Practices
 
