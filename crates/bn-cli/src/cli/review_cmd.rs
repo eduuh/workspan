@@ -12,12 +12,12 @@ pub(crate) enum ReviewCmd {
     /// plan-review for --repo/--branch, reusing the open one on a change-request re-submit, and
     /// prints its id. The plan comes from --plan "<text>", --plan-file <path>, or stdin (default).
     Submit {
-        /// Repo the plan is for.
+        /// Repo the plan is for. Default: this worktree's repo.
         #[arg(long)]
-        repo: String,
-        /// Dispatched branch the plan is for (e.g. dispatch/349).
+        repo: Option<String>,
+        /// Branch the plan is for (e.g. dispatch/349). Default: this worktree's branch.
         #[arg(long)]
-        branch: String,
+        branch: Option<String>,
         /// The agent/harness session id, for the trail.
         #[arg(long)]
         session: Option<String>,

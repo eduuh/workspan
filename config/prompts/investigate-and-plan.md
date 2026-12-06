@@ -36,8 +36,8 @@ lane will burn down. Once the plan is submitted, STOP for human review.
    artifact is the contract.
 
 4. **Submit the plan to review (raise the Planning gate).** Run
-   `workspan review submit --repo <repo> --branch <branch> --plan-file "$(workspan plan path)"`
-   (repo and branch are the current worktree's; inspect Git identity). It prints the review id and
+   `workspan review submit --plan-file "$(workspan plan path)"` from the worktree (repo and branch
+   default to it). It prints the review id and
    raises the **Planning** attention entry the Plan gate waits on. If it fails, report its error and
    stop. Do **not** implement: execution picks up only after a human approves.
 
