@@ -96,17 +96,16 @@ This works wherever the target runs. When the target is not live here, workspan 
 ## Run commands on another machine
 
 - A quick command: `ssh <machine> '<command>'`. It rides one shared connection per machine, so repeated calls cost well under a second.
-- Anything longer than a minute (builds, installs, clones) goes in a tmux window there, never on a bare ssh session. A tunnel blip kills the session and everything under it. Write the job as a script file first, so there is one layer of quoting instead of three (nested `bash -lc "..."` inside a tmux command inside ssh broke silently twice: the window closed at once and nothing ran):
+- Anything longer than a minute (builds, installs, clones) goes in a tmux window there, never on a bare ssh session: a tunnel blip kills the session and everything under it. `remote-job.sh` does this — window in the host's `bn-jobs` session, login shell, log, exit marker — so do not hand-write heredocs and marker loops:
 
   ```sh
-  ssh <machine> 'cat > /tmp/job.sh <<"EOF"
-  cd ~/projects/worktree/bn/main && git merge --ff-only origin/main && ./build.sh
-  echo "job-rc=$?"
-  EOF
-  tmux new-window -d -t "=bn-tunnels:" -n job "bash -l /tmp/job.sh > /tmp/job.log 2>&1"'
+  J=~/.config/bn/repo/config/jobs/remote-job.sh
+  sh $J <machine> start build 'cd ~/projects/worktree/bn/main && git merge --ff-only origin/main && ./build.sh'
+  sh $J <machine> follow build    # streams the log, survives drops, exits with the job's code
+  sh $J <machine> status build    # running / exited N / unknown
   ```
 
-  Then wait on the exact marker the script writes (`grep -q "^job-rc=" /tmp/job.log`), in one background loop for all machines. A marker that does not match what the script prints, or a leftover log from an earlier run, makes the loop wait forever or end at once: delete the log before starting, and stop a waiter you replace.
+  For several machines, start each, then run the `follow`s in one background command and wait once.
 - A remote non-login shell has neither workspan's install dirs nor nvm on its PATH (nor Homebrew on a Mac). Start with `export PATH=$HOME/.bn/bin:$HOME/.bin:$HOME/.local/bin:/opt/homebrew/bin:$PATH`, or use `bash -lc` with `source ~/.nvm/nvm.sh`.
 - The remote login shell may be zsh, which expands a bare `=word` to a command path (`tmux list-windows -t =workspan` fails with "workspan not found"). Quote targets as `'=bn'`, or run the command under `sh -c`. zsh also does not split an unquoted `$var` into words, reads `$var:r` as a modifier (write `${var}:...`), and treats `(x86)` in an unquoted word as a glob.
 - PowerShell from WSL: a multi-line script breaks under `powershell.exe -Command -`; send it with `-EncodedCommand` (UTF-16LE, base64). Files in Windows repos are CRLF: edit bytes and keep the `\r\n`.
@@ -128,7 +127,7 @@ This works wherever the target runs. When the target is not live here, workspan 
 
 ## Upgrade workspan everywhere
 
-On each machine, in its `bn/main` worktree, inside a tmux window (see above):
+On each machine, in its `bn/main` worktree, as a `remote-job.sh` job (see above):
 
 ```sh
 git pull --ff-only && ./build.sh && workspan run tunnel-setup
@@ -141,7 +140,7 @@ git push ssh://<machine>/home/<user>/projects/bare/bn.git origin/main:refs/remot
 ssh <machine> 'git -C ~/projects/worktree/bn/main merge --ff-only origin/main'
 ```
 
-Check with `ssh <machine> 'export PATH=$HOME/.local/bin:$PATH; workspan --version'`: every machine should show the same git hash.
+Check with `workspan run fleet` (or `sh ~/.config/bn/repo/config/jobs/fleet.sh <repo>`): every machine should show the same workspan git hash.
 
 To try an unmerged branch on another machine, remember that workspan's bare clones fetch only `main`: `git pull` in that branch's worktree fetches nothing new. Use `git fetch origin <branch> && git merge --ff-only FETCH_HEAD`, then `./build.sh`.
 
