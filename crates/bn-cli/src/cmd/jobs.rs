@@ -202,7 +202,8 @@ pub(crate) fn run_native_job(
 /// into monthly aggregates. Idempotent, so a weekly (or caught-up-after-a-miss) run is always safe;
 /// chronicles and retro transcripts are exempt. Always exits 0 — retention is best-effort
 /// housekeeping, never a page.
-/// `jobs/wt-cleanup.sh` — reclaim merged-PR worktrees and leaked pipeline scratch checkouts.
+/// `jobs/wt-cleanup.sh` — reclaim merged-PR worktrees, leaked pipeline scratch checkouts,
+/// and the checkouts of branch worktrees idle for two weeks (branch kept).
 pub(crate) fn job_wt_cleanup(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
     // #534: clear orphaned merged-but-dirty notices whose worktrees were reaped out of band before
     // reclaiming the current crop — decoupled from the single `cleanup_one` removal path.
