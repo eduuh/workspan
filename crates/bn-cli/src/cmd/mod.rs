@@ -8,6 +8,7 @@ pub(crate) mod agent_resume;
 pub(crate) mod close_out;
 pub(crate) mod ensure_tmux;
 pub(crate) mod escalate;
+pub(crate) mod idle_cleanup;
 pub(crate) mod forge_app;
 pub(crate) mod harness_models;
 pub(crate) mod launch_flags;
