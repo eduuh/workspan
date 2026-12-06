@@ -240,6 +240,12 @@ A claim is a lease, not a lock. While the agent runs, the tick renews it. If the
 | `max_runtime_mins` | `120` | Kill a run older than this and report it blocked. |
 | `harness` | dispatch's choice | `claude` or `copilot` for the dispatched agent. |
 | `mcp_config` | `~/.claude.json` | JSON file with an `mcpServers` map to find the Forge entry in. Use a separate file so your own Claude sessions don't act as the agent. `BN_FORGE_AGENT_MCP_CONFIG` overrides it. |
+| `experimental` | `false` | Turns on the fast-connect path. `BN_FORGE_EXPERIMENTAL=1` also turns it on. See below. |
+
+**Experimental fast connect.** With `experimental` on:
+- `workspan forge-agent connect` connects the machine in one step. It uses the Forge MCP entry, or the `workspan forge login` key against `[tasks] forge_url` (it runs the login first when there is no key; `--paste` takes a pasted key). It checks the connection, prints the round-trip time and the number of claimable tasks, then runs a tick straight away.
+- Each tick reuses one in-process MCP session for all its calls, instead of starting a new `workspan-mcp --forge-call` process for each call.
+- `workspan forge-agent watch [--every 30]` ticks in the foreground, so a task starts within seconds of being assigned.
 
 ### `[log]`
 

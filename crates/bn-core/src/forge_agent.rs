@@ -38,6 +38,10 @@ pub struct ForgeAgentConfig {
     /// `~/.claude.json`. Keeps the agent key out of your own Claude sessions, which would otherwise
     /// act in Forge as the agent. `BN_FORGE_AGENT_MCP_CONFIG` overrides it.
     pub mcp_config: Option<String>,
+    /// Opt in to the experimental fast-connect path: `forge-agent connect`, the `forge login` key as
+    /// a fallback endpoint, one in-process MCP session per tick, and `forge-agent watch`.
+    /// `BN_FORGE_EXPERIMENTAL=1` turns it on too.
+    pub experimental: bool,
 }
 
 impl Default for ForgeAgentConfig {
@@ -50,6 +54,7 @@ impl Default for ForgeAgentConfig {
             max_runtime_mins: 120,
             harness: None,
             mcp_config: None,
+            experimental: false,
         }
     }
 }
@@ -71,6 +76,31 @@ impl std::fmt::Debug for Endpoint {
             .field("url", &self.url)
             .finish_non_exhaustive()
     }
+}
+
+/// True when the experimental fast-connect path is on: `[forge_agent] experimental = true`, or a
+/// truthy `BN_FORGE_EXPERIMENTAL` (anything but empty, `0`, `false`, `off`, `no`).
+pub fn experimental(cfg: &ForgeAgentConfig) -> bool {
+    cfg.experimental || env_truthy(std::env::var("BN_FORGE_EXPERIMENTAL").ok().as_deref())
+}
+
+fn env_truthy(v: Option<&str>) -> bool {
+    v.map(|v| v.trim().to_ascii_lowercase())
+        .is_some_and(|v| !matches!(v.as_str(), "" | "0" | "false" | "off" | "no"))
+}
+
+/// The endpoint from the `workspan forge login` key, for a machine with no Forge MCP entry. `None`
+/// when the loop is disabled or the key is not an agent `fam_` key.
+pub fn login_endpoint(url: &str, token: &str, cfg: &ForgeAgentConfig) -> Option<Endpoint> {
+    let token = token.trim();
+    let token = token.strip_prefix("Bearer ").unwrap_or(token).trim();
+    (cfg.enabled != Some(false) && url.starts_with("http") && token.starts_with(KEY_PREFIX)).then(
+        || Endpoint {
+            name: "forge-login".into(),
+            url: url.to_string(),
+            token: token.to_string(),
+        },
+    )
 }
 
 /// Forge API keys start with this.
@@ -353,6 +383,41 @@ mod tests {
             ..Default::default()
         };
         assert!(discover_endpoint(&text, &named).is_none());
+    }
+
+    #[test]
+    fn experimental_is_off_by_default_and_parses() {
+        assert!(!ForgeAgentConfig::default().experimental);
+        let cfg: ForgeAgentConfig = toml::from_str("experimental = true").unwrap();
+        assert!(cfg.experimental);
+        for on in ["1", "true", "yes", "on"] {
+            assert!(env_truthy(Some(on)), "{on}");
+        }
+        for off in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("false"),
+            Some("OFF"),
+            Some("no"),
+        ] {
+            assert!(!env_truthy(off), "{off:?}");
+        }
+    }
+
+    #[test]
+    fn login_endpoint_needs_an_agent_key_and_an_enabled_loop() {
+        let cfg = ForgeAgentConfig::default();
+        let ep = login_endpoint("https://api.wira360.com/mcp", "Bearer fam_k\n", &cfg).unwrap();
+        assert_eq!(ep.token, "fam_k");
+        assert_eq!(ep.name, "forge-login");
+        assert!(login_endpoint("https://x/mcp", "ghp_k", &cfg).is_none());
+        assert!(login_endpoint("not-a-url", "fam_k", &cfg).is_none());
+        let off = ForgeAgentConfig {
+            enabled: Some(false),
+            ..Default::default()
+        };
+        assert!(login_endpoint("https://x/mcp", "fam_k", &off).is_none());
     }
 
     #[test]
