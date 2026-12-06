@@ -56,6 +56,7 @@ pub(crate) fn native_job(job: &str) -> Option<NativeJob> {
         "wt-prune" => Some(crate::cmd::wt_action_jobs::job_wt_prune),
         "reset-to-main" => Some(crate::cmd::wt_reset::job_reset_to_main),
         "cron-health" => Some(crate::cmd::attention_workflow::job_cron_health),
+        "cron-reconcile" => Some(crate::cmd::cron::job_cron_reconcile),
         "agent-scheduler" => Some(crate::cmd::cron::job_agent_scheduler),
         "reactor" => Some(crate::cmd::on::job_reactor),
         "coord-tick" => Some(crate::cmd::watchdog::job_coord_tick),
@@ -99,7 +100,15 @@ pub(crate) const TICK_10M: &[&str] = &[
 /// `main-sync` runs first: it is the one that keeps every repo's `main` checkout present and
 /// current, so the rest of the tick — and anything cut from main before the next one — reads a
 /// fresh base rather than whatever the checkout drifted to.
-pub(crate) const TICK_15M: &[&str] = &["main-sync", "auto-review-poll", "cron-health"];
+///
+/// `cron-reconcile` follows it, so a `crons.toml` that `main-sync` just pulled is registered on
+/// every machine without anyone running `workspan cron register`.
+pub(crate) const TICK_15M: &[&str] = &[
+    "main-sync",
+    "cron-reconcile",
+    "auto-review-poll",
+    "cron-health",
+];
 
 #[cfg(test)]
 mod tests {
