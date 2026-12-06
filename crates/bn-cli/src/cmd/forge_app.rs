@@ -8,6 +8,7 @@ mod login;
 mod playwright;
 pub(crate) mod sweep;
 
+use crate::cmd::forge_agent::{emit_forge_agent as agent, ForgeAgentCmd as AgentCmd};
 use crate::*;
 use bn_core::forge_app::{self, client::ForgeApi};
 use std::io::{BufRead, IsTerminal, Read};
@@ -58,6 +59,10 @@ pub(crate) fn run(cfg: &Config, action: ForgeAppCmd, json: bool) -> i32 {
             }
         }
         ForgeAppCmd::Status => status(cfg, json),
+        ForgeAppCmd::Connect { paste, mesh } => agent(cfg, AgentCmd::Connect { paste, mesh }, json),
+        ForgeAppCmd::Watch { every } => agent(cfg, AgentCmd::Watch { every }, json),
+        ForgeAppCmd::RunOnce => agent(cfg, AgentCmd::RunOnce, json),
+        ForgeAppCmd::Release { id } => agent(cfg, AgentCmd::Release { id }, json),
         ForgeAppCmd::Sweep { max } => sweep::run(cfg, max, json),
         ForgeAppCmd::List { agent, task, limit } => {
             crate::cmd::forge::run(cfg, ForgeCmd::List { agent, task, limit }, json);
@@ -256,6 +261,7 @@ fn status(cfg: &Config, json: bool) -> i32 {
             println!("{}", Envelope::failure("forge status", "no_token", msg).to_json());
         } else {
             print_status(&report);
+            crate::cmd::forge_agent::print_agent_status(cfg);
             eprintln!("workspan forge status: {msg}");
         }
         return 1;
@@ -276,7 +282,8 @@ fn status(cfg: &Config, json: bool) -> i32 {
     }
     let ok = report.session.is_some();
     if json {
-        let data = serde_json::to_value(&report).unwrap_or_default();
+        let mut data = serde_json::to_value(&report).unwrap_or_default();
+        data["agent"] = crate::cmd::forge_agent::agent_status_json(cfg);
         let env = if ok {
             Envelope::success("forge status", data)
         } else {
@@ -289,6 +296,7 @@ fn status(cfg: &Config, json: bool) -> i32 {
         println!("{}", env.to_json());
     } else {
         print_status(&report);
+        crate::cmd::forge_agent::print_agent_status(cfg);
     }
     i32::from(!ok)
 }

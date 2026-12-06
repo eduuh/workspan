@@ -453,33 +453,43 @@ fn tick(cfg: &Config, verbose: bool) -> i32 {
 }
 
 fn status(cfg: &Config, json: bool) -> i32 {
-    let ep = endpoint(cfg);
-    let runs = load_runs();
     if json {
-        let data = json!({
-            "enabled": ep.is_some(),
-            "server": ep.as_ref().map(|e| e.name.clone()),
-            "url": ep.as_ref().map(|e| e.url.clone()),
-            "claimer": claimer(),
-            "max_concurrent": cfg.forge_agent.max_concurrent,
-            "runs": runs.runs,
-        });
+        let data = agent_status_json(cfg);
         println!("{}", Envelope::success("forge_agent", data).to_json());
-        return 0;
-    }
-    match &ep {
-        Some(e) => println!("forge-agent: on — {} ({}) as {}", e.name, e.url, claimer()),
-        None => println!(
-            "forge-agent: off — add a Forge MCP server with an agent key to ~/.claude.json to opt in"
-        ),
-    }
-    if runs.runs.is_empty() {
-        println!("no runs");
-    }
-    for r in &runs.runs {
-        println!("{}  {}  {}", r.activity_id, r.target(), r.title);
+    } else {
+        print_agent_status(cfg);
     }
     0
+}
+
+/// The agent loop's state on this machine, for `forge-agent status --json` and the `agent` key of
+/// `workspan forge status --json`.
+pub(crate) fn agent_status_json(cfg: &Config) -> Value {
+    let ep = endpoint(cfg);
+    json!({
+        "enabled": ep.is_some(),
+        "experimental": fa::experimental(&cfg.forge_agent),
+        "server": ep.as_ref().map(|e| e.name.clone()),
+        "url": ep.as_ref().map(|e| e.url.clone()),
+        "claimer": claimer(),
+        "max_concurrent": cfg.forge_agent.max_concurrent,
+        "runs": load_runs().runs,
+    })
+}
+
+/// The agent loop's state on this machine, as text.
+pub(crate) fn print_agent_status(cfg: &Config) {
+    match endpoint(cfg) {
+        Some(e) => println!("agent      on — {} ({}) as {}", e.name, e.url, claimer()),
+        None => println!("agent      off — run `workspan forge connect` to opt this machine in"),
+    }
+    let runs = load_runs();
+    if runs.runs.is_empty() {
+        println!("runs       none");
+    }
+    for r in &runs.runs {
+        println!("run        {}  {}  {}", r.activity_id, r.target(), r.title);
+    }
 }
 
 fn release(cfg: &Config, id: &str, json: bool) -> i32 {
@@ -514,7 +524,7 @@ fn release(cfg: &Config, id: &str, json: bool) -> i32 {
 const EXPERIMENTAL_HINT: &str =
     "experimental: set `[forge_agent] experimental = true` or BN_FORGE_EXPERIMENTAL=1";
 
-/// `workspan forge-agent connect`: find or mint a key, prove the connection, tick at once.
+/// `workspan forge connect`: find or mint a key, prove the connection, tick at once.
 fn connect(cfg: &Config, paste: bool, mesh: bool, json: bool) -> i32 {
     if !fa::experimental(&cfg.forge_agent) {
         fail_json(json, "forge_agent", "experimental_off", EXPERIMENTAL_HINT);
@@ -577,7 +587,7 @@ fn connect(cfg: &Config, paste: bool, mesh: bool, json: bool) -> i32 {
 }
 
 /// Connect every mesh machine: `forge login --paste` with the key on ssh stdin (never argv), then
-/// `forge-agent connect` there. 1 when any machine failed.
+/// `forge connect` there. 1 when any machine failed.
 fn connect_mesh(ep: &Endpoint, verbose: bool) -> i32 {
     use crate::cmd::agent::mesh::{tunnel_hosts, REMOTE_PATH};
     let hosts = tunnel_hosts();
@@ -587,7 +597,7 @@ fn connect_mesh(ep: &Endpoint, verbose: bool) -> i32 {
     }
     let remote = format!(
         "{REMOTE_PATH} workspan forge login --paste >/dev/null && \
-         BN_FORGE_EXPERIMENTAL=1 workspan forge-agent connect"
+         BN_FORGE_EXPERIMENTAL=1 workspan forge connect"
     );
     let mut failed = 0;
     for host in &hosts {
@@ -633,10 +643,10 @@ fn connect_mesh(ep: &Endpoint, verbose: bool) -> i32 {
     i32::from(failed > 0)
 }
 
-/// `workspan forge-agent watch`: tick in a loop until interrupted.
+/// `workspan forge watch`: tick in a loop until interrupted.
 fn watch(cfg: &Config, every: u64) -> i32 {
     if !fa::experimental(&cfg.forge_agent) {
-        eprintln!("forge-agent watch: {EXPERIMENTAL_HINT}");
+        eprintln!("workspan forge watch: {EXPERIMENTAL_HINT}");
         return 2;
     }
     let every = std::time::Duration::from_secs(every.max(10));

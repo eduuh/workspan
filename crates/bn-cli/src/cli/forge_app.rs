@@ -41,8 +41,34 @@ pub(crate) enum ForgeAppCmd {
         yes: bool,
     },
     /// Where the key comes from (never the key), whether the MCP session opens, the projects goals
-    /// with their repositories, and how many agent tasks are open and claimed.
+    /// with their repositories, how many agent tasks are open and claimed, and the agent loop's
+    /// state on this machine (endpoint, claimer, held runs).
     Status,
+    /// Experimental: connect this machine in one step. Uses the `workspan forge login` key (running
+    /// the login first when there is none) or a Forge MCP entry, checks the connection, then runs
+    /// a tick straight away. `--mesh` connects every mesh machine too.
+    Connect {
+        /// Read a pasted `fam_` key from stdin instead of opening the browser login.
+        #[arg(long)]
+        paste: bool,
+        /// Then connect every mesh machine too, sending the key over ssh stdin.
+        #[arg(long)]
+        mesh: bool,
+    },
+    /// Experimental: tick every `--every` seconds in the foreground, so work is picked up in
+    /// seconds rather than at the next five-minute tick. Ctrl-C stops it.
+    Watch {
+        /// Seconds between ticks.
+        #[arg(long, default_value_t = 30)]
+        every: u64,
+    },
+    /// Run one agent-loop tick now: reconcile held runs, then claim and dispatch at most one task.
+    RunOnce,
+    /// Give a task back to Forge without finishing it, and kill its local agent if one is running.
+    Release {
+        /// The Forge activity id.
+        id: String,
+    },
     /// Run the Forge agent loop once: claim open tasks assigned to the agent member whose
     /// repository is cloned and allowed here, start each claim with `workspan dispatch --task`, then
     /// complete tasks whose PR has merged. Nothing runs it automatically; run it by hand or from

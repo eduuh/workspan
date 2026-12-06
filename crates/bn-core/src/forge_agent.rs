@@ -38,8 +38,8 @@ pub struct ForgeAgentConfig {
     /// `~/.claude.json`. Keeps the agent key out of your own Claude sessions, which would otherwise
     /// act in Forge as the agent. `BN_FORGE_AGENT_MCP_CONFIG` overrides it.
     pub mcp_config: Option<String>,
-    /// Opt in to the experimental fast-connect path: `forge-agent connect`, the `forge login` key as
-    /// a fallback endpoint, one in-process MCP session per tick, and `forge-agent watch`.
+    /// Opt in to the experimental fast-connect path: `forge connect`, the `forge login` key as
+    /// a fallback endpoint, one in-process MCP session per tick, and `forge watch`.
     /// `BN_FORGE_EXPERIMENTAL=1` turns it on too.
     pub experimental: bool,
 }

@@ -663,7 +663,9 @@ pub(crate) enum CmdMisc {
     /// Work Forge activities assigned to an agent member. On automatically when ~/.claude.json has
     /// a Forge MCP server with an agent `fam_` key (`[forge_agent] enabled = false` turns it off);
     /// the `forge-agent` job runs a tick every five minutes: heartbeat or report held runs, then
-    /// claim and dispatch at most one task. `workspan forge-agent status|run-once|release <id>`.
+    /// claim and dispatch at most one task. Superseded by `workspan forge
+    /// status|connect|watch|run-once|release`; kept as a hidden alias.
+    #[command(hide = true)]
     ForgeAgent {
         #[command(subcommand)]
         action: crate::cmd::forge_agent::ForgeAgentCmd,
