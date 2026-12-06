@@ -34,6 +34,13 @@ pub(crate) enum CmdAutomation {
         /// Session-scoped window picker (every session).
         #[arg(long)]
         session: bool,
+        /// The attention sidebar: a narrow live list of the agents that need you, which closes
+        /// itself once nothing does. Opened by the agent-state hook when an agent stops.
+        #[arg(long)]
+        sidebar: bool,
+        /// Internal: carry the sidebar into this window (the tmux window-change hooks).
+        #[arg(long, hide = true)]
+        sidebar_follow: Option<String>,
         /// Internal: the fzf callback stage a `jump` session re-invokes (list/preview).
         #[arg(long, hide = true, value_enum)]
         pick_stage: Option<jump::JumpStage>,

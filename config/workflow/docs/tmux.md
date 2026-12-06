@@ -50,9 +50,11 @@ toast says how many alerts were held back and which agents need you now. Tab bad
 no client is looking at, every attached client gets a 4-second message naming the window. `prefix Tab`
 jumps there. `set -g @bn_toast off` silences them.
 
-**Jump picker pops up.** The same event, except rate-limited, also opens the `prefix j` jump picker
-on the client you used last, with the stopped agents at the top, so you can unblock them without
-pressing a key. Focus mode holds it back with the toasts. `set -g @bn_jump_popup off` turns it off.
+**Attention sidebar.** The same event, except rate-limited, opens a narrow column on the right of
+the window you are in, listing the agents that need you, and focuses it. ↵ takes you to an agent; the
+column follows you as you switch windows, refreshes every 3 seconds, and closes itself once nothing
+needs you (Esc closes it sooner). Focus mode holds it back with the toasts.
+`set -g @bn_attn_sidebar off` turns it off.
 
 **Window tabs.** The active window has a blue pill, inactive ones are dim. Each carries its workspan
 state and, independently, a short command-run badge:

@@ -8,11 +8,17 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
         CmdAutomation::Jump {
             next,
             session,
+            sidebar,
+            sidebar_follow,
             pick_stage,
             pick_fields,
         } => {
             if let Some(s) = pick_stage {
                 jump::stage(cfg, s, &pick_fields)
+            } else if let Some(win) = sidebar_follow {
+                jump::sidebar_follow(&win)
+            } else if sidebar {
+                jump::sidebar()
             } else if next {
                 jump::next()
             } else if session {

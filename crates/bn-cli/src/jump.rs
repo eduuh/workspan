@@ -30,6 +30,8 @@ pub enum JumpStage {
     /// Emit the `--session` picker's row list (its `ctrl-r` reload feed), so badges that changed
     /// while the popup was open refresh in place.
     SessionList,
+    /// Emit only the windows that need you, every one of them (the sidebar's poll feed).
+    Windows,
 }
 
 /// fzf field separator. Field 1 is the colored display; 2..=4 are the hidden lookup columns.
@@ -393,14 +395,7 @@ pub fn stage(cfg: &Config, stage: JumpStage, fields: &[String]) {
             let now = bn_core::clock::RealClock.now_epoch_secs();
             let cur = tmux(&["display-message", "-p", "#{window_id}"]).unwrap_or_default();
             for w in window_rows(now, &cur) {
-                let row = Row {
-                    display: w.display,
-                    kind: "window".to_string(),
-                    target: w.window_id,
-                    title: w.name,
-                    id: String::new(),
-                };
-                println!("{}", row.line());
+                println!("{}", window_row_line(w));
             }
             for r in next_rows(cfg) {
                 println!("{}", r.line());
@@ -410,12 +405,252 @@ pub fn stage(cfg: &Config, stage: JumpStage, fields: &[String]) {
             let f = |i: usize| fields.get(i).map(String::as_str).unwrap_or("");
             preview(f(0), f(1), f(2), f(3));
         }
+        JumpStage::Windows => {
+            use bn_core::clock::Clock;
+            let now = bn_core::clock::RealClock.now_epoch_secs();
+            // No window excluded: the one you are in still needs you until its agent moves on.
+            for w in window_rows(now, "") {
+                println!("{}", window_row_line(w));
+            }
+        }
         JumpStage::SessionList => {
             use bn_core::clock::Clock;
             let now = bn_core::clock::RealClock.now_epoch_secs();
             for w in session_rows(now) {
                 println!("{}", w.line());
             }
+        }
+    }
+}
+
+/// A window needing you as an fzf line (`display \t window \t window_id \t name \t`).
+fn window_row_line(w: Win) -> String {
+    Row {
+        display: w.display,
+        kind: "window".to_string(),
+        target: w.window_id,
+        title: w.name,
+        id: String::new(),
+    }
+    .line()
+}
+
+// ---- the attention sidebar ------------------------------------------------------------------
+//
+// One narrow pane, at most, on the right edge of whichever window you are in, listing the agents
+// that need you. A stopped agent opens it (`sidebar_summon`, from the agent-state hook) and focuses
+// it; switching windows carries it along (`sidebar_follow`, from the tmux window-change hooks); it
+// polls every few seconds and closes itself once nothing needs you. The pane is marked with the
+// pane option `@bn_sidebar`, which is how every caller finds the one that exists.
+
+/// Sidebar width in columns.
+const SIDEBAR_COLS: &str = "45";
+
+/// The sidebar pane and its window, out of `list-panes -a -F '#{pane_id}\t#{window_id}\t#{@bn_sidebar}'`.
+fn find_sidebar(rows: &str) -> Option<(&str, &str)> {
+    rows.lines().find_map(|l| {
+        let mut c = l.split('\t');
+        let (pane, win, mark) = (c.next()?, c.next()?, c.next()?);
+        (mark == "1").then_some((pane, win))
+    })
+}
+
+fn sidebar_pane() -> Option<(String, String)> {
+    let rows = tmux_raw(&[
+        "list-panes",
+        "-a",
+        "-F",
+        "#{pane_id}\t#{window_id}\t#{@bn_sidebar}",
+    ])?;
+    find_sidebar(&rows).map(|(p, w)| (p.to_string(), w.to_string()))
+}
+
+/// The client most recently used, out of `list-clients -F '#{client_activity}\t#{client_name}'`.
+fn most_recent_client(rows: &str) -> Option<&str> {
+    rows.lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(_, name)| !name.is_empty())
+        .max_by_key(|(act, _)| act.parse::<i64>().unwrap_or(0))
+        .map(|(_, name)| name)
+}
+
+/// Sessions the sidebar never moves into: `host:*` hands every key to a remote tmux, and
+/// `_bn_edit` is storage for parked editors.
+fn sidebar_skips(session: &str) -> bool {
+    session.starts_with("host:") || session.starts_with('_')
+}
+
+/// Move the sidebar next to `pane`. `-d` leaves focus where it was.
+fn sidebar_join(sidebar: &str, pane: &str, focus: bool) {
+    let mut args = vec!["join-pane", "-h", "-f", "-l", SIDEBAR_COLS];
+    if !focus {
+        args.push("-d");
+    }
+    args.extend(["-s", sidebar, "-t", pane]);
+    warn_unreachable("jump", tmux_run_try(&args));
+}
+
+/// Bring the sidebar up in front of you: the window of the client you used last gets it (opened
+/// if there is none, moved over if it is elsewhere), and it takes focus. Called by the agent-state
+/// hook when an agent stops on you.
+pub fn sidebar_summon() {
+    let clients =
+        tmux_raw(&["list-clients", "-F", "#{client_activity}\t#{client_name}"]).unwrap_or_default();
+    let Some(client) = most_recent_client(&clients) else {
+        return;
+    };
+    let here = tmux_raw(&[
+        "display-message",
+        "-c",
+        client,
+        "-p",
+        "#{pane_id}\t#{window_id}\t#{session_name}",
+    ])
+    .unwrap_or_default();
+    let mut c = here.trim().split('\t');
+    let (Some(pane), Some(win), Some(sess)) = (c.next(), c.next(), c.next()) else {
+        return;
+    };
+    if sidebar_skips(sess) {
+        return;
+    }
+    match sidebar_pane() {
+        Some((sp, sw)) if sw == win => {
+            warn_unreachable("jump", tmux_run_try(&["select-pane", "-t", &sp]));
+        }
+        Some((sp, _)) => sidebar_join(&sp, pane, true),
+        None => {
+            let exe = std::env::current_exe().unwrap_or_else(|_| "workspan".into());
+            let cmd = format!(
+                "exec {} jump --sidebar",
+                crate::shq(&exe.display().to_string())
+            );
+            let made = tmux_raw(&[
+                "split-window",
+                "-h",
+                "-f",
+                "-l",
+                SIDEBAR_COLS,
+                "-t",
+                pane,
+                "-P",
+                "-F",
+                "#{pane_id}",
+                &cmd,
+            ]);
+            if let Some(id) = made.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                warn_unreachable(
+                    "jump",
+                    tmux_run_try(&["set-option", "-p", "-t", &id, "@bn_sidebar", "1"]),
+                );
+            }
+        }
+    }
+}
+
+/// Carry the sidebar into `win`, the window you just switched to, without taking focus. Called
+/// from the tmux window-change hooks; a no-op when there is no sidebar or it is already there.
+pub fn sidebar_follow(win: &str) {
+    let Some((sp, sw)) = sidebar_pane() else {
+        return;
+    };
+    if sw == win {
+        return;
+    }
+    let sess = tmux(&["display-message", "-p", "-t", win, "#{session_name}"]).unwrap_or_default();
+    if sidebar_skips(&sess) {
+        return;
+    }
+    if let Some(pane) = active_pane(win) {
+        sidebar_join(&sp, &pane, false);
+    }
+}
+
+/// A localhost port nothing holds right now, for fzf's `--listen`.
+fn free_port() -> Option<u16> {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .ok()
+        .map(|a| a.port())
+}
+
+/// Every 3 seconds, post `action` to the fzf listening on `port`. The thread ends on its own once
+/// fzf is gone and the connection is refused; the handle is only held to scope it to one fzf run.
+fn spawn_poller(port: u16, action: String) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut refused = 0;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            let req = format!(
+                "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{action}",
+                action.len()
+            );
+            match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(mut c) => {
+                    refused = 0;
+                    let _ = c.write_all(req.as_bytes());
+                }
+                // A miss or two can be fzf still starting; after that it has exited.
+                Err(_) => {
+                    refused += 1;
+                    if refused > 2 {
+                        return;
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// `workspan jump --sidebar` — what runs in the sidebar pane. An fzf list of the windows that
+/// need you, re-read every 3 seconds with the cursor kept on the same window. ↵ takes you to that
+/// agent and the sidebar comes along; Esc, or an empty list, ends the process and tmux closes
+/// the pane.
+///
+/// The refresh comes from a thread posting `reload-sync` to fzf's `--listen` port rather than a
+/// `reload(sleep 3; …)` chain: fzf holds ↵ until a running reload finishes, so a sleeping one
+/// swallowed nearly every key press.
+pub fn sidebar() {
+    let exe = std::env::current_exe().unwrap_or_else(|_| "workspan".into());
+    let list = format!(
+        "{} jump --pick-stage windows",
+        crate::shq(&exe.display().to_string())
+    );
+    let empty_closes = r#"[ "$FZF_TOTAL_COUNT" -eq 0 ] && echo abort || true"#;
+    let me = std::env::var("TMUX_PANE").unwrap_or_default();
+    loop {
+        let Some(port) = free_port() else { return };
+        let poller = spawn_poller(port, format!("reload-sync({list})"));
+        let out = Command::new("fzf")
+            .args(["--reverse", "--ansi", "--delimiter=\t", "--with-nth=1"])
+            .args(["--track", "--id-nth=3", "--no-scrollbar"])
+            .arg(format!("--listen=127.0.0.1:{port}"))
+            .arg("--header=needs you · ↵ go · esc close")
+            .arg(format!("--bind=start:reload-sync({list})"))
+            .arg(format!("--bind=load:transform:{empty_closes}"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .output();
+        drop(poller);
+        // Esc, abort on an empty list, or no fzf at all: the pane is done.
+        let Ok(out) = out else { return };
+        if !out.status.success() {
+            return;
+        }
+        let sel = String::from_utf8_lossy(&out.stdout).into_owned();
+        let Some(target) = sel.split(TAB).nth(2).map(str::trim) else {
+            return;
+        };
+        let mine = tmux(&["display-message", "-p", "-t", &me, "#{window_id}"]).unwrap_or_default();
+        if target == mine {
+            // The agent shares this window: hand focus back to its pane.
+            warn_unreachable("jump", tmux_run_try(&["select-pane", "-l"]));
+            continue;
+        }
+        if let Some(agent) = active_pane(target) {
+            sidebar_join(&me, &agent, false);
+            goto(target);
+            warn_unreachable("jump", tmux_run_try(&["select-pane", "-t", &agent]));
         }
     }
 }
@@ -749,6 +984,27 @@ mod tests {
                 now,
             )
         }
+    }
+
+    #[test]
+    fn the_sidebar_is_the_pane_marked_for_it() {
+        let rows = "%1\t@1\t\n%7\t@3\t1\n%9\t@4\t\n";
+        assert_eq!(find_sidebar(rows), Some(("%7", "@3")));
+        assert_eq!(find_sidebar("%1\t@1\t\n"), None);
+    }
+
+    #[test]
+    fn the_sidebar_goes_to_the_client_used_last() {
+        let rows = "100\t/dev/pts/1\n300\t/dev/pts/4\n200\t/dev/pts/2\n";
+        assert_eq!(most_recent_client(rows), Some("/dev/pts/4"));
+        assert_eq!(most_recent_client(""), None);
+    }
+
+    #[test]
+    fn the_sidebar_stays_out_of_remote_and_storage_sessions() {
+        assert!(sidebar_skips("host:codespace"));
+        assert!(sidebar_skips("_bn_edit"));
+        assert!(!sidebar_skips("workspan"));
     }
 
     #[test]
