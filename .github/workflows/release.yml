@@ -24,7 +24,7 @@ name: Release
 #
 # This replaces two overlapping mechanisms that both claimed to ship bn: the cargo-dist workflow
 # driven by release-plz bump PRs, and the rolling `nightly` tag published per-host by
-# config/jobs/nightly-release.sh. See docs/releases.md.
+# config/jobs/nightly-release.sh.
 
 on:
   push:

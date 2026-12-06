@@ -97,7 +97,7 @@ description = "bn — reinstall the CLI when bn/main advances: install.sh --core
 # (.github/workflows/release.yml), never by a workstation. The `nightly-release` job that used to
 # live here had each host build main and upload its own platform's assets to a rolling tag, which
 # meant the published release was only as fresh as the last machine that happened to be awake —
-# darwin sat two days behind linux the day this was removed. See docs/releases.md.
+# darwin sat two days behind linux the day this was removed.
 
 [[cron]]
 job = "sync-state"
