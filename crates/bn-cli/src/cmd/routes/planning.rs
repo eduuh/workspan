@@ -75,10 +75,14 @@ pub(super) fn route(cfg: &Config, action: CmdPlanning, json: bool) {
                 dry_run,
                 json,
             ),
+            Some(TaskCmd::Triage { day, apply, .. }) if !apply.is_empty() => {
+                crate::cmd::task_triage_apply::emit_triage_apply(cfg, day.as_deref(), &apply, json)
+            }
             Some(TaskCmd::Triage {
                 day,
                 agent,
                 dry_run,
+                ..
             }) => crate::cmd::task_workflow::emit_task_triage(
                 cfg,
                 day.as_deref(),

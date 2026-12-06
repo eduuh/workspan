@@ -28,9 +28,13 @@ candidate set.
 
 ## 3. Stamp it
 
-Stamp each chosen task with `workspan task set <id> day:<YYYY-MM-DD> priority:<A|B|C>`. Append one line per
-decision to today's triage note (the path `--dry-run` printed), as `<id>: in|out, <why>`. That line
-is what makes tomorrow's triage better than today's.
+Record every decision in one call:
+
+    workspan task triage --apply '<id>:in:<A|B|C>:<why>' '<id>:out:<why>' ...
+
+It stamps `day:` and `priority:` on each kept task, appends `<id>: in|out, <why>` per decision to
+today's triage note, and refuses any id not on the shortlist. That note line is what makes
+tomorrow's triage better than today's, so give every shortlisted task a decision.
 
 ## 4. When the call is genuinely yours to make with a person
 

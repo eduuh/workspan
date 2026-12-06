@@ -157,6 +157,11 @@ pub(crate) enum TaskCmd {
         /// Print the rendered prompt instead of launching an agent.
         #[arg(long)]
         dry_run: bool,
+        /// Record decisions instead of running the agent: `<id>:in:<A|B|C>:<why>` stamps day and
+        /// priority, `<id>:out:<why>` only notes it. Every decision lands in the triage note; an id
+        /// off today's shortlist is refused.
+        #[arg(long, num_args = 1.., value_name = "DECISION")]
+        apply: Vec<String>,
     },
     /// Absorb a legacy repo-local `TODO.txt` into the global store: workspan task import <path>.
     /// Idempotent — re-running imports only what's new. Ids are reminted globally, and `repo:` is
