@@ -24,15 +24,16 @@ not apply here — you write the plan yourself, below.
    (include every source label and planned touched path so sensitive-plan checks cannot be
    bypassed), then `workspan review agents <id>` to spawn the {{reviewers}} fresh, independent,
    read-only critics.
-3. Poll with `workspan review status <id>`. Do not write code or open a PR while status is `pending`.
-   `consensus: human-required` needs explicit human approval even in unattended mode;
-   `consensus: no-consensus` must be resolved by a human.
-4. `approved`: promote the approved draft to the active plan with
+3. Wait once, in the background: `workspan review wait <id>`. It blocks while the review is
+   `pending` (saying so on stderr when consensus is `human-required` or `no-consensus`: those
+   need a human even in unattended mode) and exits 0 approved, 10 changes-requested,
+   11 rejected. Do not write code or open a PR before it returns.
+4. `approved` (exit 0): promote the approved draft to the active plan with
    `workspan plan promote {{session_id}}`, then implement it via the workflow's execution loop.
    {{verification_requirement}} When the work is green, open the authorized PR and report
    with `workspan agent done --summary '<one line>' --pr <url>`.
-5. `changes-requested`: read `workspan review show <id>`, revise, resubmit the same review, and poll again.
-6. `rejected`: stop without implementing and run
+5. `changes-requested` (exit 10): read `workspan review show <id>`, revise, resubmit the same review, and wait again.
+6. `rejected` (exit 11): stop without implementing and run
    `workspan agent done --report-only --summary 'plan rejected'`.
 
 === END PLAN-REVIEW GATE ===

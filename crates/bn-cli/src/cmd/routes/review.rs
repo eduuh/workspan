@@ -180,6 +180,7 @@ pub(super) fn route(cfg: &Config, action: CmdReview, json: bool) {
                 json,
             ),
             Some(ReviewCmd::Status { id }) => emit_review_status(&id, json),
+            Some(ReviewCmd::Wait { id, timeout }) => emit_review_wait(&id, timeout, json),
             Some(ReviewCmd::Show { id, reviewer }) => {
                 emit_review_show(&id, reviewer.as_deref(), json)
             }
