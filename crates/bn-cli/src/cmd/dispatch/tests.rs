@@ -200,7 +200,7 @@ fn plan_gate_suppresses_bootstrap_verification_and_completion() {
     assert!(!s.contains("Gate completion on `workspan verify`"));
     // The appended gate then carries exactly one copy of each.
     let full = format!("{s}{}", gate(true));
-    assert_eq!(full.matches("workspan agent done --summary").count(), 1);
+    assert_eq!(full.matches("finish.sh agent").count(), 1);
     assert_eq!(full.matches("Gate completion on `workspan verify`").count(), 1);
     // And the approved branch promotes the reviewed draft to the active plan.
     assert!(full.contains("workspan plan promote sid-1"));

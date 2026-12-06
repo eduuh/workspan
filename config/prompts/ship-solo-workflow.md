@@ -30,8 +30,9 @@ substantial independent work. Workers do not delegate further without the owner'
    Green tests alone are not proof of an outcome nobody demonstrated.
 6. **Deliver.** Follow commit privacy and the repository's base-refresh/editor handoff rules.
    Stage only owned files, commit conventionally, and run any gates invalidated by a rebase.
-   Push the exact gated commit and open the authorized PR. Record its link and remaining actions
-   on the existing task/provider; mark the task done only when its criteria are met.
+   When publishing is authorized, `~/.config/bn/repo/config/workflow/bin/draft-pr.sh "<title>"`
+   pushes the exact gated commit and opens or finds the PR. Record remaining actions on the
+   existing task/provider; mark the task done only when its criteria are met.
 7. **Report.** Lead with the outcome and PR. State incomplete or blocked work plainly.
 
 Entire owns captured sessions and checkpoints. Do not create a competing transcript, memory

@@ -30,8 +30,9 @@ not apply here — you write the plan yourself, below.
    11 rejected. Do not write code or open a PR before it returns.
 4. `approved` (exit 0): promote the approved draft to the active plan with
    `workspan plan promote {{session_id}}`, then implement it via the workflow's execution loop.
-   {{verification_requirement}} When the work is green, open the authorized PR and report
-   with `workspan agent done --summary '<one line>' --pr <url>`.
+   {{verification_requirement}} When the work is green and committed, run
+   `~/.config/bn/repo/config/workflow/bin/finish.sh agent '<one line>'`: it pushes, opens or finds
+   the PR, and reports `workspan agent done --pr <url>`.
 5. `changes-requested` (exit 10): read `workspan review show <id>`, revise, resubmit the same review, and wait again.
 6. `rejected` (exit 11): stop without implementing and run
    `workspan agent done --report-only --summary 'plan rejected'`.
