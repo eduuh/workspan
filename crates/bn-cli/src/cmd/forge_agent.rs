@@ -40,6 +40,10 @@ pub(crate) enum ForgeAgentCmd {
         /// Then connect every mesh machine too, sending the key over ssh stdin.
         #[arg(long)]
         mesh: bool,
+        /// Make Forge the task provider (`[tasks] provider = "forge"` in the shared config.toml)
+        /// without asking.
+        #[arg(long)]
+        yes: bool,
     },
     /// Experimental: tick every `--every` seconds in the foreground, so work is picked up in
     /// seconds rather than at the next five-minute tick. Ctrl-C stops it.
@@ -56,7 +60,7 @@ pub(crate) fn emit_forge_agent(cfg: &Config, action: ForgeAgentCmd, json: bool) 
         ForgeAgentCmd::Status => status(cfg, json),
         ForgeAgentCmd::RunOnce => tick(cfg, true),
         ForgeAgentCmd::Release { id } => release(cfg, &id, json),
-        ForgeAgentCmd::Connect { paste, mesh } => connect(cfg, paste, mesh, json),
+        ForgeAgentCmd::Connect { paste, mesh, yes } => connect(cfg, paste, mesh, yes, json),
         ForgeAgentCmd::Watch { every } => watch(cfg, every),
     }
 }
@@ -525,7 +529,7 @@ const EXPERIMENTAL_HINT: &str =
     "experimental: set `[forge_agent] experimental = true` or BN_FORGE_EXPERIMENTAL=1";
 
 /// `workspan forge connect`: find or mint a key, prove the connection, tick at once.
-fn connect(cfg: &Config, paste: bool, mesh: bool, json: bool) -> i32 {
+fn connect(cfg: &Config, paste: bool, mesh: bool, yes: bool, json: bool) -> i32 {
     if !fa::experimental(&cfg.forge_agent) {
         fail_json(json, "forge_agent", "experimental_off", EXPERIMENTAL_HINT);
     }
@@ -567,10 +571,11 @@ fn connect(cfg: &Config, paste: bool, mesh: bool, json: bool) -> i32 {
         Ok(n) => n,
         Err(e) => fail_json(json, "forge_agent", "connect_failed", &format!("{}: {e}", ep.url)),
     };
+    let provider = make_forge_default(cfg, yes, json);
     if json {
         let data = json!({
             "server": ep.name, "url": ep.url, "claimer": claimer(),
-            "latency_ms": ms, "claimable": claimable,
+            "latency_ms": ms, "claimable": claimable, "provider": provider,
         });
         println!("{}", Envelope::success("forge_agent", data).to_json());
         let code = tick(cfg, false);
@@ -584,6 +589,49 @@ fn connect(cfg: &Config, paste: bool, mesh: bool, json: bool) -> i32 {
     );
     let code = tick(cfg, true);
     if mesh { connect_mesh(&ep, true).max(code) } else { code }
+}
+
+/// Make Forge the task provider in the shared config.toml, the one every machine reads. Asks on a
+/// terminal unless `yes`; never asks under `--json`. Returns the provider in effect afterwards.
+fn make_forge_default(cfg: &Config, yes: bool, json: bool) -> &'static str {
+    use bn_core::task_store::TaskProviderKind;
+    if cfg.tasks_provider == TaskProviderKind::ForgeApp {
+        return "forge";
+    }
+    let path = bn_core::resolver::shared_config_path();
+    if !yes {
+        if json || !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            return "file";
+        }
+        print!(
+            "Make Forge the task provider on every machine ({})?\n  \
+             Tasks in tasks.txt stay there and stop showing in `workspan task`. [y/N] ",
+            path.display()
+        );
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            println!("provider stays file; `workspan forge connect --yes` switches it later");
+            return "file";
+        }
+    }
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let Some(updated) = fa::with_forge_provider(&text) else {
+        return "forge";
+    };
+    match std::fs::write(&path, updated) {
+        Ok(()) => {
+            if !json {
+                println!("provider = \"forge\" set in {}", path.display());
+            }
+            "forge"
+        }
+        Err(e) => {
+            eprintln!("forge connect: could not write {}: {e}", path.display());
+            "file"
+        }
+    }
 }
 
 /// Connect every mesh machine: `forge login --paste` with the key on ssh stdin (never argv), then

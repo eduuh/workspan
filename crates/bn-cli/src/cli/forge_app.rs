@@ -54,6 +54,10 @@ pub(crate) enum ForgeAppCmd {
         /// Then connect every mesh machine too, sending the key over ssh stdin.
         #[arg(long)]
         mesh: bool,
+        /// Make Forge the task provider (`[tasks] provider = "forge"` in the shared config.toml)
+        /// without asking.
+        #[arg(long)]
+        yes: bool,
     },
     /// Experimental: tick every `--every` seconds in the foreground, so work is picked up in
     /// seconds rather than at the next five-minute tick. Ctrl-C stops it.
