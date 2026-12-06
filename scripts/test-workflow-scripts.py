@@ -208,6 +208,26 @@ class SmallScriptTests(ScriptTest):
         self.assertIn("no tunnel hosts", r.stderr)
 
 
+class PrPacketTests(ScriptTest):
+    def test_github_packet_names_the_base_and_diffs_against_it(self):
+        work = self.repo()
+        self.fake("gh", '#!/bin/sh\necho \'{"title":"T","body":"B","baseRefName":"main"}\'\n')
+        r = self.run_(["sh", str(BIN / "pr-packet.sh"), "5", "GitHub"], cwd=work)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("title: T\nbase:  main", r.stdout)
+        self.assertIn("--- origin/main...HEAD", r.stdout)
+
+    def test_ado_base_drops_refs_heads(self):
+        work = self.repo(github=False)
+        self.fake("az", '#!/bin/sh\necho \'{"title":"T","description":"D","targetRefName":"refs/heads/develop"}\'\n')
+        r = self.run_(["sh", str(BIN / "pr-packet.sh"), "5", "Azure DevOps"], cwd=work)
+        self.assertIn("base:  develop", r.stdout)
+
+    def test_an_unknown_origin_is_refused(self):
+        r = self.run_(["sh", str(BIN / "pr-packet.sh"), "5"], cwd=self.repo(github=False))
+        self.assertEqual(r.returncode, 2)
+
+
 class GuardGitTests(ScriptTest):
     def decide(self, command):
         payload = '{"tool_name":"Bash","tool_input":{"command":%s}}' % __import__("json").dumps(command)

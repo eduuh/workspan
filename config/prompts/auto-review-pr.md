@@ -22,11 +22,10 @@ Ownership decides how far you may go: **mine = {{mine}}**.
   stage, commit, or push, and never comment on, approve, or vote on the PR in GitHub/Azure DevOps.
   Your comments are drafted into the note for you to post yourself.
 
-Host: **{{host}}** (computed by the launcher from the PR url). The host CLI:
-- **GitHub**: `gh pr view {{number}}` and `gh pr diff {{number}}` for the PR's title/body and diff.
-- **Azure DevOps**: `az repos pr show --id {{number}}` (add `--output json` for structured
-  title/description/status) — `gh` does **not** work against ADO.
-- **unknown** only: read `git remote -v` and match the origin URL to one of the above.
+Host: **{{host}}** (computed by the launcher from the PR url).
+`~/.config/bn/repo/config/workflow/bin/pr-packet.sh {{number}} "{{host}}"` prints the PR's title,
+base branch, body and the `origin/<base>...HEAD` stat through the right CLI (`gh` or `az`; for an
+unknown host it reads the origin URL). Do not hand-roll `gh`/`az` calls for these.
 
 This is a **SPARSE** checkout — only the PR's changed paths are materialized. Read any other file
 from the object store with `git show HEAD:<path>` (or `git show origin/<base>:<path>`).
@@ -42,9 +41,8 @@ Repaint the tracker at the **top of each step** so the window shows live progres
 --mine`).
 
 1. **get-pr — ground on the change only.** `workspan review pr stage get-pr`. Read the review packet for
-   acceptance criteria and the PR link. Read the PR's title/body with the host CLI above
-   and note its **base branch** from that output (usually `main`). Then read the diff **cold**
-   with `git diff origin/<base>...HEAD` — the loop already checked this worktree out on the PR
+   acceptance criteria and the PR link. Run `pr-packet.sh` (above) for the title, body
+   and base branch. Then read the diff **cold** with `git diff origin/<base>...HEAD` — the loop already checked this worktree out on the PR
    tip; if it looks wrong or dirty, stop and say so rather than reviewing the wrong code. Resist
    any assumption about intent the diff itself doesn't show. State in **one line** what this PR
    claims to do.
