@@ -211,6 +211,44 @@ fn toast_if_unseen(state: &str) {
             .arg(&text)
             .status();
     }
+    if pops_jump_picker(state) && show("#{@bn_jump_popup}") != "off" {
+        popup_jump_picker();
+    }
+}
+
+/// The states that stop an agent on a human, which open the jump picker (`prefix j`) by
+/// themselves. `limited` is an alert but resumes on its own, and the picker leaves it out anyway.
+fn pops_jump_picker(state: &str) -> bool {
+    is_alert_state(state) && state != "limited"
+}
+
+/// The client most recently used, out of `list-clients -F '#{client_activity}\t#{client_name}'`.
+fn most_recent_client(rows: &str) -> Option<&str> {
+    rows.lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(_, name)| !name.is_empty())
+        .max_by_key(|(act, _)| act.parse::<i64>().unwrap_or(0))
+        .map(|(_, name)| name)
+}
+
+/// Open the jump picker on the client you used last, so a stopped agent is in front of you
+/// without a key press. `run-shell -b` returns at once: a bare `display-popup -E` would hold this
+/// hook until the popup closed. tmux opens no second popup over one already showing.
+/// `set -g @bn_jump_popup off` turns it off; focus mode (prefix Z) holds it back with the toast.
+fn popup_jump_picker() {
+    let rows = crate::proc::tmux_raw(&["list-clients", "-F", "#{client_activity}\t#{client_name}"])
+        .unwrap_or_default();
+    let Some(client) = most_recent_client(&rows) else {
+        return;
+    };
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.into_os_string().into_string().ok())
+        .unwrap_or_else(|| "workspan".to_string());
+    let popup = format!(
+        "tmux display-popup -E -w 80% -h 70% -c '{client}' \"exec '{exe}' jump\""
+    );
+    let _ = crate::proc::tmux_command(&["run-shell", "-b"]).arg(&popup).status();
 }
 
 
@@ -304,5 +342,22 @@ mod toast_tests {
             "● work:3 feat-x: agent waiting · prefix Tab to jump"
         );
         assert!(toast_text("failed", "w:1 x").starts_with('✗'));
+    }
+
+    #[test]
+    fn a_stopped_agent_opens_the_jump_picker_but_a_rate_limit_does_not() {
+        for s in ["waiting", "needs-decision", "blocked", "failed"] {
+            assert!(pops_jump_picker(s), "{s}");
+        }
+        for s in ["limited", "working", "done", ""] {
+            assert!(!pops_jump_picker(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn the_picker_goes_to_the_client_used_last() {
+        let rows = "100\t/dev/pts/1\n300\t/dev/pts/4\n200\t/dev/pts/2\n";
+        assert_eq!(most_recent_client(rows), Some("/dev/pts/4"));
+        assert_eq!(most_recent_client(""), None);
     }
 }
