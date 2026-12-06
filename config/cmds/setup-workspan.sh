@@ -3,7 +3,7 @@
 # usage: setup-workspan [-n|--dry-run] [-f|--force] [--mcp claude|copilot]
 #
 # Reads the manifests at the repo root (Cargo.toml, package.json, *.sln/*.csproj, pyproject.toml,
-# go.mod, Makefile, Dockerfile) and writes the matching committed jobs:
+# go.mod, Makefile, Dockerfile, Dockerfile.<name>, <name>.Dockerfile) and writes the matching committed jobs:
 #
 #   build.sh    the native build                      workspan build
 #   publish.sh  upload to the package registry        workspan build publish [--yes]
@@ -102,7 +102,8 @@ if [ -z "$build" ] && [ -f Makefile ]; then
   add build "make"
 fi
 
-[ -f Dockerfile ] && found="$found docker"
+dockerfiles=$(ls Dockerfile Dockerfile.* ./*.Dockerfile ./*.dockerfile 2>/dev/null | sed 's|^\./||' | tr '\n' ' ' | sed 's/ $//')
+[ -n "$dockerfiles" ] && found="$found docker"
 
 if [ -z "$found" ]; then
   echo "setup-workspan: no manifest at $root (Cargo.toml, package.json, *.sln, pyproject.toml, go.mod, Makefile, Dockerfile)" >&2
@@ -140,15 +141,22 @@ $publish
 [ \"\$yes\" = 1 ] || echo 'publish: dry run only; rerun with --yes to upload' >&2"
 fi
 
-if [ -f Dockerfile ]; then
+if [ -n "$dockerfiles" ]; then
   emit image.sh "$(header 'container image. Run: workspan build image [--push] [tag]')
-# Builds \${IMAGE:-$repo}:<tag> (tag defaults to the short commit). --push uploads it; IMAGE must then
-# name a registry, e.g. IMAGE=ghcr.io/owner/$repo.
+# Builds \${IMAGE:-<name>}:<tag> from \${DOCKERFILE:-${dockerfiles%% *}} (one of: $dockerfiles).
+# <name> is $repo, suffixed for a named Dockerfile (Dockerfile.api -> $repo-api); the tag defaults to
+# the short commit. --push uploads it; IMAGE must then name a registry, e.g. IMAGE=ghcr.io/owner/$repo.
 push=0
 if [ \"\${1:-}\" = --push ]; then push=1; shift; fi
-image=\${IMAGE:-$repo}
+file=\${DOCKERFILE:-${dockerfiles%% *}}
+case \$file in
+  Dockerfile) name=$repo ;;
+  Dockerfile.*) name=$repo-\${file#Dockerfile.} ;;
+  *) name=$repo-\${file%.*} ;;
+esac
+image=\${IMAGE:-\$name}
 tag=\${1:-\$(git rev-parse --short HEAD)}
-docker build -t \"\$image:\$tag\" -t \"\$image:latest\" .
+docker build -f \"\$file\" -t \"\$image:\$tag\" -t \"\$image:latest\" .
 if [ \"\$push\" = 1 ]; then
   case \$image in */*) ;; *) echo \"image: set IMAGE to a registry path before --push\" >&2; exit 2 ;; esac
   docker push \"\$image:\$tag\"
