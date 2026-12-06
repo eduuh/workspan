@@ -4,6 +4,7 @@
 //! command surface: the paste path, the status report, and the hand-off to [`login`], which drives
 //! the browser.
 
+mod doctor;
 mod login;
 mod playwright;
 pub(crate) mod sweep;
@@ -78,6 +79,7 @@ pub(crate) fn run(cfg: &Config, action: ForgeAppCmd, json: bool) -> i32 {
         ForgeAppCmd::RunOnce => agent(cfg, AgentCmd::RunOnce, json),
         ForgeAppCmd::Release { id } => agent(cfg, AgentCmd::Release { id }, json),
         ForgeAppCmd::Sweep { max } => sweep::run(cfg, max, json),
+        ForgeAppCmd::Doctor { id, max } => doctor::run(cfg, &id, max, json),
         ForgeAppCmd::List { agent, task, limit } => {
             crate::cmd::forge::run(cfg, ForgeCmd::List { agent, task, limit }, json);
             0

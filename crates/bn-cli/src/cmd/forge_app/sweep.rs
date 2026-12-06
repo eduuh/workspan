@@ -102,7 +102,7 @@ pub(crate) struct Candidate {
     pub(crate) repo: String,
 }
 
-fn open_row(row: &BnTaskRow) -> bool {
+pub(crate) fn open_row(row: &BnTaskRow) -> bool {
     !row.is_completed
         && !row.status.eq_ignore_ascii_case("abandoned")
         && !row.status.eq_ignore_ascii_case("blocked")
