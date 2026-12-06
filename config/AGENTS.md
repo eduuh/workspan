@@ -38,12 +38,26 @@
 
 ## Code-change handoff
 
-- Before reporting completed code edits, the delivering agent first commits, runs `git fetch origin main` and rebases the branch onto `origin/main` (stop and ask on conflicts or a dirty shared branch), then opens the diff in the floating nvim used by tmux `prefix e` (`DiffviewOpen origin/main`): `sh ~/.config/bn/repo/config/workflow/bin/tmux-git-diff.sh "$TMUX_PANE"`. Skip read-only tasks, intermediate delegated workers, empty diffs, and sessions outside tmux.
+- Before reporting completed code edits, the delivering agent first commits, runs `git fetch origin main` and updates the branch from `origin/main` (rebase if local-only, merge if pushed; stop and ask on conflicts or a dirty shared branch), then opens the diff in the floating nvim used by tmux `prefix e` (`DiffviewOpen origin/main`): `sh ~/.config/bn/repo/config/workflow/bin/tmux-git-diff.sh "$TMUX_PANE"`. Skip read-only tasks, intermediate delegated workers, empty diffs, and sessions outside tmux.
+
+## Branches live on the remote
+
+- A new feature branch gets a draft PR before any other work. When you create or enter a worktree
+  on such a branch (the SessionStart hook says so with "has no remote yet"), spawn a **background
+  subagent with `model: haiku`** to run
+  `~/.config/bn/repo/config/workflow/bin/draft-pr.sh "<title>"` in that worktree, the title being
+  a conventional-commit line from the governing task (`workspan discover`). The script makes an
+  empty `chore: start <branch>` commit, pushes with upstream, opens the draft PR on GitHub and
+  records it locally with `workspan pr <url>`; it is idempotent and skips non-GitHub remotes. Carry
+  on with the task while it runs; relay the PR URL when it reports.
+- Every commit is pushed. The `autopush.sh` PostToolUse hook pushes after each `git commit` on a
+  tracked feature branch (never the default branch, never forced); failures go to
+  `~/.local/state/workspan/autopush.log`. Turn it off for a session with `BN_AUTOPUSH_OFF=1`.
 
 ## Git
 
 - Load `commit-privacy` before creating or publishing commits, including merges, rebases, and cherry-picks. Require the user's approved noreply identity; do not rely on `user.email` alone.
-- Before editing a feature branch, run `git fetch origin` and rebase onto the latest `origin/main`. If the worktree is dirty, the branch is shared or protected, or fetch/rebase conflicts, stop and ask before proceeding.
+- Before editing a feature branch, run `git fetch origin` and bring it up to date with `origin/main`: rebase while it is local-only, merge `origin/main` once it is on the remote (a pushed branch is never rewritten, since force-push is denied). If the worktree is dirty, the branch is shared or protected, or fetch/rebase/merge conflicts, stop and ask before proceeding.
 - Commit each logical unit with a conventional message (`feat:`, `fix:`, `chore:`).
 - Never bare `git stash` / `git stash pop`; the stash is shared across worktrees.
 - Never force-push, reset --hard, or delete branches without being asked.
