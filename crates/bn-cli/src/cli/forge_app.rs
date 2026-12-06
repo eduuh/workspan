@@ -44,13 +44,18 @@ pub(crate) enum ForgeAppCmd {
     /// with their repositories, how many agent tasks are open and claimed, and the agent loop's
     /// state on this machine (endpoint, claimer, held runs).
     Status,
-    /// Experimental: connect this machine in one step. Uses the `workspan forge login` key (running
-    /// the login first when there is none) or a Forge MCP entry, checks the connection, then runs
+    /// Experimental: connect this machine in one step. Uses the saved Forge key or a Forge MCP
+    /// entry; with neither, opens Forge's Family settings in your default browser (where you are
+    /// already signed in) and asks you to paste the agent key you create there. Then it checks the connection and runs
     /// a tick straight away. `--mesh` connects every mesh machine too.
     Connect {
-        /// Read a pasted `fam_` key from stdin instead of opening the browser login.
-        #[arg(long)]
+        /// Read a pasted `fam_` key from stdin without opening a browser (for pipes and scripts).
+        #[arg(long, conflicts_with = "automate")]
         paste: bool,
+        /// Mint the key by automating a dedicated browser profile (`workspan forge login`)
+        /// instead of opening Forge's settings in your default browser for you to copy it.
+        #[arg(long)]
+        automate: bool,
         /// Then connect every mesh machine too, sending the key over ssh stdin.
         #[arg(long)]
         mesh: bool,

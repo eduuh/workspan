@@ -59,9 +59,21 @@ pub(crate) fn run(cfg: &Config, action: ForgeAppCmd, json: bool) -> i32 {
             }
         }
         ForgeAppCmd::Status => status(cfg, json),
-        ForgeAppCmd::Connect { paste, mesh, yes } => {
-            agent(cfg, AgentCmd::Connect { paste, mesh, yes }, json)
-        }
+        ForgeAppCmd::Connect {
+            paste,
+            automate,
+            mesh,
+            yes,
+        } => agent(
+            cfg,
+            AgentCmd::Connect {
+                paste,
+                automate,
+                mesh,
+                yes,
+            },
+            json,
+        ),
         ForgeAppCmd::Watch { every } => agent(cfg, AgentCmd::Watch { every }, json),
         ForgeAppCmd::RunOnce => agent(cfg, AgentCmd::RunOnce, json),
         ForgeAppCmd::Release { id } => agent(cfg, AgentCmd::Release { id }, json),

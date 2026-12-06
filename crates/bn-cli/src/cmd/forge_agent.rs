@@ -34,9 +34,13 @@ pub(crate) enum ForgeAgentCmd {
     /// `workspan forge login` key (running `forge login` first when there is none), checks the
     /// connection, then runs a tick straight away.
     Connect {
-        /// Read a pasted `fam_` key from stdin instead of opening the browser login.
-        #[arg(long)]
+        /// Read a pasted `fam_` key from stdin without opening a browser (for pipes and scripts).
+        #[arg(long, conflicts_with = "automate")]
         paste: bool,
+        /// Mint the key by automating a dedicated browser profile (`workspan forge login`)
+        /// instead of opening Forge's settings in your default browser for you to copy it.
+        #[arg(long)]
+        automate: bool,
         /// Then connect every mesh machine too, sending the key over ssh stdin.
         #[arg(long)]
         mesh: bool,
@@ -60,7 +64,12 @@ pub(crate) fn emit_forge_agent(cfg: &Config, action: ForgeAgentCmd, json: bool) 
         ForgeAgentCmd::Status => status(cfg, json),
         ForgeAgentCmd::RunOnce => tick(cfg, true),
         ForgeAgentCmd::Release { id } => release(cfg, &id, json),
-        ForgeAgentCmd::Connect { paste, mesh, yes } => connect(cfg, paste, mesh, yes, json),
+        ForgeAgentCmd::Connect {
+            paste,
+            automate,
+            mesh,
+            yes,
+        } => connect(cfg, paste, automate, mesh, yes, json),
         ForgeAgentCmd::Watch { every } => watch(cfg, every),
     }
 }
@@ -525,11 +534,24 @@ fn release(cfg: &Config, id: &str, json: bool) -> i32 {
     }
 }
 
+/// Where a family admin creates an agent key.
+const FORGE_KEY_PAGE: &str = "https://forge.wira360.com/settings?tab=family";
+
+/// Open `url` in the default browser. Best effort: the URL is printed either way.
+fn open_in_browser(url: &str) {
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let _ = Command::new(opener)
+        .arg(url)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
 const EXPERIMENTAL_HINT: &str =
     "experimental: set `[forge_agent] experimental = true` or BN_FORGE_EXPERIMENTAL=1";
 
 /// `workspan forge connect`: find or mint a key, prove the connection, tick at once.
-fn connect(cfg: &Config, paste: bool, mesh: bool, yes: bool, json: bool) -> i32 {
+fn connect(cfg: &Config, paste: bool, automate: bool, mesh: bool, yes: bool, json: bool) -> i32 {
     if !fa::experimental(&cfg.forge_agent) {
         fail_json(json, "forge_agent", "experimental_off", EXPERIMENTAL_HINT);
     }
@@ -537,11 +559,18 @@ fn connect(cfg: &Config, paste: bool, mesh: bool, yes: bool, json: bool) -> i32 
         fail_json(json, "forge_agent", "disabled", "[forge_agent] enabled = false");
     }
     if endpoint(cfg).is_none() {
-        // No key yet: the existing login mints one (browser) or takes a pasted one.
+        // No key yet. Default: Forge's settings in the default browser (your own sign-in), then a
+        // hidden paste prompt. `--automate` mints it through the playwright profile instead.
+        if !paste && !automate {
+            open_in_browser(FORGE_KEY_PAGE);
+            eprintln!(
+                "Opened {FORGE_KEY_PAGE} in your browser. Create an agent key there and copy it."
+            );
+        }
         let exe = std::env::current_exe().unwrap_or_else(|_| "workspan".into());
         let mut login = Command::new(exe);
         login.args(["forge", "login"]);
-        if paste {
+        if !automate {
             login.arg("--paste");
         }
         let ok = login.status().is_ok_and(|s| s.success());
