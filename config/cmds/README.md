@@ -16,7 +16,7 @@ the exit code, stdout and stderr (120s timeout by default).
 
 Like jobs, highest precedence first: the workspace artifact directory's `cmds/`, the project's committed
 `.bn/cmds/`, the notes repo's `cmds/<repo>/`, then global: your work and personal notes'
-`cmds/` (`--new` writes to personal) and this directory, which ships with bn.
+`cmds/` (`--new` writes to personal) and this directory, which ships with workspan.
 
 ## Writing one
 
@@ -34,6 +34,10 @@ in `config/jobs/lib`). Unlike a job, a run is not recorded to the cron ledger.
 - `window`: open a tmux window in the repo's session, optionally running a command in it.
 - `run`: stream a foreground batch command, save a private log, and report its status.
 - `runs`: inspect this worktree's recorded runs, read retained logs, or rerun a command.
+- `setup-workspan`: set up a repo's `.bn/jobs/` from its manifests — `build.sh`, and opt-in
+  uploads: `publish.sh` (registry, dry run until `--yes`), `image.sh` (docker, `--push`) and
+  `ship.sh <machine>` (rsync the build over ssh, `--then` to restart it). `-n` previews, `-f`
+  replaces existing scripts, `--mcp claude|copilot` also wires the MCP server.
 
 ## Long batch commands
 

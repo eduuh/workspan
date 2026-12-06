@@ -256,7 +256,7 @@ job** inside the now-always-up instance. Two installers recreate the whole thing
    30 min**. `ensure-tmux` opens a repository's own tmux session — workspan's, or `$BN_TMUX_SESSION`
    read as a **repo name** — which boots WSL and keeps it alive afterwards. It is a no-op when that
    session is already open, and on a machine with no bn-managed clone it does nothing and says so
-   (a fresh box is `setup-bn`'s job, not a cron failure); WSL then idles between the half-hourly
+   (a fresh box is `setup-workspan`'s job, not a cron failure); WSL then idles between the half-hourly
    wakes rather than staying up continuously. It also removes the older hand-made `BN Daily tmux` /
    `BN Commit Notes` tasks this design supersedes.
 

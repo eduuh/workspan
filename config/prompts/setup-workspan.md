@@ -16,7 +16,9 @@ create session notes or a parallel history store.
 3. Configure private Entire capture for the selected harness before marking onboarding complete.
    Missing prerequisites, an unapproved destination, or failed privacy checks block setup.
 4. Wire Workspan's retained MCP capabilities and native skills, then establish accurate
-   build/verification commands without changing product code or weakening checks.
+   build/verification commands without changing product code or weakening checks:
+   `workspan cmd setup-workspan [--mcp claude|copilot]` writes `.bn/jobs/` build, publish, image
+   and ship scripts from the repo's manifests (`-n` previews); review them against CI.
 5. Rerun setup to confirm idempotence and preserve unrelated files. Report changed harness files,
    the configured gate, capture status, and concrete blockers. Do not commit, push, install
    persistent services, launch agents, or warm pools merely to prove setup works.

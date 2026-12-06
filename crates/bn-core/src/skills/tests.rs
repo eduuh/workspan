@@ -36,12 +36,6 @@ fn consolidated_skills_install_short_entries_and_keep_runtime_contracts() {
         rank(&discovered, "onboard a new repo")[0].name,
         "setup-workspan"
     );
-    let compatibility = load_skill(&cfg, &root, "setup-bn").unwrap().unwrap();
-    assert!(compatibility.body.contains("`setup-workspan` skill"));
-    assert!(temp
-        .path()
-        .join(".copilot/skills/setup-bn/SKILL.md")
-        .exists());
     assert!(temp
         .path()
         .join(".copilot/skills/setup-workspan/SKILL.md")

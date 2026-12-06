@@ -14,9 +14,8 @@ Configure only the selected harness; machine-only setup does not enable projects
    If absent, ask once for a destination and permission to persist it. Never guess, create a
    repository, reuse a destination with different access requirements, or upload to code's remote.
 3. From the project, run `workspan-setup-entire copilot` (use `claude` for Claude Code).
-   `bn-setup-entire` remains a compatibility entry point.
    `install.sh` installs this helper; before installation use
-   `bash <trusted-bn-checkout>/config/workflow/bin/setup-entire.sh copilot`.
+   `bash <trusted-workspan-checkout>/config/workflow/bin/setup-entire.sh copilot`.
    The helper verifies private visibility through `gh`, enables
    capture non-interactively with the destination in local settings, then runs `entire status`.
    No history import, login, hosting/mirroring, push, or force hook replacement is performed.

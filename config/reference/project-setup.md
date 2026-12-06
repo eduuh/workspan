@@ -38,6 +38,8 @@
    packages on first launch even without `--with-extras`. Surface that and obtain permission for
    additions. Do not change global extras to work around one project's choice.
 9. Preserve a working verification gate. Prefer native commands and pinned package managers.
+   `workspan cmd setup-workspan` scaffolds `.bn/jobs/build.sh` plus opt-in `publish.sh`,
+   `image.sh` and `ship.sh` from the manifests and keeps existing scripts; check them against CI.
    Use shared `<storage-root>/jobs/<repo>/build.sh` (plus meaningful `test.sh`/`lint.sh`) or
    committed `.bn/jobs/` scripts. For a single native gate, use `[repo.<name>].verify` while
    preserving other settings. Scripts run through `/bin/sh` from the worktree: keep them
