@@ -24,6 +24,22 @@ pub(crate) enum ReposCmd {
         #[arg(long, value_name = "NAME")]
         repo: Vec<String>,
     },
+    /// Search code across the fleet: `git grep` in every repo's default-branch worktree, in
+    /// parallel, one `repo/path:line: text` row per match. `--pick` opens the matches in fzf with
+    /// a preview and sends the chosen one to `$EDITOR +line`.
+    Grep {
+        /// A `git grep` basic regex.
+        pattern: String,
+        /// Match case-insensitively.
+        #[arg(short = 'i', long)]
+        ignore_case: bool,
+        /// Restrict to these repos by name (repeatable). Default: every cloned repo.
+        #[arg(long, value_name = "NAME")]
+        repo: Vec<String>,
+        /// Choose a match in fzf and open it in `$EDITOR`.
+        #[arg(long)]
+        pick: bool,
+    },
     /// Run a command once per repo, in parallel, and report every repo's exit code.
     ///
     /// Runs in each repo's default-branch worktree (`<worktree_dir>/<repo>/main`), which every
