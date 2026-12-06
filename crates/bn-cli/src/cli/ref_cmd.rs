@@ -35,6 +35,18 @@ pub(crate) enum RefCmd {
         #[command(flatten)]
         scope: RefScopeArg,
     },
+    /// Replace a reference's body with stdin, keeping each `--keep` section from the current note
+    /// verbatim (an empty heading when it has none): `... | workspan ref write review-standards
+    /// --keep "My additions"`. Creates the note if missing.
+    Write {
+        /// Reference name to write (the file is `<store>/<name>.md`).
+        name: String,
+        /// `## <heading>` to carry over untouched. Repeat for several.
+        #[arg(long = "keep", value_name = "HEADING")]
+        keep: Vec<String>,
+        #[command(flatten)]
+        scope: RefScopeArg,
+    },
     /// Record one durable fact in a repo's reference notes, as a bullet under a section:
     /// `workspan ref append build-and-run --repo --section gotchas "port 3001 serves the client
     /// chunks (observed, 2026-09-03)"`. Creates the note if it doesn't exist yet, and reports

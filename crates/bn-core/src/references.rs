@@ -346,6 +346,9 @@ pub fn sections(body: &str) -> Vec<(String, String)> {
     out
 }
 
+mod keep;
+pub use keep::replace_keeping;
+
 /// The section of `body` whose heading matches `section`, ignoring case and treating `-`, `_`
 /// and spaces alike (`key-files` finds `## Key Files`).
 pub fn section_of(body: &str, section: &str) -> Option<String> {

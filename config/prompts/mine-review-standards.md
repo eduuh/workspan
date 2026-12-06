@@ -61,13 +61,11 @@ task goal — it names the target repo, the ADO source repo, and the reference d
    for 8–20 concrete, actionable bullets grouped under short headings. Ground each in the data —
    paraphrase a representative comment and cite its PR id — so a standard is specific, not generic.
 
-4. **Write the reference, preserving the user's own additions:**
-   - Read the current doc: `workspan ref {{ref}}` (may be empty or absent).
-   - Everything under a `## My additions` heading is **USER-OWNED** — never edit, reorder, or drop
-     it. If the doc has no such section, add an empty one so the user has a home for hand edits.
-   - Scaffold the file if new: `workspan ref add {{ref}}` (it prints the file path). Then write the
-     merged content to that file directly with your editor tools — regenerate only the mined
-     section, and re-attach the preserved `## My additions` verbatim.
+4. **Write the reference, preserving the user's own additions.** Everything under `## My
+   additions` is **USER-OWNED**. Write only the mined content, in the structure below, and pipe it
+   to `workspan ref write {{ref}} --keep "My additions"`: it carries that section over verbatim from
+   the current note (or adds an empty one) and creates the note if it is new. Do not write the
+   file with editor tools, and do not include a `## My additions` section yourself.
    - Use this structure:
      ```
      # {{ref}}
@@ -80,10 +78,8 @@ task goal — it names the target repo, the ADO source repo, and the reference d
      - <standard>. _(e.g. "<short paraphrase>", PR #<id>)_
      ...
 
-     ## My additions
-
-     <preserved verbatim — do not touch>
      ```
+     (`ref write --keep` appends `## My additions` itself.)
 
 5. **Report** in 2–4 lines: how many PRs/comments you mined, how many themes you distilled, the
    reference path written, and remind the user to run **`workspan agents install`** so the specialist
