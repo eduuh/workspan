@@ -128,7 +128,7 @@ fn endpoint(cfg: &Config) -> Option<Endpoint> {
         if !fa::experimental(&cfg.forge_agent) {
             return None;
         }
-        let (token, source) = bn_core::forge_app::resolve_token()?;
+        let (token, source) = bn_core::forge_app::resolve_token().ok()?;
         match source {
             // An OAuth access token has no `fam_` shape to check; the server is the judge.
             bn_core::forge_app::TokenSource::OAuth(_) => (cfg.forge_agent.enabled != Some(false))

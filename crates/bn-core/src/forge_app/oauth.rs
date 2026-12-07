@@ -82,16 +82,31 @@ pub fn save(path: &Path, stored: &Stored) -> io::Result<()> {
 }
 
 /// A usable access token from `path`, refreshing (and saving) it first when it is about to
-/// expire. `None` when there is no sign-in, or the refresh failed and a new sign-in is needed.
-pub fn access_token_at(path: &Path, now: i64) -> Option<String> {
-    let mut stored = load(path)?;
+/// expire. `Ok(None)` when there is no sign-in; an error, with the server's reason, when the token
+/// expired and could not be refreshed, so a new sign-in is needed.
+pub fn access_token_at(path: &Path, now: i64) -> io::Result<Option<String>> {
+    let Some(mut stored) = load(path) else {
+        return Ok(None);
+    };
     if stored.access_token.is_empty() {
-        return None;
+        return Ok(None);
     }
     if !needs_refresh(&stored, now) {
-        return Some(stored.access_token);
+        return Ok(Some(stored.access_token));
     }
-    let refresh = stored.refresh_token.clone()?;
+    let expired = |why: String| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "the Forge sign-in in {} expired and could not be refreshed ({why}); sign in again with `workspan forge connect`",
+                path.display()
+            ),
+        )
+    };
+    let refresh = stored
+        .refresh_token
+        .clone()
+        .ok_or_else(|| expired("no refresh token".to_string()))?;
     let form = [
         ("grant_type", "refresh_token"),
         ("refresh_token", refresh.as_str()),
@@ -99,10 +114,10 @@ pub fn access_token_at(path: &Path, now: i64) -> Option<String> {
         ("client_secret", stored.client_secret.as_str()),
         ("resource", stored.resource.as_str()),
     ];
-    let reply = post_form(&stored.token_endpoint, &form).ok()?;
-    apply_token_reply(&mut stored, &reply, now).ok()?;
-    save(path, &stored).ok()?;
-    Some(stored.access_token)
+    let reply = post_form(&stored.token_endpoint, &form).map_err(|e| expired(e.to_string()))?;
+    apply_token_reply(&mut stored, &reply, now).map_err(|e| expired(e.to_string()))?;
+    save(path, &stored)?;
+    Ok(Some(stored.access_token))
 }
 
 fn needs_refresh(stored: &Stored, now: i64) -> bool {
@@ -501,7 +516,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("forge-oauth.json");
         save(&p, &stored(10_000)).unwrap();
-        assert_eq!(access_token_at(&p, 100).as_deref(), Some("at"));
+        assert_eq!(access_token_at(&p, 100).unwrap().as_deref(), Some("at"));
         assert!(needs_refresh(&stored(10_000), 9_950));
         assert!(!needs_refresh(&stored(0), i64::MAX - 100));
         #[cfg(unix)]
@@ -511,6 +526,26 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
         assert!(!format!("{:?}", stored(0)).contains("s3cret"));
+    }
+
+    #[test]
+    fn an_expired_token_that_cannot_refresh_says_why_instead_of_vanishing() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("forge-oauth.json");
+        assert!(access_token_at(&p, 100).unwrap().is_none());
+
+        let mut s = stored(1_000);
+        s.token_endpoint = "http://127.0.0.1:1/oauth/token".into();
+        save(&p, &s).unwrap();
+        let err = access_token_at(&p, 5_000).unwrap_err().to_string();
+        assert!(err.contains("could not be refreshed"), "{err}");
+        assert!(err.contains("workspan forge connect"), "{err}");
+        assert!(!err.contains("s3cret"), "{err}");
+
+        s.refresh_token = None;
+        save(&p, &s).unwrap();
+        let err = access_token_at(&p, 5_000).unwrap_err().to_string();
+        assert!(err.contains("no refresh token"), "{err}");
     }
 
     #[test]
