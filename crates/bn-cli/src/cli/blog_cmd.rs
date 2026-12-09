@@ -7,17 +7,15 @@ use crate::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum BlogCmd {
-    /// Posts that document a repo, with the commit each was last checked against. The default.
+    /// Posts that document a repo, drafts included, with the commit each was last checked
+    /// against. The default.
     List {
         /// Only posts documenting this repo.
         #[arg(long, value_name = "NAME")]
         repo: Option<String>,
-        /// Include drafts.
-        #[arg(long)]
-        all: bool,
     },
-    /// What has drifted: posts whose repo has user-facing commits (feat, breaking, or not
-    /// conventional) since the recorded commit, and READMEs whose generated block no longer
+    /// What has drifted: posts, drafts included, whose repo has user-facing commits (feat,
+    /// breaking, or not conventional; merges skipped) since the recorded commit, and READMEs whose generated block no longer
     /// matches the posts.
     Stale {
         /// Only this repo.
@@ -33,6 +31,10 @@ pub(crate) enum BlogCmd {
         /// new one links the post to it.
         #[arg(long, value_name = "NAME")]
         repo: Vec<String>,
+        /// Stamp the commit each repo was at on this date (`YYYY-MM-DD`) instead of its tip:
+        /// for linking a post written earlier, so the drift since then shows as stale.
+        #[arg(long, value_name = "DATE")]
+        as_of: Option<String>,
     },
     /// Write the block of links to this repo's posts into the README of the worktree you are in,
     /// adding a `## Docs` section when it has none.

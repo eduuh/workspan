@@ -12,13 +12,10 @@ const YELLOW: &str = style::Tone::Warn.sgr();
 const NC: &str = style::RESET;
 
 pub(crate) fn emit_blog(cfg: &Config, action: Option<BlogCmd>, json: bool) -> i32 {
-    match action.unwrap_or(BlogCmd::List {
-        repo: None,
-        all: false,
-    }) {
-        BlogCmd::List { repo, all } => list(cfg, repo.as_deref(), all, json),
+    match action.unwrap_or(BlogCmd::List { repo: None }) {
+        BlogCmd::List { repo } => list(cfg, repo.as_deref(), json),
         BlogCmd::Stale { repo } => stale(cfg, repo.as_deref(), json),
-        BlogCmd::Mark { slug, repo } => mark(cfg, &slug, &repo, json),
+        BlogCmd::Mark { slug, repo, as_of } => mark(cfg, &slug, &repo, as_of.as_deref(), json),
         BlogCmd::Readme { check } => readme(cfg, check, json),
     }
 }
@@ -77,18 +74,25 @@ fn documenting<'a>(posts: &'a [Post], repo: &str) -> Vec<&'a Post> {
     mine
 }
 
+/// Write `path`, refusing a symlink: a cloned repo's README or post could point anywhere.
+fn write_regular(path: &Path, text: &str) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(std::io::Error::other("refusing to write through a symlink"));
+    }
+    std::fs::write(path, text)
+}
+
 fn fail_with(json: bool, msg: &str) -> i32 {
     fail_json(json, "blog", "blog_error", msg)
 }
 
-fn list(cfg: &Config, repo: Option<&str>, all: bool, json: bool) -> i32 {
+fn list(cfg: &Config, repo: Option<&str>, json: bool) -> i32 {
     let posts = match posts(cfg) {
         Ok(p) => p,
         Err(e) => return fail_with(json, &e),
     };
     let rows: Vec<&Post> = posts
         .iter()
-        .filter(|p| all || p.published)
         .filter(|p| !p.repos.is_empty())
         .filter(|p| repo.is_none_or(|r| p.repos.contains_key(r)))
         .collect();
@@ -115,14 +119,15 @@ pub(crate) struct Drift {
     pub(crate) kind: &'static str,
     pub(crate) slug: Option<String>,
     pub(crate) sha: Option<String>,
+    /// The post is not published yet.
+    pub(crate) draft: bool,
     pub(crate) commits: Vec<String>,
 }
 
 /// Everything that has drifted, for `stale` and `workspan next`.
 pub(crate) fn drift(cfg: &Config, only: Option<&str>) -> Result<Vec<Drift>, String> {
     let posts = posts(cfg)?;
-    let published: Vec<&Post> = posts.iter().filter(|p| p.published).collect();
-    let mut repos: Vec<&str> = published
+    let mut repos: Vec<&str> = posts
         .iter()
         .flat_map(|p| p.repos.keys().map(String::as_str))
         .filter(|r| only.is_none_or(|o| o == *r))
@@ -137,13 +142,12 @@ pub(crate) fn drift(cfg: &Config, only: Option<&str>) -> Result<Vec<Drift>, Stri
         let Some(tip) = tip(&info.git_dir, &info.default_branch) else {
             continue;
         };
-        let mine = documenting(&posts, name);
-        for p in &mine {
+        for p in posts.iter().filter(|p| p.repos.contains_key(name)) {
             let sha = &p.repos[name];
             let known = !sha.is_empty()
                 && git(&info.git_dir, &["cat-file", "-e", &format!("{sha}^{{commit}}")]).is_some();
             let commits: Vec<String> = if known {
-                git(&info.git_dir, &["log", "--format=%h %s", &format!("{sha}..{tip}")])
+                git(&info.git_dir, &["log", "--no-merges", "--format=%h %s", &format!("{sha}..{tip}")])
                     .unwrap_or_default()
                     .lines()
                     .filter(|l| blog::is_user_facing(l.split_once(' ').map_or("", |(_, s)| s)))
@@ -160,17 +164,19 @@ pub(crate) fn drift(cfg: &Config, only: Option<&str>) -> Result<Vec<Drift>, Stri
                 kind: if known { "post" } else { "unknown-sha" },
                 slug: Some(p.slug.clone()),
                 sha: Some(sha.clone()),
+                draft: !p.published,
                 commits,
             });
         }
         let readme = git(&info.git_dir, &["show", &format!("{tip}:README.md")]).unwrap_or_default();
         if let Some(current) = blog::current_block(&readme) {
-            if current != blog::render_block(&cfg.blog, &mine) {
+            if current != blog::render_block(&cfg.blog, &documenting(&posts, name)) {
                 out.push(Drift {
                     repo: name.to_string(),
                     kind: "readme",
                     slug: None,
                     sha: None,
+                    draft: false,
                     commits: Vec::new(),
                 });
             }
@@ -206,9 +212,10 @@ fn stale(cfg: &Config, repo: Option<&str>, json: bool) -> i32 {
             ),
             _ => {
                 println!(
-                    "{YELLOW}{}{NC} {}: {} user-facing commit(s) since {}",
+                    "{YELLOW}{}{NC} {}{}: {} user-facing commit(s) since {}",
                     d.repo,
                     d.slug.as_deref().unwrap_or(""),
+                    if d.draft { " (draft)" } else { "" },
                     d.commits.len(),
                     d.sha.as_deref().unwrap_or("")
                 );
@@ -234,7 +241,22 @@ fn here(cfg: &Config) -> Option<(PathBuf, String)> {
     Some((top, name))
 }
 
-fn mark(cfg: &Config, slug: &str, repos: &[String], json: bool) -> i32 {
+/// The last commit on `tip` by the end of `date`, else the first one; `tip` itself with no date.
+fn commit_as_of(git_dir: &Path, tip: &str, date: Option<&str>) -> Option<String> {
+    let Some(date) = date else {
+        return Some(tip.to_string());
+    };
+    let before = format!("--before={date} 23:59:59");
+    git(git_dir, &["rev-list", "-1", &before, tip])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            git(git_dir, &["rev-list", "--max-parents=0", tip])
+                .and_then(|s| s.lines().last().map(str::to_string))
+        })
+}
+
+fn mark(cfg: &Config, slug: &str, repos: &[String], as_of: Option<&str>, json: bool) -> i32 {
     let Some((top, _)) = here(cfg).filter(|(_, n)| *n == cfg.blog.repo) else {
         return fail_with(json, &format!("run inside a worktree of `{}`", cfg.blog.repo));
     };
@@ -264,7 +286,8 @@ fn mark(cfg: &Config, slug: &str, repos: &[String], json: bool) -> i32 {
             return fail_with(json, &format!("repo `{r}` is not cloned"));
         };
         let Some(sha) = tip(&info.git_dir, &info.default_branch)
-            .and_then(|t| git(&info.git_dir, &["rev-parse", "--short=7", &t]))
+            .and_then(|t| commit_as_of(&info.git_dir, &t, as_of))
+            .and_then(|c| git(&info.git_dir, &["rev-parse", "--short=7", &c]))
         else {
             return fail_with(json, &format!("repo `{r}` has no `{}`", info.default_branch));
         };
@@ -272,7 +295,7 @@ fn mark(cfg: &Config, slug: &str, repos: &[String], json: bool) -> i32 {
         text = blog::set_repo_sha(&text, r, &sha).unwrap_or(text);
         stamped.insert(r.clone(), sha.into());
     }
-    if let Err(e) = std::fs::write(&path, &text) {
+    if let Err(e) = write_regular(&path, &text) {
         return fail_with(json, &format!("write {}: {e}", path.display()));
     }
     if json {
@@ -299,7 +322,7 @@ fn readme(cfg: &Config, check: bool, json: bool) -> i32 {
     let new = blog::splice_block(&old, &block);
     let current = new == old;
     if !check && !current {
-        if let Err(e) = std::fs::write(&path, &new) {
+        if let Err(e) = write_regular(&path, &new) {
             return fail_with(json, &format!("write {}: {e}", path.display()));
         }
     }
