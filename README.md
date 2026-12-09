@@ -31,6 +31,9 @@ From a release:
 curl -fsSL https://raw.githubusercontent.com/eduuh/workspan/main/install.sh | bash
 ```
 
+Piped, the installer clones the repo to `~/projects/bare/workspan.git` with its `main` worktree at
+`~/projects/worktree/workspan/main` (`$WT_ROOT` replaces `~/projects`) and installs from there.
+
 From source (Rust toolchain pinned in `rust-toolchain.toml`):
 
 ```sh
