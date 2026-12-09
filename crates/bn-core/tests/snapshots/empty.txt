@@ -54,6 +54,12 @@ Config {
     proof_freshness: "exact",
     proof_done_requires: "warn",
     proof_capture: true,
+    blog: BlogConfig {
+        repo: "bits-and-atoms",
+        branch: "main",
+        posts_dir: "posts",
+        url: "https://eduuh.com/blog",
+    },
     default_harness: None,
     orchestrate_stuck_idle_secs: 600,
     orchestrate_keep_warm: false,
