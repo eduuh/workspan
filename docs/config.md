@@ -70,6 +70,15 @@ What a machine should do less of. Usually set in that machine's own file.
 | `diff_gate` | `false` | Require diff-only reviews before a dispatched ship PR lands. |
 | `diff_gate_reviews` | `2` | Approving diff-only reviews the gate requires. |
 
+### `[blog]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `repo` | `"bits-and-atoms"` | Repo holding the posts that document your repos. |
+| `branch` | `"main"` | Branch readers see; `workspan blog` reads posts from it. |
+| `posts_dir` | `"posts"` | Folder of posts in that repo. |
+| `url` | `"https://eduuh.com/blog"` | Base URL of a post; the slug is appended. |
+
 ### `[proof]`
 
 | Key | Default | Meaning |

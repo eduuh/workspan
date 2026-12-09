@@ -63,6 +63,7 @@ pub(crate) mod q_inbox;
 pub(crate) mod watchdog;
 pub(crate) mod recall;
 pub(crate) mod links;
+pub(crate) mod blog;
 pub(crate) mod repos;
 pub(crate) mod schema;
 pub(crate) mod on;

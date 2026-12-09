@@ -253,7 +253,9 @@ mod tests {
         let cfg = BlogConfig::default();
         let p = parse_post("tmux.mdx", POST).unwrap();
         let block = render_block(&cfg, &[&p]);
-        assert!(block.contains("- [Tmux windows](https://eduuh.com/blog/tmux-windows) — One branch, one window."));
+        assert!(block.contains(
+            "- [Tmux windows](https://eduuh.com/blog/tmux-windows) — One branch, one window."
+        ));
         let once = splice_block("# repo\n", &block);
         assert!(once.starts_with("# repo\n\n## Docs\n\n<!-- workspan:blog:start -->"));
         let empty = render_block(&cfg, &[]);

@@ -25,6 +25,8 @@ pub(crate) use plan_cmd::PlanCmd;
 pub(crate) use ref_cmd::{RefCmd, RefScopeArg};
 mod skills_cmd;
 pub(crate) use skills_cmd::SkillsCmd;
+mod blog_cmd;
+pub(crate) use blog_cmd::BlogCmd;
 mod repos_cmd;
 pub(crate) use repos_cmd::ReposCmd;
 mod critic_cmd;
@@ -713,6 +715,13 @@ pub(crate) enum CmdMisc {
     Repos {
         #[command(subcommand)]
         action: Option<ReposCmd>,
+    },
+    /// The blog as your repos' documentation: which posts document which repo, which have
+    /// drifted from the code, and the README block that links them.
+    #[command(args_conflicts_with_subcommands = true)]
+    Blog {
+        #[command(subcommand)]
+        action: Option<BlogCmd>,
     },
     /// The `--json` contract: the envelope's fields, its version, and what each script-facing
     /// command puts in `data`. `workspan schema <command>` prints one command's shape.
