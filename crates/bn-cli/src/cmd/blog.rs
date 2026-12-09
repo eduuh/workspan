@@ -341,10 +341,29 @@ fn readme(cfg: &Config, check: bool, json: bool) -> i32 {
     i32::from(check && !current)
 }
 
+/// Fetch the blog and every repo a post links, so a merge minutes ago counts. Best effort: an
+/// offline machine still checks against what it last fetched.
+fn fetch_linked(cfg: &Config) {
+    let mut names: Vec<String> = posts(cfg)
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|p| p.repos.into_keys())
+        .collect();
+    names.push(cfg.blog.repo.clone());
+    names.sort_unstable();
+    names.dedup();
+    for name in names {
+        if let Some(info) = find_repo(cfg, &name) {
+            let _ = git(&info.git_dir, &["fetch", "-q", "origin"]);
+        }
+    }
+}
+
 /// The `blog-stale` job: one attention item per repo whose posts or README have drifted, keyed by
 /// repo so a rerun updates rather than duplicates, and acked once the repo is current again.
 pub(crate) fn job_blog_stale(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
     use bn_core::clock::Clock;
+    fetch_linked(cfg);
     let rows = match drift(cfg, None) {
         Ok(r) => r,
         Err(e) => {
