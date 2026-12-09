@@ -340,3 +340,69 @@ fn readme(cfg: &Config, check: bool, json: bool) -> i32 {
     }
     i32::from(check && !current)
 }
+
+/// The `blog-stale` job: one attention item per repo whose posts or README have drifted, keyed by
+/// repo so a rerun updates rather than duplicates, and acked once the repo is current again.
+pub(crate) fn job_blog_stale(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
+    use bn_core::clock::Clock;
+    let rows = match drift(cfg, None) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("blog-stale: {e}");
+            return 1;
+        }
+    };
+    let mut by_repo: std::collections::BTreeMap<&str, Vec<&Drift>> = Default::default();
+    for d in &rows {
+        by_repo.entry(d.repo.as_str()).or_default().push(d);
+    }
+    let items: Vec<bn_core::attention::IngestItem> = by_repo
+        .iter()
+        .filter_map(|(repo, ds)| {
+            let posts = ds.iter().filter(|d| d.kind != "readme").count();
+            let readme = ds.iter().any(|d| d.kind == "readme");
+            let title = match (posts, readme) {
+                (0, _) => format!("{repo}: README blog links out of date"),
+                (n, false) => format!("{repo}: {n} blog post(s) behind the code"),
+                (n, true) => format!("{repo}: {n} blog post(s) and README links behind the code"),
+            };
+            let detail = ds
+                .iter()
+                .map(|d| match d.kind {
+                    "readme" => format!("README: run `workspan blog readme` in {repo}"),
+                    _ => format!(
+                        "{}: {} commit(s) since {}",
+                        d.slug.as_deref().unwrap_or(""),
+                        d.commits.len(),
+                        d.sha.as_deref().unwrap_or("")
+                    ),
+                })
+                .chain(std::iter::once(format!(
+                    "Refresh with the blog-refresh skill: `workspan blog stale --repo {repo}`"
+                )))
+                .collect::<Vec<_>>()
+                .join("\n");
+            serde_json::from_value(serde_json::json!({
+                "title": title,
+                "key": repo,
+                "repo": if posts > 0 { cfg.blog.repo.as_str() } else { repo },
+                "detail": detail,
+            }))
+            .ok()
+        })
+        .collect();
+    let today = bn_core::clock::RealClock.today();
+    match bn_core::attention::ingest(&items, "blog-stale", "info", true, &today) {
+        Ok(out) => {
+            println!(
+                "blog-stale: {} raised, {} unchanged, {} resolved",
+                out.raised, out.skipped, out.resolved
+            );
+            0
+        }
+        Err(e) => {
+            eprintln!("blog-stale: {e}");
+            1
+        }
+    }
+}
