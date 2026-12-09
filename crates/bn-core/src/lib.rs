@@ -20,6 +20,7 @@ pub mod agents;
 pub mod attention;
 pub mod autoreview;
 pub mod backlog;
+pub mod blog;
 pub mod bn_subprocess;
 pub mod boot;
 pub mod build_slots;
