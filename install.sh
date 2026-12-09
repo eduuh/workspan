@@ -20,6 +20,24 @@
 # every layer around them. Compiling an unmerged checkout is ./build.sh's job — it builds, then
 # re-enters this script with the internal --from-build flag so the wiring lives in one place.
 set -euo pipefail
+# Piped (`curl … | bash`) there is no file and so no checkout to wire config from: clone one the way
+# `workspan wt clone` lays it out, then hand over to its install.sh. stdin is still the pipe.
+if [ -z "${BASH_SOURCE[0]:-}" ]; then
+  root="${WT_ROOT:-$HOME/projects}"
+  bare="$root/bare/workspan.git"
+  main="$root/worktree/workspan/main"
+  if [ ! -d "$bare" ]; then
+    git clone -q --bare "${WORKSPAN_REPO_URL:-https://github.com/eduuh/workspan}" "$bare"
+    git -C "$bare" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+  fi
+  git -C "$bare" fetch -q origin
+  if [ -d "$main" ]; then
+    git -C "$main" merge -q --ff-only origin/main
+  else
+    git -C "$bare" worktree add -q "$main" main
+  fi
+  exec bash "$main/install.sh" "$@" < /dev/null
+fi
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # Where the machine's shipped content (prompts, agents, jobs, the cron manifest, tmux.conf) is
 # anchored: the bn/main worktree of this repo, never the checkout that happens to run this script.
