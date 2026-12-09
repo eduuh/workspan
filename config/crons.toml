@@ -122,6 +122,13 @@ randomized_delay = "10m"
 description = "bn — weekly metrics scorecard snapshot"
 
 [[cron]]
+job = "blog-stale"
+on_calendar = "*-*-* 06:00:00"
+persistent = true
+randomized_delay = "10m"
+description = "bn — raise an attention item per repo whose blog posts or README links have drifted from the code (workspan blog stale)"
+
+[[cron]]
 job = "weekly-insights"
 on_calendar = "Mon *-*-* 06:30:00"
 persistent = true

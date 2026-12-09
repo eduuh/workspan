@@ -22,6 +22,7 @@ pub(crate) fn native_job(job: &str) -> Option<NativeJob> {
         "metrics-snapshot" => Some(job_metrics_snapshot),
         "gather-findings" => Some(job_gather_findings),
         "weekly-insights" => Some(job_weekly_insights),
+        "blog-stale" => Some(crate::cmd::blog::job_blog_stale),
         "agent-observe" => Some(job_agent_observe),
         "auto-review-poll" => Some(job_auto_review_poll),
         "ensure-tmux" => Some(job_ensure_tmux),

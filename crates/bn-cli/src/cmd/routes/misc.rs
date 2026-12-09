@@ -118,6 +118,12 @@ pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
                 std::process::exit(code);
             }
         }
+        CmdMisc::Blog { action } => {
+            let code = crate::cmd::blog::emit_blog(cfg, action, json);
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
         CmdMisc::Repos { action } => {
             let code = crate::cmd::repos::emit_repos(cfg, action, json);
             if code != 0 {

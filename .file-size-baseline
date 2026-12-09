@@ -20,7 +20,7 @@
 # ledger of that work, and it should only ever get shorter:
 #
 #   scripts/check-file-size.sh --update
-1205	crates/bn-cli/src/cli.rs
+1036	crates/bn-cli/src/cli.rs
 1341	crates/bn-cli/src/cmd/agent.rs
 1074	crates/bn-cli/src/cmd/attn.rs
 1341	crates/bn-cli/src/cmd/dispatch.rs

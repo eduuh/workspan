@@ -10,4 +10,6 @@ keywords: [capture links, save url, bookmark, wrap, wrap up, close out, log off,
 3. Record only verified, non-duplicative findings on the existing task/provider or in references.
    Preserve secrets and unfinished work; do not create parallel memory files, serialized handoff
    packets, or entries for routine URLs.
-4. Report what was recorded and what remains. Never mark incomplete work done.
+4. If `workspan blog stale --repo <repo>` lists posts this session's changes made wrong and they
+   were not refreshed, add a task to run `blog-refresh` for them.
+5. Report what was recorded and what remains. Never mark incomplete work done.

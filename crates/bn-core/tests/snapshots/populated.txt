@@ -101,6 +101,12 @@ Config {
     proof_freshness: "exact",
     proof_done_requires: "warn",
     proof_capture: true,
+    blog: BlogConfig {
+        repo: "notes-blog",
+        branch: "published",
+        posts_dir: "content/posts",
+        url: "https://example.com/posts",
+    },
     default_harness: Some(
         "claude",
     ),

@@ -163,6 +163,12 @@ harness = "copilot"
 [attention]
 max_age_hours = 48
 
+[blog]
+repo = "notes-blog"
+branch = "published"
+posts_dir = "content/posts"
+url = "https://example.com/posts/"
+
 [capture]
 screenshot_dir = "/srv/shots"
 gif_dir = "/srv/gifs"
