@@ -239,7 +239,8 @@ cmd_keep() {
 
 cmd_status() {
   nodes=$(bn_mesh_nodes)
-  [ -n "$nodes" ] || { say "no mesh nodes yet. Join one: workspan machine join <name> <user@host[:port]>"; return 0; }
+  tn="$HOME/.cache/bn/tailnet.status"
+  [ -n "$nodes" ] || [ -s "$tn" ] || { say "no mesh nodes yet. Put your machines on one tailnet, or join one: workspan machine join <name> <user@host[:port]>"; return 0; }
   echo "mesh: $ME"
   for name in $nodes; do
     target=$(bn_mesh_get "$name" target); back=$(bn_mesh_get "$name" back)
@@ -257,6 +258,12 @@ cmd_status() {
     w=""; [ "$back" != reverse ] || { w=$(window_of "$name"); w=${w:-"(no window)"}; }
     printf '  %-16s %-28s to:%-5s back:%-5s bn:%-8s agents:%-3s %s\n' "$name" "$target" "$fwd" "$bk" "${ver:--}" "${agents:--}" "$w"
   done
+  # Tailnet machines, as the watchdog's last sync found them; `workspan machine tailnet` gives the
+  # reason for any that are not ok.
+  [ -s "$tn" ] || return 0
+  awk '{ printf "  %-16s %-28s tailnet:%s\n", $1, $4, $2 }' "$tn"
+  awk '$2 != "ok" { f = 1 } END { exit !f }' "$tn" && echo "  (why a machine is not ok: workspan machine tailnet)"
+  return 0
 }
 
 case "${1:-keep}" in
