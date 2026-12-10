@@ -131,7 +131,14 @@ fn classify(code: Option<i32>, stdout: &str, stderr: &str) -> (&'static str, Opt
         Some(0) if !stdout.trim().is_empty() => ("ok", last(stdout)),
         Some(127) => ("nobn", Some("workspan is not installed there".into())),
         None => ("down", Some(format!("no answer in {}s", PROBE_DEADLINE.as_secs()))),
-        _ => ("down", last(stderr).or_else(|| Some(format!("ssh exited {}", code.unwrap_or(-1))))),
+        _ => {
+            let why = last(stderr).unwrap_or_else(|| format!("ssh exited {}", code.unwrap_or(-1)));
+            let wrong_user = ["Permission denied", "look up", "unknown user", "no such user"]
+                .iter()
+                .any(|m| stderr.contains(m));
+            let hint = if wrong_user { "; if the login user is wrong there, set [hosts.<name>] user in config.toml" } else { "" };
+            ("down", Some(format!("{why}{hint}")))
+        }
     }
 }
 
@@ -315,6 +322,8 @@ mod tests {
             classify(Some(255), "", "Host key verification failed.\n"),
             ("down", Some("Host key verification failed.".into()))
         );
+        let (_, why) = classify(Some(255), "", "dush@station: Permission denied (publickey).\n");
+        assert!(why.unwrap().contains("[hosts.<name>] user"));
     }
 
     #[test]
