@@ -157,10 +157,11 @@ pub(crate) fn ask_all(hosts: &[String], remote: &str) -> Vec<(String, Option<Str
 }
 
 /// The remote command that delivers the message there, every argument quoted.
-pub(crate) fn remote_msg_command(target: &str, text: &str, sender: &str, as_json: bool) -> String {
+pub(crate) fn remote_msg_command(target: &str, text: &str, sender: &str, wire: &super::steer::wire::Wire, as_json: bool) -> String {
     let q = crate::wt::shq;
+    let wire: String = wire.args().iter().map(|a| format!(" {}", q(a))).collect();
     format!(
-        "{REMOTE_PATH} {NO_MESH_ENV}=1 workspan agent msg {}{} --from {} {}",
+        "{REMOTE_PATH} {NO_MESH_ENV}=1 workspan agent msg {}{} --from {}{wire} -- {}",
         q(target),
         if as_json { " --json" } else { "" },
         q(sender),
@@ -172,18 +173,29 @@ pub(crate) fn remote_msg_command(target: &str, text: &str, sender: &str, as_json
 /// nothing was typed: the sender may look for it elsewhere without risking a second copy.
 pub(crate) const NOT_LIVE_EXIT: i32 = 3;
 
+/// Exit code of a command-line usage error: an unknown flag.
+const USAGE_EXIT: i32 = 2;
+
 /// Exit code of a shell that could not find the command: no workspan on that machine.
 pub(crate) const NOT_FOUND: i32 = 127;
 
 /// Hand the message to `host`'s own `workspan agent msg`, in one ssh: that machine finds the pane,
 /// pastes, submits and confirms locally, with no round trip per key. Its exit code.
-pub(crate) fn send_to(host: &str, target: &str, text: &str, sender: &str, as_json: bool) -> i32 {
-    let code = ssh(host, &remote_msg_command(target, text, sender, as_json))
-        .stdin(Stdio::null())
-        .status()
-        .ok()
-        .and_then(|s| s.code())
-        .unwrap_or(1);
+pub(crate) fn send_to(host: &str, target: &str, text: &str, sender: &str, wire: &super::steer::wire::Wire, as_json: bool) -> i32 {
+    let run = |wire: &super::steer::wire::Wire| {
+        ssh(host, &remote_msg_command(target, text, sender, wire, as_json))
+            .stdin(Stdio::null())
+            .status()
+            .ok()
+            .and_then(|s| s.code())
+            .unwrap_or(1)
+    };
+    let mut code = run(wire);
+    // A workspan there older than message ids refuses the flags as a usage error (exit 2) before
+    // anything is typed: send it the plain message.
+    if code == USAGE_EXIT && !wire.args().is_empty() {
+        code = run(&super::steer::wire::Wire::default());
+    }
     if !as_json && code != NOT_FOUND {
         eprintln!("workspan agent msg: relayed to {host}");
     }
@@ -192,7 +204,7 @@ pub(crate) fn send_to(host: &str, target: &str, text: &str, sender: &str, as_jso
 
 /// Find the one tunnel host with `target` live and deliver the message through its own bn.
 /// `None` when relaying is off here (this call was itself relayed) or there are no tunnel hosts.
-pub(crate) fn relay(target: &str, text: &str, sender: &str, as_json: bool) -> Option<Relay> {
+pub(crate) fn relay(target: &str, text: &str, sender: &str, wire: &super::steer::wire::Wire, as_json: bool) -> Option<Relay> {
     if std::env::var_os(NO_MESH_ENV).is_some() {
         return None;
     }
@@ -205,7 +217,7 @@ pub(crate) fn relay(target: &str, text: &str, sender: &str, as_json: bool) -> Op
     // machine is asked, which also refreshes the directory.
     if let Some(dir) = directory::load_fresh(&hosts) {
         if let [host] = dir.hosts_with(target).as_slice() {
-            match send_to(host, target, text, sender, as_json) {
+            match send_to(host, target, text, sender, wire, as_json) {
                 NOT_LIVE_EXIT => {}
                 code => return Some(Relay::Sent { code }),
             }
@@ -228,7 +240,7 @@ pub(crate) fn relay(target: &str, text: &str, sender: &str, as_json: bool) -> Op
             unreachable,
         }),
         [host] => Some(Relay::Sent {
-            code: send_to(host, target, text, sender, as_json),
+            code: send_to(host, target, text, sender, wire, as_json),
         }),
         _ => Some(Relay::Ambiguous { hosts: found }),
     }
@@ -312,9 +324,14 @@ mod tests {
 
     #[test]
     fn the_relayed_command_quotes_everything_and_stops_further_relays() {
-        let cmd = remote_msg_command("bn:feat-a", "it's done; see $PR", "bn:coord", true);
-        assert!(cmd
-            .contains("BN_MSG_NO_MESH=1 workspan agent msg 'bn:feat-a' --json --from 'bn:coord' "));
+        let wire = super::super::steer::wire::Wire { id: Some("m1-2".into()), ask: true, reply_to: None };
+        let cmd = remote_msg_command("bn:feat-a", "it's done; see $PR", "bn:coord", &wire, true);
+        assert!(
+            cmd.contains("BN_MSG_NO_MESH=1 workspan agent msg 'bn:feat-a' --json --from 'bn:coord' '--id' 'm1-2' '--ask' -- "),
+            "{cmd}"
+        );
         assert!(cmd.ends_with(&crate::wt::shq("it's done; see $PR")));
+        let plain = remote_msg_command("bn:feat-a", "-starts with a dash", "bn:coord", &Default::default(), false);
+        assert!(plain.ends_with("--from 'bn:coord' -- '-starts with a dash'"), "{plain}");
     }
 }

@@ -182,6 +182,40 @@ pub(crate) enum AgentCmd {
         /// Who the message is from, as `repo:branch`. Defaults to the current worktree's.
         #[arg(long, value_name = "REPO:BRANCH")]
         from: Option<String>,
+        /// The message id, minted by the sending machine and carried by relays and retries.
+        #[arg(long, hide = true)]
+        id: Option<String>,
+        /// The message is an ask (see `workspan agent ask`).
+        #[arg(long, hide = true)]
+        ask: bool,
+        /// The message answers this ask (see `workspan agent reply`).
+        #[arg(long, hide = true, value_name = "ID")]
+        reply_to: Option<String>,
+    },
+    /// Ask another live agent something and get its answer back: workspan agent ask <repo:branch>
+    /// "<question>" [--wait <secs>]. The question is delivered like `msg`, with an id and the
+    /// command that answers it (`workspan agent reply <id> "..."`). With --wait this blocks until
+    /// the answer comes and prints it; without, or after the wait, the answer is typed into your
+    /// pane as `[workspan reply from <repo:branch> to <id>] …`.
+    Ask {
+        /// `repo:branch` of the agent to ask.
+        target: String,
+        /// The question.
+        text: String,
+        /// Who is asking, as `repo:branch`. Defaults to the current worktree's.
+        #[arg(long, value_name = "REPO:BRANCH")]
+        from: Option<String>,
+        /// Wait up to this many seconds for the answer and print it.
+        #[arg(long, value_name = "SECS")]
+        wait: Option<u64>,
+    },
+    /// Answer an ask delivered to you: workspan agent reply <id> "<answer>". The id is in the
+    /// `[workspan ask from … id=<id>]` line; the answer goes back to whoever asked, wherever it runs.
+    Reply {
+        /// The ask's id.
+        id: String,
+        /// The answer.
+        text: String,
     },
     /// Kill a running agent: its process tree, its tmux window, its agent lease and its warm pool
     /// slot (`repo:branch`, the `target` from `workspan agent live`). The hard stop the web dashboard's
