@@ -2,7 +2,7 @@
 //!
 //! Split out of `cmd::agent` because it is one self-contained concern: how a `repo:branch` that
 //! was launched with `--host` is reached. Callers keep using `agent::resolve_agent_transport` and
-//! `agent::SSH_SHARED_CONNECTION`, which `cmd::agent` re-exports.
+//! `agent::shared_ssh`, which `cmd::agent` re-exports.
 use crate::*;
 
 use super::{mesh, recorded_host, remote, resolve_agent_channel, resolve_tmux_target, tmux_exact_target};
@@ -18,7 +18,7 @@ fn ssh_tmux_command(args: &[&str]) -> String {
 /// `workspan agent msg` is three calls, and through a Dev Tunnel every new connection costs seconds.
 /// The socket path is the one tunnel-connect writes into `~/.ssh/config`, so a tunnel host's
 /// existing master is reused; any other host gets one on first use.
-pub(crate) const SSH_SHARED_CONNECTION: [&str; 6] = [
+const SSH_SHARED_CONNECTION: [&str; 6] = [
     "-o",
     "ControlMaster=auto",
     "-o",
@@ -27,12 +27,28 @@ pub(crate) const SSH_SHARED_CONNECTION: [&str; 6] = [
     "ControlPersist=10m",
 ];
 
-fn ssh_tmux_output(host: &str, args: &[&str]) -> Option<std::process::Output> {
-    let remote_cmd = ssh_tmux_command(args);
-    std::process::Command::new("ssh")
-        .arg("-tt")
+/// Set to `1` to print a line to stderr for every ssh a cross-machine call spawns, so its cost can
+/// be counted (`BN_SSH_TRACE=1 workspan agent msg … 2>&1 | grep -c ssh-trace`).
+const TRACE_ENV: &str = "BN_SSH_TRACE";
+
+/// An ssh to `host` on its shared connection, key auth only, with the host already the last
+/// argument: the caller adds the remote command. Every non-interactive cross-machine call goes
+/// through here, which is what makes `BN_SSH_TRACE` a complete count.
+pub(crate) fn shared_ssh(host: &str, connect_timeout_secs: u32) -> std::process::Command {
+    if std::env::var(TRACE_ENV).is_ok_and(|v| v == "1") {
+        eprintln!("ssh-trace: {host}");
+    }
+    let mut cmd = std::process::Command::new("ssh");
+    cmd.args(["-o", "BatchMode=yes", "-o", &format!("ConnectTimeout={connect_timeout_secs}")])
         .args(SSH_SHARED_CONNECTION)
-        .args([host, remote_cmd.as_str()])
+        .arg(host);
+    cmd
+}
+
+fn ssh_tmux_output(host: &str, args: &[&str]) -> Option<std::process::Output> {
+    shared_ssh(host, 10)
+        .arg(ssh_tmux_command(args))
+        .stdin(std::process::Stdio::null())
         .output()
         .ok()
 }
@@ -106,10 +122,8 @@ impl bn_core::agent::AgentTransport for SshTmuxTransport {
             "tmux list-panes -t {} -F '#{{pane_pid}}' && echo --- && ps -eo pid=,ppid=,args=",
             wt::shq(&self.target)
         );
-        let Some(out) = std::process::Command::new("ssh")
-            .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
-            .args(SSH_SHARED_CONNECTION)
-            .args([self.host.as_str(), &format!("{} sh -c {}", mesh::REMOTE_PATH, wt::shq(&remote))])
+        let Some(out) = shared_ssh(&self.host, 10)
+            .arg(format!("{} sh -c {}", mesh::REMOTE_PATH, wt::shq(&remote)))
             .stdin(std::process::Stdio::null())
             .output()
             .ok()

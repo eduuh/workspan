@@ -91,10 +91,8 @@ pub(crate) fn live_in(envelope: &str, target: &str) -> bool {
 }
 
 fn ssh(host: &str, remote: &str) -> Command {
-    let mut cmd = Command::new("ssh");
-    cmd.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=8"])
-        .args(super::SSH_SHARED_CONNECTION)
-        .args([host, remote]);
+    let mut cmd = super::shared_ssh(host, 8);
+    cmd.arg(remote);
     cmd
 }
 

@@ -23,7 +23,7 @@ pub(crate) use instruct::*;
 pub(crate) use kill::*;
 pub(crate) use pause::*;
 pub(crate) use read::*;
-pub(crate) use ssh_transport::{resolve_agent_transport, SSH_SHARED_CONNECTION};
+pub(crate) use ssh_transport::{resolve_agent_transport, shared_ssh};
 pub(crate) use steer::*;
 pub(crate) use switch::*;
 

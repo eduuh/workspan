@@ -102,10 +102,8 @@ fn open_here(target: &str) -> bool {
 }
 
 fn ssh_capture(host: &str, script: &str) -> std::io::Result<std::process::Output> {
-    Command::new("ssh")
-        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"])
-        .args(crate::cmd::agent::SSH_SHARED_CONNECTION)
-        .args([host, &format!("sh -c {}", crate::wt::shq(script))])
+    crate::cmd::agent::shared_ssh(host, 15)
+        .arg(format!("sh -c {}", crate::wt::shq(script)))
         .stdin(Stdio::null())
         .output()
 }
