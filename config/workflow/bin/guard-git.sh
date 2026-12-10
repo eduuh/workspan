@@ -69,22 +69,39 @@ unnamed_tmux_session() {
   return 1
 }
 
+# Each command segment on its own line, quoted text blanked and `sh -c` scripts unwrapped, so a
+# commit message naming a command is not one, and `(git ...)`, `$(git ...)` or `x; git ...` is.
+segs=$(code_only "$cmd" | sed -E 's/\\;|;|&&|\|\||\||&|\$\(|[()`]/\n/g')
+G='(^|[[:space:]/])git[[:space:]]+([^;&|]*[[:space:]])?'
+F='([[:space:]]|$)'
+has() { printf '%s\n' "$segs" | grep -Eq "$1"; }
+lines() { printf '%s\n' "$segs" | grep -E "$1"; }
+
 reason=""
-if printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])git[[:space:]]+([^;&|]*[[:space:]])?push([[:space:]].*)?[[:space:]](-f|--force|--force-with-lease(=[^[:space:]]*)?|--force-if-includes)([[:space:]]|$)'; then
+if has "${G}push([[:space:]].*)?[[:space:]](-[A-Za-z0-9]*f[A-Za-z0-9]*|--force|--force-with-lease(=[^[:space:]]*)?|--force-if-includes|--mirror)$F"; then
   reason="force-push"
-elif printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])git[[:space:]]+([^;&|]*[[:space:]])?push([[:space:]].*)?[[:space:]]\+[^[:space:]]'; then
+elif has "${G}push([[:space:]].*)?[[:space:]]\+[^[:space:]]"; then
   reason="force-push (+refspec)"
-elif printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])git[[:space:]]+([^;&|]*[[:space:]])?reset([[:space:]].*)?[[:space:]]--hard'; then
+elif has "${G}push([[:space:]].*)?[[:space:]](-[A-Za-z0-9]*d[A-Za-z0-9]*|--delete|:[^[:space:]]+)$F"; then
+  reason="deleting a remote branch"
+elif has "${G}reset([[:space:]].*)?[[:space:]]--hard"; then
   reason="reset --hard"
-elif printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])git[[:space:]]+([^;&|]*[[:space:]])?branch([[:space:]].*)?[[:space:]]-D([[:space:]]|$)'; then
+elif has "${G}branch([[:space:]].*)?[[:space:]]-[A-Za-z]*D[A-Za-z]*$F" ||
+  lines "${G}branch$F" | grep -E "[[:space:]](-[A-Za-z]*d[A-Za-z]*|--delete)$F" |
+    grep -Eq "[[:space:]](-[A-Za-z]*f[A-Za-z]*|--force)$F"; then
   reason="branch -D"
-elif printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])git[[:space:]]+([^;&|]*[[:space:]])?clean([[:space:]].*)?[[:space:]]-[a-z]*f'; then
+elif has "${G}clean([[:space:]].*)?[[:space:]](-[A-Za-z]*f[A-Za-z]*|--force)$F"; then
   reason="clean -f"
-elif printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])git[[:space:]]+([^;&|]*[[:space:]])?stash([[:space:]]+(push|pop|drop|clear|apply))?[[:space:]]*($|[;&|])'; then
+elif has "${G}stash([[:space:]]+(pop|drop|clear|apply))?[[:space:]]*$" ||
+  lines "${G}stash([[:space:]]+push)?([[:space:]]+-[^[:space:]]+)*[[:space:]]*$" |
+    grep -Evq "[[:space:]](-[A-Za-z]*m[A-Za-z]*|--message(=[^[:space:]]*)?)$F|stash[[:space:]]+(list|show)"; then
   reason="bare git stash (shared across worktrees)"
-elif printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])git[[:space:]]+([^;&|]*[[:space:]])?(checkout|restore)([[:space:]]+(--|-f|--force|--worktree|-W))*[[:space:]]+\.[[:space:]]*($|[;&|])'; then
+elif has "${G}checkout([[:space:]].*)?[[:space:]](-[A-Za-z]*f[A-Za-z]*|--force)$F" ||
+  lines "${G}(checkout|restore)([[:space:]]+[^[:space:]]+)*[[:space:]]+(\.|\./|:/)[[:space:]]*$" |
+    grep -Evq "${G}restore[[:space:]].*(--staged|-S)$F" ||
+  lines "${G}restore[[:space:]].*(--worktree|-W)$F" | grep -Eq "[[:space:]](\.|\./|:/)[[:space:]]*$"; then
   reason="discarding every change in the tree (checkout/restore .)"
-elif printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:]])git[[:space:]]+([^;&|]*[[:space:]])?add[[:space:]]+(-A|--all|\.)[[:space:]]*($|[;&|])'; then
+elif has "${G}add([[:space:]]+-[^[:space:]]+)*[[:space:]]+(-A|--all|\.|\./|:/)([[:space:]]+-[^[:space:]]+)*[[:space:]]*$"; then
   reason="staging the whole tree (git add -A / git add .) — stage only the files you changed"
 elif unnamed_tmux_session; then
   reason="tmux session without -s (tmux would number it). Name it after the repo: tmux new-session -d -s <repo>"
