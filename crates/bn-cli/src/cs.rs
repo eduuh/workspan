@@ -184,14 +184,19 @@ fn list_codespaces() -> Vec<Cs> {
         .output()
         .unwrap_or_else(|error| crate::fail(&format!("workspan cs: could not run gh: {error}")));
     if !out.status.success() {
-        crate::fail(&format!(
-            "workspan cs: gh cs list failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
+        crate::fail(&list_failure(&String::from_utf8_lossy(&out.stderr)));
     }
     serde_json::from_slice(&out.stdout).unwrap_or_else(|error| {
         crate::fail(&format!("workspan cs: invalid gh cs list output: {error}"))
     })
+}
+
+/// gh's 403 for a token without the codespace scope buries the fix in a long API message.
+fn list_failure(stderr: &str) -> String {
+    if stderr.contains("\"codespace\" scope") {
+        return "workspan cs: your gh token lacks the codespace scope; run: gh auth refresh -h github.com -s codespace".to_string();
+    }
+    format!("workspan cs: gh cs list failed: {}", stderr.trim())
 }
 
 /// Resolve a codespace by full name, name prefix, or display name.
@@ -486,6 +491,17 @@ mod tests {
             upsert_block(&cfg2, "cs-umbrella", &b2),
             cfg2,
             "upsert is idempotent"
+        );
+    }
+
+    #[test]
+    fn missing_scope_names_the_refresh_command() {
+        let gh = "Error getting codespaces: HTTP 403: Must have admin rights to Repository. (https://api.github.com/user/codespaces?per_page=30)\nThis API operation needs the \"codespace\" scope. To request it, run:  gh auth refresh -h github.com -s codespace\n";
+        assert!(list_failure(gh).contains("gh auth refresh -h github.com -s codespace"));
+        assert!(!list_failure(gh).contains("HTTP 403"));
+        assert_eq!(
+            list_failure("boom\n"),
+            "workspan cs: gh cs list failed: boom"
         );
     }
 
