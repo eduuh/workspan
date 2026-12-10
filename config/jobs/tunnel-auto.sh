@@ -255,6 +255,13 @@ if [ "$have_lock" = 1 ] && [ "$tailnet" = 1 ]; then
   awk '{ print $1, ($2 == "ok" ? "ok" : "down") }' "$cache/tailnet.status" 2>/dev/null >> "$status"
 fi
 
+# The mesh directory (who runs which agent where, and what each machine can take): every machine
+# asked once a pass, so a message or `workspan agent live --mesh` reads it instead of asking them
+# all. In the background: it waits up to 12s on a slow machine and nothing below needs it.
+if [ "$have_lock" = 1 ] && command -v workspan >/dev/null 2>&1; then
+  { workspan agent live --mesh --fresh --json >/dev/null 2>&1 & }
+fi
+
 # This machine's nickname leads the tmux status bar, so a remote session viewed inside a local
 # one says which machine it is. Nothing when there is no nickname.
 if command -v tmux >/dev/null 2>&1 && tmux list-sessions >/dev/null 2>&1; then
