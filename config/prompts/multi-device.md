@@ -88,6 +88,8 @@ From the worktree of the branch, on this machine:
 workspan agent launch claude --host <machine>
 ```
 
+`--host auto` lets the mesh choose: a machine that is not under load or swap pressure and has the harness and every `--need <label>` (`os:linux`, `skill:<name>`, `pool:<repo>`; `workspan worker status` lists a machine's labels). A warm pool slot for the repo wins, then the most free memory. It prints the choice and why each other machine was passed over, and this machine counts too.
+
 The agent starts in a tmux window on that machine (session `<repo>`, window named after the branch). If the branch has no checkout there yet, `workspan wt add` makes one, which needs the branch pushed. If the branch's window is an idle shell, the agent starts in that shell, so you are back at the prompt when it exits. This terminal only attaches:
 
 - A dropped connection, a sleeping laptop, or a closed terminal does not stop the agent. The view attaches again by itself while the window exists.
