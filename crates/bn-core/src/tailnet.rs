@@ -153,7 +153,7 @@ impl Tailnet {
         if hits.is_empty() {
             hits = self.peers.iter().filter(mine).filter(short).collect();
         }
-        hits.sort_by(|a, b| b.online.cmp(&a.online));
+        hits.sort_by_key(|p| std::cmp::Reverse(p.online));
         hits.into_iter().next()
     }
 }
