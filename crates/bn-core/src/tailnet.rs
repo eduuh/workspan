@@ -87,7 +87,9 @@ fn plain_key(s: &str) -> bool {
     (kind.starts_with("ssh-") || kind.starts_with("ecdsa-"))
         && kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         && !b64.is_empty()
-        && b64.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
+        && b64
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
 }
 
 impl RawPeer {
@@ -123,7 +125,11 @@ pub fn parse_status(json: &str) -> Option<Tailnet> {
     }
     Some(Tailnet {
         me: raw.me?.into_peer()?,
-        peers: raw.peer.into_values().filter_map(RawPeer::into_peer).collect(),
+        peers: raw
+            .peer
+            .into_values()
+            .filter_map(RawPeer::into_peer)
+            .collect(),
     })
 }
 
@@ -149,7 +155,12 @@ impl Tailnet {
         let name = name.to_ascii_lowercase();
         let short = |p: &&Peer| p.dns.split('.').next() == Some(name.as_str());
         let mine = |p: &&Peer| p.user_id == self.me.user_id;
-        let mut hits: Vec<&Peer> = self.peers.iter().filter(mine).filter(|p| p.name == name).collect();
+        let mut hits: Vec<&Peer> = self
+            .peers
+            .iter()
+            .filter(mine)
+            .filter(|p| p.name == name)
+            .collect();
         if hits.is_empty() {
             hits = self.peers.iter().filter(mine).filter(short).collect();
         }
@@ -266,7 +277,10 @@ mod tests {
     }"#;
 
     fn names(peers: &[&Peer]) -> Vec<String> {
-        peers.iter().map(|p| format!("{}={}", p.name, p.dns)).collect()
+        peers
+            .iter()
+            .map(|p| format!("{}={}", p.name, p.dns))
+            .collect()
     }
 
     #[test]

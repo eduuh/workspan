@@ -81,7 +81,10 @@ fn stale_or_future_cache_keeps_the_watchdog_warning() {
 #[test]
 fn a_machine_up_over_several_routes_is_shown_once() {
     assert_eq!(
-        render(Some("station ok\nstation ok\ncloud-pc-0R6MD ok\nstation down\n"), None),
+        render(
+            Some("station ok\nstation ok\ncloud-pc-0R6MD ok\nstation down\n"),
+            None
+        ),
         "#[fg=#7aa2f7]⇄ #[fg=#9ece6a]station✓ #[fg=#9ece6a]laptop✓ "
     );
 }
