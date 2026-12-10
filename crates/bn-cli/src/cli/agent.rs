@@ -411,9 +411,15 @@ pub(crate) enum AgentCmd {
         /// Harness to launch: `copilot` (default) or `claude`.
         #[arg(value_name = "HARNESS")]
         harness: Option<String>,
-        /// Launch on a remote host alias from `[hosts]` / `~/.ssh/config`.
+        /// Launch on a remote host alias from `[hosts]` / `~/.ssh/config`. `auto` lets the mesh
+        /// choose: a ready machine (not under load or swap pressure) that has the harness and every
+        /// `--need` label, preferring a warm pool slot for this repo, then the most free memory.
         #[arg(long)]
         host: Option<String>,
+        /// With `--host auto`: a label the machine must advertise (`os:linux`, `pool:<repo>`,
+        /// `skill:<name>`, … as `workspan worker status` lists them). Repeatable.
+        #[arg(long = "need", value_name = "LABEL", requires = "host")]
+        needs: Vec<String>,
         /// Seed the first turn of a FRESH session with this prompt (ignored when resuming).
         #[arg(long)]
         seed: Option<String>,

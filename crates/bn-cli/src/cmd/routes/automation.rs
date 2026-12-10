@@ -345,6 +345,7 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
             Some(AgentCmd::Launch {
                 harness,
                 host,
+                needs,
                 seed,
                 seed_file,
                 yolo,
@@ -355,7 +356,12 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
                 add_dir,
                 one_shot,
                 passthrough,
-            }) => cmd::agent::emit_agent_launch(
+            }) => {
+                let host = match host.as_deref() {
+                    Some("auto") => cmd::agent::mesh::place::choose(cfg, harness.as_deref(), &needs),
+                    _ => host,
+                };
+                cmd::agent::emit_agent_launch(
                 cfg,
                 harness,
                 host.as_deref(),
@@ -369,7 +375,8 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
                 add_dir,
                 one_shot,
                 passthrough,
-            ),
+            )
+            }
         },
         CmdAutomation::Sessions { action } => match action {
             None => emit_sessions(cfg, json),

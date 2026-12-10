@@ -16,6 +16,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub(crate) mod directory;
+pub(crate) mod place;
 
 /// Set on a relayed `workspan agent msg`, so the receiving machine never relays it again.
 pub(crate) const NO_MESH_ENV: &str = "BN_MSG_NO_MESH";
