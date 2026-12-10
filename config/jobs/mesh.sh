@@ -185,6 +185,13 @@ cmd_serve() {
   done
 }
 
+# tailnet_back_ok <node> -- the node's own last tailnet sync reached this machine (keyed there by
+# this machine's hostname, which is how the tailnet names it).
+tailnet_back_ok() {
+  _me=$(hostname -s 2>/dev/null || hostname); _me=$(printf '%s' "$_me" | tr 'A-Z' 'a-z')
+  bn_mesh_ssh "$1" "awk -v n='$_me' '\$1 == n && \$2 == \"ok\" { f = 1 } END { exit !f }' ~/.cache/bn/tailnet.status" >/dev/null 2>&1
+}
+
 # keep [--quiet] -- check every node, repair what is broken, write the status file.
 cmd_keep() {
   nodes=$(bn_mesh_nodes)
@@ -192,6 +199,13 @@ cmd_keep() {
   mkdir -p "$(dirname "$STATUS")"
   tmp=$(mktemp)
   for name in $nodes; do
+    # Both machines reach each other over the tailnet: the join (reverse forward, blocks, key) is
+    # no longer needed, and its blocks would keep shadowing the tailnet ones in ssh config.
+    if bn_mesh_tailnet_ok "$name" && tailnet_back_ok "$name"; then
+      say "$name: reachable both ways over the tailnet; retiring its mesh join"
+      cmd_leave "$name" >/dev/null || true
+      continue
+    fi
     back=$(bn_mesh_get "$name" back)
     fwd=down; bk=-
     fwd_ok "$name" && fwd=ok
