@@ -57,6 +57,30 @@ fn ssh_tmux_ok(host: &str, args: &[&str]) -> bool {
     ssh_tmux_output(host, args).is_some_and(|out| out.status.success())
 }
 
+/// Run a tmux command sequence on `host` with `input` on its stdin, in one ssh.
+fn ssh_tmux_with_input(host: &str, args: &[&str], input: &str) -> bool {
+    use std::io::Write;
+    let Ok(mut child) = shared_ssh(host, 10)
+        .arg(ssh_tmux_command(args))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    // Dropped after the write, so the remote `load-buffer -` sees end of input.
+    let wrote = child.stdin.take().is_some_and(|mut stdin| stdin.write_all(input.as_bytes()).is_ok());
+    child.wait().is_ok_and(|status| status.success()) && wrote
+}
+
+/// Load `text` from stdin into a named buffer and paste it into `target`: one tmux sequence, so
+/// one ssh, and the text never passes through a shell command line. A failed load leaves no
+/// buffer, so the paste fails too and nothing is typed.
+fn paste_args<'a>(buf: &'a str, target: &'a str) -> [&'a str; 11] {
+    ["load-buffer", "-b", buf, "-", ";", "paste-buffer", "-d", "-b", buf, "-t", target]
+}
+
 /// A tmux transport that reaches a remote host over SSH first, then speaks to the remote tmux
 /// server there. Used for `workspan agent launch --host` and the live steering path it unlocks.
 struct SshTmuxTransport {
@@ -89,13 +113,7 @@ impl bn_core::agent::AgentTransport for SshTmuxTransport {
         keys.iter().all(|key| match key {
                 bn_core::agent::Key::Text(text) => {
                     let buf = self.buffer_name();
-                    ssh_tmux_ok(
-                        &self.host,
-                        &["set-buffer", "-b", &buf, "--", text],
-                    ) && ssh_tmux_ok(
-                        &self.host,
-                        &["paste-buffer", "-d", "-b", &buf, "-t", &self.target],
-                    )
+                    ssh_tmux_with_input(&self.host, &paste_args(&buf, &self.target), text)
                 }
                 bn_core::agent::Key::Submit => {
                     ssh_tmux_ok(&self.host, &["send-keys", "-t", &self.target, "-H", "0d"])
@@ -158,4 +176,15 @@ pub(crate) fn resolve_agent_transport(cfg: &Config, target: &str) -> Box<dyn bn_
         }
     }
     Box::new(bn_core::agent::TmuxTransport::new(&resolve_tmux_target(cfg, target)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_paste_is_one_tmux_sequence_with_the_text_kept_off_the_command_line() {
+        let cmd = ssh_tmux_command(&paste_args("bn-buf", "%3"));
+        assert!(cmd.ends_with("tmux 'load-buffer' '-b' 'bn-buf' '-' ';' 'paste-buffer' '-d' '-b' 'bn-buf' '-t' '%3'"), "{cmd}");
+    }
 }
