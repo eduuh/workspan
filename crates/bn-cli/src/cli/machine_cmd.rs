@@ -60,4 +60,13 @@ pub(crate) enum MachineCmd {
         #[arg(long)]
         sync: bool,
     },
+    /// Send files to one of your Tailscale devices with Taildrop: workspan machine send <file>... <device>.
+    ///
+    /// The device is a mesh machine's name or any device's tailnet name (a phone too). It lands in
+    /// that device's Taildrop inbox; on linux, `tailscale file get <dir>` there collects it.
+    Send {
+        /// The files, then the device.
+        #[arg(required = true, num_args = 2..)]
+        args: Vec<String>,
+    },
 }

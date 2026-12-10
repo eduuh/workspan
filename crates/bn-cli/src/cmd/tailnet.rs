@@ -306,6 +306,49 @@ pub(crate) fn emit_tailnet(cfg: &Config, sync: bool, json: bool) {
     }
 }
 
+/// Why `peer` cannot take a file now, or `None` when it can. Pure.
+fn send_refusal(peer: &Peer) -> Option<String> {
+    if !peer.online {
+        return Some(format!("{} is offline; Taildrop needs it online", peer.name));
+    }
+    // Tailscale's own verdict: 1 is "available"; anything else is its reason code.
+    (peer.taildrop != 1).then(|| format!("Tailscale says {} cannot receive files now (Taildrop status {})", peer.name, peer.taildrop))
+}
+
+/// `workspan machine send <file>... <device>`: Taildrop the files to one of your devices. Its exit code.
+pub(crate) fn send(args: &[String]) -> i32 {
+    let Some((device, files)) = args.split_last() else {
+        return 2;
+    };
+    if let Some(missing) = files.iter().find(|f| !Path::new(f).is_file()) {
+        eprintln!("workspan machine send: {missing} is not a file");
+        return 2;
+    }
+    let Some(net) = read_tailnet() else {
+        eprintln!("workspan machine send: Tailscale is not running here (tailscale status)");
+        return 1;
+    };
+    let Some(peer) = net.find(device) else {
+        eprintln!("workspan machine send: no device of yours named {device} on this tailnet (tailscale file cp --targets lists them)");
+        return 1;
+    };
+    if let Some(why) = send_refusal(peer) {
+        eprintln!("workspan machine send: {why}");
+        return 1;
+    }
+    let target = format!("{}:", peer.dns.split('.').next().unwrap_or(&peer.name));
+    let ok = Command::new("tailscale")
+        .args(["file", "cp"])
+        .args(files)
+        .arg(&target)
+        .status()
+        .is_ok_and(|s| s.success());
+    if ok {
+        eprintln!("workspan machine send: sent {} file(s) to {}", files.len(), peer.name);
+    }
+    if ok { 0 } else { 1 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,6 +367,25 @@ mod tests {
         );
         let (_, why) = classify(Some(255), "", "dush@station: Permission denied (publickey).\n");
         assert!(why.unwrap().contains("[hosts.<name>] user"));
+    }
+
+    #[test]
+    fn send_refuses_an_offline_device_or_one_tailscale_says_cannot_receive() {
+        let mut p = Peer {
+            name: "phone".into(),
+            dns: "phone.example.ts.net".into(),
+            os: "iOS".into(),
+            online: true,
+            tagged: false,
+            user_id: 1,
+            host_keys: vec![],
+            taildrop: 1,
+        };
+        assert_eq!(send_refusal(&p), None);
+        p.taildrop = 5;
+        assert!(send_refusal(&p).unwrap().contains("status 5"));
+        p.online = false;
+        assert!(send_refusal(&p).unwrap().contains("offline"));
     }
 
     #[test]
