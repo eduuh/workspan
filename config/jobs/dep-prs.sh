@@ -20,7 +20,7 @@
 # Kill switch: ~/.bn/dep-prs.off (all repos) or ~/.bn/dep-prs.<repo>.off.
 set -u
 
-BN="${BN:-bn}"
+BN="${BN:-workspan}"
 export PATH="$HOME/.bin:$HOME/.bn/bin:$HOME/.local/bin:$PATH"
 [ -f "$HOME/.config/bn/dep-prs.env" ] && . "$HOME/.config/bn/dep-prs.env"
 MAX="${BN_DEP_MAX:-1}"

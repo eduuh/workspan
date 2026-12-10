@@ -7,7 +7,7 @@
 # The checklist is the point. The lane works out the facts (which run failed, which PR conflicts)
 # with plain gh and jq and supplies every fact before the agent starts.
 
-BN="${BN:-bn}"
+BN="${BN:-workspan}"
 export PATH="$HOME/.bin:$HOME/.bn/bin:$HOME/.local/bin:$PATH"
 LANE_ROOT="${BN_WORKTREE_DIR:-$HOME/projects/worktree}"
 
