@@ -60,10 +60,14 @@ pub(crate) enum AgentCmd {
         /// Minutes of quiet before an agent is flagged *stuck*.
         #[arg(long, default_value_t = bn_core::agent::DEFAULT_STUCK_MINS)]
         stuck: i64,
-        /// Also list the live agents on every other mesh machine (the `workspan tunnel` and `workspan mesh`
-        /// blocks in ~/.ssh/config), asked over ssh at once: who `workspan agent msg` can reach.
+        /// Also list the live agents on every other mesh machine (the tailnet, tunnel and mesh
+        /// blocks in ~/.ssh/config): who `workspan agent msg` can reach. From the mesh directory
+        /// when it is under 150s old, else asked over ssh at once.
         #[arg(long)]
         mesh: bool,
+        /// With --mesh: ask every machine now, and refresh the directory.
+        #[arg(long, requires = "mesh")]
+        fresh: bool,
     },
     /// Messages `workspan agent msg` could not deliver yet, parked for retry so none is ever lost:
     /// workspan agent outbox [--flush]. The tunnel watchdog flushes every minute.

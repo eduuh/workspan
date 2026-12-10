@@ -507,7 +507,9 @@ fn fail_msg(code: &str, msg: &str, as_json: bool) -> ! {
     } else {
         eprintln!("workspan agent msg: {msg}");
     }
-    std::process::exit(1);
+    // A relaying machine reads "no live agent here" apart from other failures: nothing was typed,
+    // so it may look elsewhere.
+    std::process::exit(if code == "no_live_agent" { super::mesh::NOT_LIVE_EXIT } else { 1 });
 }
 
 /// A message that did not land: parked in the outbox (outbox.rs) for the watchdog to retry, so it

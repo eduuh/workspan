@@ -138,7 +138,7 @@ fn mesh_cache() -> std::path::PathBuf {
 /// `--refresh-mesh`: ask the mesh (ssh, so slow) and rewrite the cache the row reads.
 pub(crate) fn refresh_mesh() {
     let cache = mesh_cache();
-    let _ = std::fs::write(&cache, mesh_lines(&crate::agent_live::mesh_agents()));
+    let _ = std::fs::write(&cache, mesh_lines(&crate::agent_live::mesh_agents(false).0));
     let _ = std::fs::remove_file(cache.with_extension("lock"));
 }
 
