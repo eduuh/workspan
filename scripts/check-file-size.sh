@@ -56,11 +56,14 @@ current() {
 # "<path>\t<lines>" for the STAGED blobs of staged in-scope files. Reads the index rather than
 # the worktree, so the hook judges exactly what you are about to commit.
 staged_current() {
+  set -f
+  # shellcheck disable=SC2086  # pathspecs, protected from globbing as in scope().
   git diff --cached --name-only --diff-filter=ACMR -- $SCOPE 2>/dev/null |
     grep -v '\.d\.ts$' |
     while IFS= read -r f; do
       printf '%s\t%s\n' "$f" "$(git show ":$f" | wc -l | tr -d ' ')"
     done
+  set +f
 }
 
 # Everything above the limit, as "<lines>\t<path>" sorted by PATH. Sorted by path, not size, so a
