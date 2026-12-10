@@ -177,6 +177,22 @@ EOF
   say "$to: ssh $to  (or: workspan connect $to)"
 }
 
+# drop_one <machine> -- remove its Host block and kill its connect window.
+drop_one() {
+  cfg="$HOME/.ssh/config"; tmp=$(mktemp)
+  awk -v b="# >>> bn tunnel $1 >>>" -v e="# <<< bn tunnel $1 <<<" '$0==b{skip=1} !skip{print} $0==e{skip=0}' "$cfg" > "$tmp"
+  cat "$tmp" > "$cfg"; rm -f "$tmp"
+  for w in $(tmux list-windows -a -F '#{session_name}:#{window_name}' 2>/dev/null | grep ":tunnel-$1\$" || true); do
+    tmux kill-window -t "$w" 2>/dev/null || true
+  done
+}
+
+# on_tailnet <machine> -- the last tailnet sync (workspan machine tailnet) reached it, so ssh goes
+# over the tailnet and its Dev Tunnel connection would only shadow that block.
+on_tailnet() {
+  awk -v n="$(lower "$1")" '$1 == n && $2 == "ok" { f = 1 } END { exit !f }' "$HOME/.cache/bn/tailnet.status" 2>/dev/null
+}
+
 listed=1
 hosts=$(bn_tunnel_hosts "$DT") || { listed=0; hosts=""; say "could not list the hosts on the account; keeping every connection as it is"; }
 found=0
@@ -184,8 +200,13 @@ while read -r id name; do
   [ -n "$id" ] || continue
   [ "$(lower "$name")" = "$(lower "$ME")" ] && continue
   [ -z "$TO" ] || [ "$(lower "$name")" = "$(lower "$TO")" ] || continue
-  connect_one "$id" "$name"
   found=1
+  if [ -z "$TO" ] && on_tailnet "$name"; then
+    grep -qxF "# >>> bn tunnel $name >>>" "$HOME/.ssh/config" 2>/dev/null \
+      && { drop_one "$name"; say "$name: reached over the tailnet; dropped its Dev Tunnel connection"; }
+    continue
+  fi
+  connect_one "$id" "$name"
 done <<EOF
 $hosts
 EOF
@@ -208,12 +229,7 @@ if [ "$listed" = 1 ] && [ -z "$TO" ]; then
   cfg="$HOME/.ssh/config"
   for k in $(awk '/^# >>> bn tunnel /{print $5}' "$cfg" 2>/dev/null); do
     printf '%s\n' "$hosts" | awk -v n="$(lower "$k")" 'tolower($2) == n {f = 1} END {exit !f}' && continue
-    tmp=$(mktemp)
-    awk -v b="# >>> bn tunnel $k >>>" -v e="# <<< bn tunnel $k <<<" '$0==b{skip=1} !skip{print} $0==e{skip=0}' "$cfg" > "$tmp"
-    cat "$tmp" > "$cfg"; rm -f "$tmp"
-    for w in $(tmux list-windows -a -F '#{session_name}:#{window_name}' 2>/dev/null | grep ":tunnel-$k\$" || true); do
-      tmux kill-window -t "$w" 2>/dev/null || true
-    done
+    drop_one "$k"
     say "$k: no longer on the account; removed its ssh config and connection"
   done
 fi
