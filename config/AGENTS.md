@@ -20,8 +20,9 @@
 
 ## Talk to other agents
 
-- Live agents are listed by `workspan agent live` (this machine) and `workspan agent live --mesh` (every machine); their `target` is `repo:branch`. Ask one for something with `workspan agent msg <repo:branch> "..."`; it lands as that agent's next prompt.
-- A prompt starting `[workspan msg from <repo:branch>]` is another agent asking you (the wire prefix remains compatible). Do what it asks, then answer with the same command, addressed to that sender. Keep both directions to one message each.
+- Live agents are listed by `workspan agent live` (this machine) and `workspan agent live --mesh` (every machine); their `target` is `repo:branch`. Tell one something with `workspan agent msg <repo:branch> "..."`; it lands as that agent's next prompt.
+- When you need an answer before you can go on, use `workspan agent ask <repo:branch> "..." --wait <secs>`: it prints the answer. Without `--wait`, or after it, the answer is typed into your pane as `[workspan reply from <repo:branch> to <id>]`.
+- A prompt starting `[workspan ask from <repo:branch> id=<id>]` wants an answer: `workspan agent reply <id> "..."`. One starting `[workspan msg from <repo:branch>]` is a plain message (the wire prefix remains compatible); answer it with `workspan agent msg` to that sender if it asks for one. Keep both directions to one message each.
 
 ## Across machines
 
