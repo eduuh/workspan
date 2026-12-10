@@ -31,13 +31,18 @@ const SSH_SHARED_CONNECTION: [&str; 6] = [
 /// be counted (`BN_SSH_TRACE=1 workspan agent msg … 2>&1 | grep -c ssh-trace`).
 const TRACE_ENV: &str = "BN_SSH_TRACE";
 
+/// Count one ssh to `host` under `BN_SSH_TRACE=1`; for a caller that builds its own ssh command.
+pub(crate) fn trace_ssh(host: &str) {
+    if std::env::var(TRACE_ENV).is_ok_and(|v| v == "1") {
+        eprintln!("ssh-trace: {host}");
+    }
+}
+
 /// An ssh to `host` on its shared connection, key auth only, with the host already the last
 /// argument: the caller adds the remote command. Every non-interactive cross-machine call goes
 /// through here, which is what makes `BN_SSH_TRACE` a complete count.
 pub(crate) fn shared_ssh(host: &str, connect_timeout_secs: u32) -> std::process::Command {
-    if std::env::var(TRACE_ENV).is_ok_and(|v| v == "1") {
-        eprintln!("ssh-trace: {host}");
-    }
+    trace_ssh(host);
     let mut cmd = std::process::Command::new("ssh");
     cmd.args(["-o", "BatchMode=yes", "-o", &format!("ConnectTimeout={connect_timeout_secs}")])
         .args(SSH_SHARED_CONNECTION)

@@ -248,7 +248,7 @@ fn ssh_next_steps(alias: &str) -> String {
 
 /// `~/.ssh`, overridable with `$BN_SSH_DIR` (the test contract — hosts come from
 /// `<ssh_dir>/config`).
-fn ssh_dir() -> PathBuf {
+pub(crate) fn ssh_dir() -> PathBuf {
     match std::env::var("BN_SSH_DIR") {
         Ok(d) if !d.is_empty() => PathBuf::from(d),
         _ => dirs::home_dir().unwrap_or_default().join(".ssh"),

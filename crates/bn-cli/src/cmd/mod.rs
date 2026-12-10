@@ -12,6 +12,7 @@ pub(crate) mod idle_cleanup;
 pub(crate) mod forge_app;
 pub(crate) mod harness_models;
 pub(crate) mod launch_flags;
+pub(crate) mod tailnet;
 pub(crate) mod task_mint;
 pub(crate) mod agent_approve;
 pub(crate) mod agent_relaunch;
