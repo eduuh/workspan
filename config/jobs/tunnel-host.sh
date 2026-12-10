@@ -233,6 +233,10 @@ if [ "${BN_TUNNEL_FOREGROUND:-0}" != 1 ] && sess=$(bn_tunnel_session); then
     say "hosting $ID in tmux window $sess:tunnel (restarts itself if it drops)"
   fi
   say "connect from another machine (same Dev Tunnels account):  workspan run tunnel-connect"
+elif [ "${BN_TUNNEL_FOREGROUND:-0}" != 1 ] && ! { [ -t 0 ] && [ -t 1 ]; }; then
+  # Unattended (tunnel-setup, build-machine-setup, the tunnel-auto timer): a foreground loop never
+  # returns and would hang the caller, holding tunnel-auto's lock.
+  die "could not start a tmux session to host $ID in (is tmux installed?)"
 else
   say "hosting $ID in the foreground (restarts if it drops; Ctrl-C twice stops it)"
   exec sh "$(dirname "$0")/lib/devtunnel-loop.sh" host "$DT" "$ID" "$NAME"

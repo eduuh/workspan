@@ -131,7 +131,8 @@ connect_one() { # <tunnel-id> <machine>
   # the Match. The host key is checked under the same alias either way, so another machine
   # holding that address is refused.
   lan=""
-  info=$("$DT" show "$id" -j 2>/dev/null)
+  # One host's failed lookup (a 429, a deleted tunnel) must not end the pass under `set -e`.
+  info=$("$DT" show "$id" -j 2>/dev/null) || info=""
   # The host's nickname (tunnel-host, bn.tunnelNick) becomes a second alias: ssh <nick> works too.
   nick=$(printf '%s\n' "$info" | awk -F'"' '$2 ~ /^bn-nick-[a-z0-9-]+$/ {print substr($2, 9); exit}')
   lan_ip=$(printf '%s\n' "$info" | awk -F'"' '$2 ~ /^bn-lan-[0-9-]+$/ {print $2; exit}' | sed 's/^bn-lan-//' | tr - .)
