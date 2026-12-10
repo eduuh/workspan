@@ -1,20 +1,45 @@
 ---
 name: multi-device
-description: "Work across machines as one: workspan tunnel mesh, which machines are up, agents that survive dropped connections, upgrades, and dev tunnels or SSH forwards to share a local port. Use when a task spans machines, or to share a running app with a phone or colleague."
+description: "Work across machines as one: the tailnet and tunnel mesh, which machines are up, agents that survive dropped connections, upgrades, and dev tunnels or SSH forwards to share a local port. Use when a task spans machines, or to share a running app with a phone or colleague."
 when: A task involves another machine - adding or fixing a machine, a machine missing from workspan tunnels, launching or steering an agent on a Cloud PC, running a long command remotely, or upgrading workspan on several machines.
-keywords: [dev tunnel, devtunnel, share port, tailscale, ssh forward, multi-device, machines, remote, cloud-pc, tunnel, tunnels, mesh, ssh, host, launch, attach, durable, upgrade, lan]
+keywords: [dev tunnel, devtunnel, share port, tailscale, tailnet, taildrop, send file, ssh forward, multi-device, machines, remote, cloud-pc, tunnel, tunnels, mesh, ssh, host, launch, attach, durable, upgrade, lan]
 ---
 # Working across machines
 
-Every machine runs workspan and joins one mesh of Dev Tunnels. Each machine is reachable as `ssh <machine>`, where the alias is its short hostname (`hostname -s`), and workspan keeps those connections up by itself. Treat the other machines as more seats of the same desk. Nothing here needs a VPN or an open port.
+Every machine runs workspan and joins one mesh: **your tailnet first**, Dev Tunnels for a machine that cannot run Tailscale (a corporate Cloud PC), and a plain-ssh join for a box outside both. Each machine is reachable as `ssh <machine>`, where the alias is its short hostname (`hostname -s`), and workspan keeps those connections up by itself. Treat the other machines as more seats of the same desk.
 
 What makes the mesh:
+
+- **Tailscale, signed in to your account, with Tailscale SSH on** (`tailscale up --ssh --operator=$USER`). Your own linux and macOS devices on the tailnet that run workspan are mesh machines, with no join step. Phones, tagged devices and other people's devices are not.
 
 - **One Dev Tunnels account on every machine.** A machine signed in with a different account is invisible to the rest. `devtunnel user show` must say the same account everywhere.
 - **Hosting** means a key-only, user-level sshd behind the machine's tunnel. It needs the `sshd` binary. A machine without it can reach the others but cannot be reached.
 - **The watchdog** (`tunnel-auto`, every minute in tmux and every 5 minutes from the cron) hosts, connects, repairs, and publishes this machine's status report.
 
-## Put a machine on the mesh
+## Put a machine on the tailnet (the default)
+
+On that machine:
+
+```sh
+curl -fsSL https://tailscale.com/install.sh | sh     # macOS: the Tailscale app
+sudo tailscale up --ssh --operator=$USER             # Tailscale SSH on; Taildrop without sudo
+```
+
+Within a watchdog pass every other machine writes a `# >>> bn tailnet <name> >>>` block for it (its MagicDNS name, trust pinned to the host keys Tailscale publishes) and checks `workspan --version` there. Run it now with `workspan machine tailnet --sync`; `workspan machine tailnet` shows each machine and why one is not `ok`.
+
+- **The tailnet ACL must `accept`, not `check`, for your own devices.** The default SSH rule says `"action": "check"`, which asks for a browser login every 12 hours, and every background ssh hangs on it (state `check`). In the admin console's access controls, change that rule's action to `accept`.
+- **The login user** on the other machine is `[hosts.<name>] user` in config.toml, else the user a `workspan machine join` recorded, else your own. Set it when the names differ.
+- Once two machines reach each other over the tailnet, the watchdog retires their `machine join` (reverse forward and blocks) and skips their Dev Tunnel connection, so ssh goes over the tailnet.
+
+## Send a file to a device
+
+```sh
+workspan machine send report.html station        # any of your devices, a phone too
+```
+
+Taildrop: the device must be online. On linux it lands in the Taildrop inbox; `tailscale file get <dir>` there collects it.
+
+## Put a machine on the Dev Tunnels mesh (no Tailscale)
 
 On that machine, at a terminal:
 
@@ -161,6 +186,10 @@ To try an unmerged branch on another machine, remember that workspan's bare clon
 | A new nickname does not show on the other machines | They re-read nicknames on their 15-minute reconnect pass | `workspan run tunnel-connect` on each of them |
 | `devtunnel` dies with "Couldn't find a valid ICU package" | A .NET program, and the machine has no libicu | Current workspan wraps it; or `sudo apt-get install -y libicu-dev` (dotfiles installs it) |
 | `workspan run tunnel-setup` prints TOML errors and "queued bn/run-tunnel-setup" | The installed `workspan` is older than `bn/main` | `./build.sh` in `bn/main` (the published release is older still) |
+| `workspan machine tailnet` says `check` | The tailnet ACL's SSH rule has `"action": "check"` | Change it to `accept` for your own devices in the admin console's access controls |
+| `workspan machine tailnet` says `nossh` | Tailscale SSH is off there, so no host keys are published | `sudo tailscale set --ssh` on that machine |
+| `workspan machine tailnet` says `nobn` | The machine is up but has no workspan | Install workspan there |
+| `workspan machine tailnet` says `down` with "Permission denied" | Wrong login user for that machine | `[hosts.<name>] user = "<user>"` in config.toml |
 | `Host key verification failed` between two machines | The first connection needs the host key recorded; old tunnel blocks did not do it unattended | `workspan run tunnel-connect` there (writes `StrictHostKeyChecking accept-new`), or `ssh <machine> true` once by hand |
 
 ## Don't
@@ -265,7 +294,7 @@ Every explicitly authorized port must already be listening; check with `ss -tln`
 
 ### Tailscale — your own machines
 
-A private mesh: each machine gets a stable IP and name, nothing is exposed
+The mesh already runs on it (see "Put a machine on the tailnet"). A private mesh: each machine gets a stable IP and name, nothing is exposed
 publicly, and it survives reboots and network changes. Right answer for "reach my
 desktop from my laptop", wrong answer for sharing with a colleague.
 
