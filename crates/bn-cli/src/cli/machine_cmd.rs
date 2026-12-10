@@ -52,7 +52,7 @@ pub(crate) enum MachineCmd {
     /// Your Tailscale devices as mesh machines: workspan machine tailnet [--sync].
     ///
     /// Mesh machines are your own untagged linux and macOS devices on the tailnet. `--sync` writes
-    /// a `bn tailnet` block per machine into ~/.ssh/config (reached by MagicDNS name over Tailscale
+    /// a managed tailnet block per machine into ~/.ssh/config (reached by MagicDNS name over Tailscale
     /// SSH, trust pinned to the host keys in the netmap) and checks `workspan --version` on each.
     /// The tunnel watchdog runs it every pass.
     Tailnet {
