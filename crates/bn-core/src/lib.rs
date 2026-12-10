@@ -117,6 +117,7 @@ pub mod skills;
 pub mod smart;
 pub mod specialists;
 pub mod style;
+pub mod tailnet;
 pub mod task_attach;
 pub mod task_doc;
 pub mod task_owner;
