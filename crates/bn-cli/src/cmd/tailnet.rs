@@ -238,6 +238,17 @@ fn last_states() -> std::collections::HashMap<String, String> {
         .collect()
 }
 
+/// Machines the last sync could not reach (offline, no Tailscale SSH, a `check` ACL, down): a
+/// message relay skips them instead of waiting out their connect timeout. `nobn` stays, since
+/// the machine is up and its error names the fix.
+pub(crate) fn unreachable() -> Vec<String> {
+    last_states()
+        .into_iter()
+        .filter(|(_, state)| !matches!(state.as_str(), "ok" | "nobn"))
+        .map(|(name, _)| name)
+        .collect()
+}
+
 pub(crate) fn emit_tailnet(cfg: &Config, sync: bool, json: bool) {
     let Some(net) = read_tailnet() else {
         if json {

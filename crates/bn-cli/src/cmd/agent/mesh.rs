@@ -43,23 +43,33 @@ pub(crate) enum Relay {
 }
 
 /// Machines this one reaches through the managed blocks in an ssh config: tunnel-connect's
-/// (`workspan tunnel`) and `workspan machine join`'s (`workspan mesh`). A machine with both is listed once.
-pub(crate) fn tunnel_hosts_in(ssh_config: &str) -> Vec<String> {
-    let mut hosts: Vec<String> = Vec::new();
-    for host in ssh_config
+/// (`workspan tunnel`), `workspan machine join`'s (`workspan mesh`) and `workspan machine tailnet`'s.
+/// A machine with several is listed once. One whose only block is a tailnet block and that the
+/// last tailnet sync found unreachable (`down`) is left out, so a message does not wait on an
+/// offline laptop.
+pub(crate) fn tunnel_hosts_in(ssh_config: &str, down: &[String]) -> Vec<String> {
+    let mut hosts: Vec<(String, bool)> = Vec::new();
+    for (host, tailnet_only) in ssh_config
         .lines()
         .filter_map(|line| {
             line.strip_prefix("# >>> bn tunnel ")
                 .or_else(|| line.strip_prefix("# >>> bn mesh "))
+                .map(|rest| (rest, false))
+                .or_else(|| line.strip_prefix(bn_core::tailnet::BLOCK_OPEN).map(|rest| (rest, true)))
         })
-        .filter_map(|rest| rest.split_whitespace().next())
-        .filter(|h| super::safe_ssh_host(h))
+        .filter_map(|(rest, t)| Some((rest.split_whitespace().next()?, t)))
+        .filter(|(h, _)| super::safe_ssh_host(h))
     {
-        if !hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) {
-            hosts.push(host.to_string());
+        match hosts.iter_mut().find(|(h, _)| h.eq_ignore_ascii_case(host)) {
+            Some(seen) => seen.1 &= tailnet_only,
+            None => hosts.push((host.to_string(), tailnet_only)),
         }
     }
     hosts
+        .into_iter()
+        .filter(|(h, tailnet_only)| !(*tailnet_only && down.iter().any(|d| d.eq_ignore_ascii_case(h))))
+        .map(|(h, _)| h)
+        .collect()
 }
 
 pub(crate) fn tunnel_hosts() -> Vec<String> {
@@ -67,7 +77,7 @@ pub(crate) fn tunnel_hosts() -> Vec<String> {
         return Vec::new();
     };
     let path = std::path::Path::new(&home).join(".ssh").join("config");
-    tunnel_hosts_in(&std::fs::read_to_string(path).unwrap_or_default())
+    tunnel_hosts_in(&std::fs::read_to_string(path).unwrap_or_default(), &crate::cmd::tailnet::unreachable())
 }
 
 /// Whether a `workspan agent live --json` envelope lists `target` with a live window.
@@ -220,9 +230,9 @@ mod tests {
         let cfg = "Host github.com\n  User git\n# >>> bn tunnel CPC-a >>>\nHost CPC-a\n  Port 2222\n\
                    # <<< bn tunnel CPC-a <<<\n# >>> bn tunnel CPC-b >>>\nMatch originalhost CPC-b exec \"nc\"\n\
                    Host CPC-b\n# <<< bn tunnel CPC-b <<<\n";
-        assert_eq!(tunnel_hosts_in(cfg), vec!["CPC-a", "CPC-b"]);
-        assert!(tunnel_hosts_in("Host x\n").is_empty());
-        assert!(tunnel_hosts_in("# >>> bn tunnel -oProxyCommand=x >>>\n").is_empty());
+        assert_eq!(tunnel_hosts_in(cfg, &[]), vec!["CPC-a", "CPC-b"]);
+        assert!(tunnel_hosts_in("Host x\n", &[]).is_empty());
+        assert!(tunnel_hosts_in("# >>> bn tunnel -oProxyCommand=x >>>\n", &[]).is_empty());
     }
 
     #[test]
@@ -230,8 +240,19 @@ mod tests {
         let cfg = "# >>> bn mesh contabo >>>\nHost contabo\n# <<< bn mesh contabo <<<\n\
                    # >>> bn tunnel CPC-a >>>\nHost CPC-a\n# <<< bn tunnel CPC-a <<<\n\
                    # >>> bn mesh cpc-a >>>\nHost cpc-a\n# <<< bn mesh cpc-a <<<\n";
-        assert_eq!(tunnel_hosts_in(cfg), vec!["contabo", "CPC-a"]);
-        assert!(tunnel_hosts_in("# >>> bn mesh -oProxyCommand=x >>>\n").is_empty());
+        assert_eq!(tunnel_hosts_in(cfg, &[]), vec!["contabo", "CPC-a"]);
+        assert!(tunnel_hosts_in("# >>> bn mesh -oProxyCommand=x >>>\n", &[]).is_empty());
+    }
+
+    #[test]
+    fn tailnet_machines_count_unless_the_last_sync_found_them_down() {
+        let cfg = "# >>> bn mesh station >>>\nHost station\n# <<< bn mesh station <<<\n\
+                   # >>> bn tailnet station >>>\nHost station\n# <<< bn tailnet station <<<\n\
+                   # >>> bn tailnet mac >>>\nHost mac\n# <<< bn tailnet mac <<<\n\
+                   # >>> bn tailnet box >>>\nHost box\n# <<< bn tailnet box <<<\n";
+        assert_eq!(tunnel_hosts_in(cfg, &[]), vec!["station", "mac", "box"]);
+        let down = vec!["station".to_string(), "mac".to_string()];
+        assert_eq!(tunnel_hosts_in(cfg, &down), vec!["station", "box"], "station still has its mesh block");
     }
 
     #[test]
