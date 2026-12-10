@@ -169,6 +169,24 @@ pub(crate) fn remote_msg_command(target: &str, text: &str, sender: &str, as_json
     )
 }
 
+/// Exit code of a shell that could not find the command: no workspan on that machine.
+pub(crate) const NOT_FOUND: i32 = 127;
+
+/// Hand the message to `host`'s own `workspan agent msg`, in one ssh: that machine finds the pane,
+/// pastes, submits and confirms locally, with no round trip per key. Its exit code.
+pub(crate) fn send_to(host: &str, target: &str, text: &str, sender: &str, as_json: bool) -> i32 {
+    let code = ssh(host, &remote_msg_command(target, text, sender, as_json))
+        .stdin(Stdio::null())
+        .status()
+        .ok()
+        .and_then(|s| s.code())
+        .unwrap_or(1);
+    if !as_json && code != NOT_FOUND {
+        eprintln!("workspan agent msg: relayed to {host}");
+    }
+    code
+}
+
 /// Find the one tunnel host with `target` live and deliver the message through its own bn.
 /// `None` when relaying is off here (this call was itself relayed) or there are no tunnel hosts.
 pub(crate) fn relay(target: &str, text: &str, sender: &str, as_json: bool) -> Option<Relay> {
@@ -188,18 +206,7 @@ pub(crate) fn relay(target: &str, text: &str, sender: &str, as_json: bool) -> Op
                 .collect(),
             unreachable,
         }),
-        [host] => {
-            let code = ssh(host, &remote_msg_command(target, text, sender, as_json))
-                .stdin(Stdio::null())
-                .status()
-                .ok()
-                .and_then(|s| s.code())
-                .unwrap_or(1);
-            if !as_json {
-                eprintln!("workspan agent msg: relayed to {host}");
-            }
-            Some(Relay::Sent { code })
-        }
+        [host] => Some(Relay::Sent { code: send_to(host, target, text, sender, as_json) }),
         _ => Some(Relay::Ambiguous { hosts: found }),
     }
 }

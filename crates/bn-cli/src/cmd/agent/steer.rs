@@ -563,6 +563,16 @@ fn pane_sender() -> Option<String> {
     (!repo.is_empty() && !branch.is_empty()).then(|| format!("{repo}:{branch}"))
 }
 
+/// The machine `target` was launched to with `--host`, unless this call was itself relayed (the
+/// receiving machine must not hop again).
+fn launched_host(cfg: &Config, target: &str) -> Option<String> {
+    if std::env::var_os(super::mesh::NO_MESH_ENV).is_some() {
+        return None;
+    }
+    let (repo, branch) = target.split_once(':')?;
+    super::recorded_host(cfg, repo, branch)
+}
+
 /// Message another live agent, peer to peer: `workspan agent msg <repo:branch> "<text>"`.
 ///
 /// Where `workspan agent send` is a human (or the dashboard) steering an agent, this is one agent asking
@@ -591,6 +601,23 @@ pub(crate) fn emit_agent_msg(
         Ok(sender) => sender,
         Err((code, msg)) => fail_msg(code, &msg, as_json),
     };
+    // An agent launched to another machine (`--host`) is steered by that machine's own workspan:
+    // one ssh in place of a round trip for every pane read and key. A machine without workspan
+    // falls through to steering its tmux from here.
+    if let Some(host) = launched_host(cfg, target) {
+        match super::mesh::send_to(&host, target, text, &sender, as_json) {
+            0 => std::process::exit(0),
+            super::mesh::NOT_FOUND => {}
+            code => undelivered(
+                target,
+                &sender,
+                text,
+                "relay_failed",
+                &format!("{host}, where {target} runs, could not deliver it (exit {code})"),
+                as_json,
+            ),
+        }
+    }
     if let Some(prompt) = super::read_prompt(cfg, target, bn_core::agent::PROMPT_SCAN_LINES) {
         let why = format!("{target} is waiting on a dialog ({})", prompt.kind.label());
         undelivered(target, &sender, text, "prompt_pending", &why, as_json);
