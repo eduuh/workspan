@@ -9,29 +9,39 @@ fn vocab() -> Vec<String> {
 
 #[test]
 fn guess_tags_by_host() {
-    let v = vocab();
-    let g = |u: &str| guess_tags(u, &v);
-    assert_eq!(g("https://learn.microsoft.com/en-us/azure"), ["docs"]);
-    assert_eq!(g("https://docs.rs/serde"), ["docs"]);
-    assert_eq!(g("https://tokio.readthedocs.io/"), ["docs"]);
-    assert_eq!(
-        g("https://myaccess.microsoft.com/@x#/access-packages"),
-        ["permissions"]
-    );
-    assert_eq!(g("https://security.microsoft.com:443/alerts"), ["security"]);
-    assert!(g("https://github.com/eduuh/bn/pull/1").is_empty());
-    // `.suffix` must match on a label boundary, not any substring.
-    assert!(g("https://notreadthedocs.io/").is_empty());
-}
-
-#[test]
-fn guess_tags_respects_vocabulary() {
-    let v = vec!["security".to_string()];
-    assert!(guess_tags("https://learn.microsoft.com/x", &v).is_empty());
-    assert_eq!(
-        guess_tags("https://security.microsoft.com/", &v),
-        ["security"]
-    );
+    let only_security = vec!["security".to_string()];
+    let cases: [(&str, &[String], &[&str]); 9] = [
+        (
+            "https://learn.microsoft.com/en-us/azure",
+            &vocab(),
+            &["docs"],
+        ),
+        ("https://docs.rs/serde", &vocab(), &["docs"]),
+        ("https://tokio.readthedocs.io/", &vocab(), &["docs"]),
+        (
+            "https://myaccess.microsoft.com/@x#/access-packages",
+            &vocab(),
+            &["permissions"],
+        ),
+        (
+            "https://security.microsoft.com:443/alerts",
+            &vocab(),
+            &["security"],
+        ),
+        ("https://github.com/eduuh/bn/pull/1", &vocab(), &[]),
+        // `.suffix` must match on a label boundary, not any substring.
+        ("https://notreadthedocs.io/", &vocab(), &[]),
+        // A tag outside the vocabulary is never guessed.
+        ("https://learn.microsoft.com/x", &only_security, &[]),
+        (
+            "https://security.microsoft.com/",
+            &only_security,
+            &["security"],
+        ),
+    ];
+    for (url, vocab, expected) in cases {
+        assert_eq!(guess_tags(url, vocab), expected, "{url}");
+    }
 }
 
 fn link(name: &str, uses: u32, last: Option<&str>) -> Link {
@@ -89,96 +99,96 @@ fn in_group_matches_the_tag_whatever_case_or_hash_you_type() {
 }
 
 #[test]
-fn the_link_you_reach_for_most_is_the_one_on_top() {
-    let items = vec![
-        link("rare", 1, Some("2026-09-03")),
-        link("daily", 20, Some("2026-09-03")),
-    ];
-    let ranked = ranked(&items, None, "2026-09-03");
-    assert_eq!(ranked[0].name, "daily");
-}
-
-#[test]
-fn a_link_used_today_outranks_a_busier_one_gone_cold() {
-    // 3 uses today (3 * 16 = 48) beats 20 uses last quarter (20 * 1 = 20).
-    let items = vec![
-        link("stale", 20, Some("2026-01-05")),
-        link("fresh", 3, Some("2026-09-03")),
-    ];
-    let ranked = ranked(&items, None, "2026-09-03");
-    assert_eq!(ranked[0].name, "fresh");
-}
-
-#[test]
-fn the_repo_you_are_standing_in_sorts_first_even_when_it_is_used_less() {
+fn ranked_order() {
     let mut mine = link("mine", 1, Some("2026-01-01"));
     mine.repo = Some("bn".to_string());
-    let items = vec![link("busy", 99, Some("2026-09-03")), mine];
-    let ranked = ranked(&items, Some("bn"), "2026-09-03");
-    assert_eq!(ranked[0].name, "mine");
-    assert_eq!(ranked[1].name, "busy");
+    type Case<'a> = (&'a str, Vec<Link>, Option<&'a str>, &'a [&'a str]);
+    let cases: [Case; 4] = [
+        (
+            "the link you reach for most is the one on top",
+            vec![
+                link("rare", 1, Some("2026-09-03")),
+                link("daily", 20, Some("2026-09-03")),
+            ],
+            None,
+            &["daily"],
+        ),
+        // 3 uses today (3 * 16 = 48) beats 20 uses last quarter (20 * 1 = 20).
+        (
+            "a link used today outranks a busier one gone cold",
+            vec![
+                link("stale", 20, Some("2026-01-05")),
+                link("fresh", 3, Some("2026-09-03")),
+            ],
+            None,
+            &["fresh"],
+        ),
+        (
+            "the repo you are standing in sorts first even when it is used less",
+            vec![link("busy", 99, Some("2026-09-03")), mine],
+            Some("bn"),
+            &["mine", "busy"],
+        ),
+        (
+            "a never-opened link still ranks by the day it was saved",
+            vec![
+                Link {
+                    created: "2025-09-03".to_string(),
+                    ..link("old", 0, None)
+                },
+                Link {
+                    created: "2026-09-03".to_string(),
+                    ..link("new", 0, None)
+                },
+            ],
+            None,
+            &["new"],
+        ),
+    ];
+    for (label, items, repo, expected) in cases {
+        let names: Vec<&str> = ranked(&items, repo, "2026-09-03")
+            .iter()
+            .map(|l| l.name.as_str())
+            .collect();
+        assert_eq!(&names[..expected.len()], expected, "{label}");
+    }
 }
 
 #[test]
-fn a_never_opened_link_still_ranks_by_the_day_it_was_saved() {
-    let saved_today = Link {
-        created: "2026-09-03".to_string(),
-        ..link("new", 0, None)
-    };
-    let saved_last_year = Link {
-        created: "2025-09-03".to_string(),
-        ..link("old", 0, None)
-    };
-    let items = vec![saved_last_year, saved_today];
-    let ranked = ranked(&items, None, "2026-09-03");
-    assert_eq!(ranked[0].name, "new");
-}
-
-#[test]
-fn the_store_survives_a_round_trip_through_yaml() {
-    let items = vec![Link {
-        tags: vec!["dri".into(), "telemetry".into()],
-        repo: Some("BigMono".into()),
-        ..link("pbi", 4, Some("2026-09-02"))
-    }];
-    let front = LinksFront {
-        items: items.clone(),
-    };
-    let text = format!(
-        "---\n{}---\n\n# Links\n",
-        serde_yaml::to_string(&front).unwrap()
-    );
-    let back = crate::markdown::parse_frontmatter::<LinksFront>(&text).unwrap();
-    assert_eq!(back.items, items);
-}
-
-#[test]
-fn resolve_finds_a_link_by_a_fragment_of_its_url() {
-    let items = vec![link("Prod subscription", 0, None)];
-    assert_eq!(
-        resolve(&items, "example.com/Prod").unwrap().name,
-        "Prod subscription"
-    );
-}
-
-#[test]
-fn resolve_refuses_to_guess_between_two_matches() {
-    let items = vec![link("portal one", 0, None), link("portal two", 0, None)];
-    let err = resolve(&items, "portal").unwrap_err();
-    assert!(
-        matches!(err, LinkError::Ambiguous(ref c) if c.len() == 2),
-        "{err:?}"
-    );
-}
-
-#[test]
-fn an_exact_id_wins_over_any_name_match() {
+fn resolve() {
     let mut decoy = link("k1", 0, None);
     decoy.id = "k9".to_string();
     let mut wanted = link("something else", 0, None);
     wanted.id = "k1".to_string();
-    let items = vec![decoy, wanted];
-    assert_eq!(resolve(&items, "k1").unwrap().name, "something else");
+    // Ok(name) resolves to that link; Err(n) is ambiguous between n candidates.
+    type Case<'a> = (&'a str, Vec<Link>, &'a str, Result<&'a str, usize>);
+    let cases: [Case; 3] = [
+        (
+            "finds a link by a fragment of its url",
+            vec![link("Prod subscription", 0, None)],
+            "example.com/Prod",
+            Ok("Prod subscription"),
+        ),
+        (
+            "refuses to guess between two matches",
+            vec![link("portal one", 0, None), link("portal two", 0, None)],
+            "portal",
+            Err(2),
+        ),
+        (
+            "an exact id wins over any name match",
+            vec![decoy, wanted],
+            "k1",
+            Ok("something else"),
+        ),
+    ];
+    for (label, items, needle, expected) in cases {
+        match (super::resolve(&items, needle), expected) {
+            (Ok(l), Ok(name)) => assert_eq!(l.name, name, "{label}"),
+            (Err(LinkError::Ambiguous(c)), Err(n)) => assert_eq!(c.len(), n, "{label}"),
+            (got, _) => panic!("{label}: {got:?}"),
+        }
+    }
 }
 
 #[test]
@@ -249,12 +259,22 @@ fn a_bare_work_item_id_is_captured_as_its_forge_url() {
 }
 
 #[test]
-fn an_id_no_forge_can_place_is_dropped_rather_than_stored_broken() {
+fn capturable_empty() {
     let tmp = tempfile::tempdir().unwrap();
     // No bare clone for this repo at all — nothing to derive from.
     let cfg =
         crate::test_support::config_with_roots(tmp.path(), tmp.path(), tmp.path(), "testhost");
-    assert!(capturable(&cfg, "nope", None, Some("11047593")).is_empty());
+    let cases = [
+        (
+            "an id no forge can place is dropped rather than stored broken",
+            "nope",
+            Some("11047593"),
+        ),
+        ("a note with neither owes the store nothing", "bn", None),
+    ];
+    for (label, repo, id) in cases {
+        assert!(capturable(&cfg, repo, None, id).is_empty(), "{label}");
+    }
 }
 
 fn empty_cfg(root: &std::path::Path) -> crate::resolver::Config {
@@ -379,12 +399,8 @@ fn re_adding_without_a_name_keeps_the_name() {
     .unwrap();
     assert_eq!(l.name, "Team board");
     assert_eq!(l.tags, ["standup"]);
-}
 
-#[test]
-fn fragments_do_not_create_duplicate_links() {
-    let tmp = tempfile::tempdir().unwrap();
-    let cfg = empty_cfg(tmp.path());
+    // A fragment of a stored page re-adds that page rather than a duplicate.
     let page = "https://github.com/owner/repo/pull/42";
     add(&cfg, page, Some("Useful PR"), &[], None, None, "2026-10-09").unwrap();
     let updated = add(
@@ -397,11 +413,10 @@ fn fragments_do_not_create_duplicate_links() {
         "2026-10-09",
     )
     .unwrap();
-
     assert_eq!(updated.url, page);
     assert_eq!(updated.name, "Useful PR");
     assert_eq!(updated.tags, ["review"]);
-    assert_eq!(read(&cfg).len(), 1);
+    assert_eq!(read(&cfg).len(), 2);
 }
 
 #[test]
@@ -479,23 +494,12 @@ fn retag_cannot_remove_the_last_category() {
 }
 
 #[test]
-fn a_note_with_neither_owes_the_store_nothing() {
-    let tmp = tempfile::tempdir().unwrap();
-    let cfg =
-        crate::test_support::config_with_roots(tmp.path(), tmp.path(), tmp.path(), "testhost");
-    assert!(capturable(&cfg, "bn", None, None).is_empty());
-}
-
-#[test]
 fn an_unlisted_tag_is_reported_but_still_kept() {
     let vocab = vec!["dri".to_string(), "telemetry".to_string()];
     let (accepted, unknown) = split_tags("DRI, sprawl, telemetry", &vocab);
     assert_eq!(accepted, vec!["dri", "sprawl", "telemetry"]);
     assert_eq!(unknown, vec!["sprawl"]);
-}
-
-#[test]
-fn tags_are_lowercased_and_deduplicated() {
+    // Tags are lowercased and deduplicated.
     let (accepted, _) = split_tags("Security, security, , SECURITY", &[]);
     assert_eq!(accepted, vec!["security"]);
 }

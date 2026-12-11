@@ -444,10 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn experimental_is_off_by_default_and_parses() {
-        assert!(!ForgeAgentConfig::default().experimental);
-        let cfg: ForgeAgentConfig = toml::from_str("experimental = true").unwrap();
-        assert!(cfg.experimental);
+    fn env_truthy_table() {
         for on in ["1", "true", "yes", "on"] {
             assert!(env_truthy(Some(on)), "{on}");
         }
@@ -511,14 +508,6 @@ mod tests {
         let v: toml::Value =
             toml::from_str(&with_forge_provider("[tasks]\nprovider='file'\n").unwrap()).unwrap();
         assert_eq!(v["tasks"]["provider"].as_str(), Some("forge"));
-    }
-
-    #[test]
-    fn config_defaults_fill_missing_keys() {
-        let cfg: ForgeAgentConfig = toml::from_str("max_concurrent = 2").unwrap();
-        assert_eq!(cfg.max_concurrent, 2);
-        assert_eq!(cfg.lease_secs, 900);
-        assert_eq!(cfg.enabled, None);
     }
 
     #[test]

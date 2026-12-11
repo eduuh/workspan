@@ -175,111 +175,124 @@ mod tests {
     }
 
     #[test]
-    fn no_pools_skips() {
-        let plan = plan_refreshes(&[]);
-        assert_eq!(
-            plan,
-            PoolRefreshPlan::Skip("no pooled repos on this machine".into())
-        );
-    }
-
-    #[test]
-    fn recent_pool_skips() {
-        let assessments = vec![assessment("bn", PoolFreshness::Fresh)];
-        let plan = plan_refreshes(&assessments);
-        assert_eq!(
-            plan,
-            PoolRefreshPlan::Skip("all pools refreshed recently".into())
-        );
-    }
-
-    #[test]
-    fn stale_pool_warms() {
-        let assessments = vec![assessment("bn", PoolFreshness::HardStale)];
-        let plan = plan_refreshes(&assessments);
-        assert_eq!(plan, PoolRefreshPlan::Warm(vec!["bn".to_string()]));
-    }
-
-    #[test]
-    fn mandatory_sweep_includes_every_due_pool() {
-        let assessments = vec![
-            assessment("fresh", PoolFreshness::Fresh),
-            assessment("daily", PoolFreshness::DailyDue),
-            assessment("stale", PoolFreshness::HardStale),
-        ];
-        assert_eq!(
-            plan_refreshes(&assessments),
-            PoolRefreshPlan::Warm(vec!["daily".to_string(), "stale".to_string()])
-        );
+    fn plan_refreshes_cases() {
+        for (label, assessments, expected) in [
+            (
+                "no pools skips",
+                vec![],
+                PoolRefreshPlan::Skip("no pooled repos on this machine".into()),
+            ),
+            (
+                "a recent pool skips",
+                vec![assessment("bn", PoolFreshness::Fresh)],
+                PoolRefreshPlan::Skip("all pools refreshed recently".into()),
+            ),
+            (
+                "a stale pool warms",
+                vec![assessment("bn", PoolFreshness::HardStale)],
+                PoolRefreshPlan::Warm(vec!["bn".to_string()]),
+            ),
+            (
+                "the mandatory sweep includes every due pool",
+                vec![
+                    assessment("fresh", PoolFreshness::Fresh),
+                    assessment("daily", PoolFreshness::DailyDue),
+                    assessment("stale", PoolFreshness::HardStale),
+                ],
+                PoolRefreshPlan::Warm(vec!["daily".to_string(), "stale".to_string()]),
+            ),
+        ] {
+            assert_eq!(plan_refreshes(&assessments), expected, "{label}");
+        }
     }
 
     #[test]
     fn classifications_distinguish_fresh_daily_due_and_hard_stale() {
+        use PoolFreshness::{DailyDue, Fresh, HardStale};
+        let warmed = |pairs: &[(&str, i64)]| {
+            pairs
+                .iter()
+                .map(|(r, t)| (r.to_string(), *t))
+                .collect::<BTreeMap<_, _>>()
+        };
         let now = 100_000;
         let deadline = now - 1_000;
-        let repos = vec!["fresh".into(), "due".into(), "stale".into(), "new".into()];
-        let last = BTreeMap::from([
-            ("fresh".into(), deadline + 1),
-            ("due".into(), deadline - 1),
-            ("stale".into(), now - 86_400),
-        ]);
-
-        assert_eq!(
-            classify_pool_refreshes(&repos, &last, now, Some(deadline), 86_400),
-            vec![
-                assessment("fresh", PoolFreshness::Fresh),
-                assessment("due", PoolFreshness::DailyDue),
-                assessment("stale", PoolFreshness::HardStale),
-                assessment("new", PoolFreshness::HardStale),
-            ]
-        );
-    }
-
-    #[test]
-    fn deadline_boundary_uses_the_latest_success() {
-        let repos = vec!["before".into(), "at".into(), "after".into()];
-        let deadline = 50_000;
-        let last = BTreeMap::from([
-            ("before".into(), deadline - 1),
-            ("at".into(), deadline),
-            ("after".into(), deadline + 1),
-        ]);
-        assert_eq!(
-            classify_pool_refreshes(&repos, &last, 60_000, Some(deadline), 86_400),
-            vec![
-                assessment("before", PoolFreshness::DailyDue),
-                assessment("at", PoolFreshness::Fresh),
-                assessment("after", PoolFreshness::Fresh),
-            ]
-        );
-    }
-
-    #[test]
-    fn successful_retry_exits_due_state() {
-        let repos = vec!["bn".to_string()];
-        let deadline = 50_000;
-        assert_eq!(
-            classify_pool_refreshes(
-                &repos,
-                &BTreeMap::from([("bn".to_string(), deadline - 1)]),
-                60_000,
+        for (label, repos, last, now, deadline, max_age, expected) in [
+            (
+                "fresh, daily due, hard stale and never warmed",
+                vec!["fresh", "due", "stale", "new"],
+                warmed(&[
+                    ("fresh", deadline + 1),
+                    ("due", deadline - 1),
+                    ("stale", now - 86_400),
+                ]),
+                now,
                 Some(deadline),
                 86_400,
-            )[0]
-            .freshness,
-            PoolFreshness::DailyDue
-        );
-        assert_eq!(
-            classify_pool_refreshes(
-                &repos,
-                &BTreeMap::from([("bn".to_string(), deadline + 1)]),
+                vec![
+                    ("fresh", Fresh),
+                    ("due", DailyDue),
+                    ("stale", HardStale),
+                    ("new", HardStale),
+                ],
+            ),
+            (
+                "the deadline boundary uses the latest success",
+                vec!["before", "at", "after"],
+                warmed(&[("before", 49_999), ("at", 50_000), ("after", 50_001)]),
                 60_000,
-                Some(deadline),
+                Some(50_000),
                 86_400,
-            )[0]
-            .freshness,
-            PoolFreshness::Fresh
-        );
+                vec![("before", DailyDue), ("at", Fresh), ("after", Fresh)],
+            ),
+            (
+                "a warm before the deadline is still due",
+                vec!["bn"],
+                warmed(&[("bn", 49_999)]),
+                60_000,
+                Some(50_000),
+                86_400,
+                vec![("bn", DailyDue)],
+            ),
+            (
+                "a successful retry exits the due state",
+                vec!["bn"],
+                warmed(&[("bn", 50_001)]),
+                60_000,
+                Some(50_000),
+                86_400,
+                vec![("bn", Fresh)],
+            ),
+            (
+                "exactly 24 hours old is hard stale",
+                vec!["bn"],
+                warmed(&[("bn", 13_600)]),
+                100_000,
+                Some(10_000),
+                86_400,
+                vec![("bn", HardStale)],
+            ),
+            (
+                "duplicate repos are classified once in input order",
+                vec!["bn", "bn", "other"],
+                BTreeMap::new(),
+                1_000,
+                None,
+                100,
+                vec![("bn", HardStale), ("other", HardStale)],
+            ),
+        ] {
+            let repos: Vec<String> = repos.into_iter().map(String::from).collect();
+            let expected: Vec<_> = expected
+                .into_iter()
+                .map(|(r, f)| assessment(r, f))
+                .collect();
+            assert_eq!(
+                classify_pool_refreshes(&repos, &last, now, deadline, max_age),
+                expected,
+                "{label}"
+            );
+        }
     }
 
     #[test]
@@ -293,28 +306,6 @@ mod tests {
         assert_eq!(eleven - ten, 3600);
         assert_eq!(now - eleven, 3600);
         assert!(latest_pool_warm_deadline(POOL_WARM_DAILY_DEADLINE, now).is_some());
-    }
-
-    #[test]
-    fn exactly_24_hours_old_is_hard_stale() {
-        let repos = vec!["bn".to_string()];
-        let last = BTreeMap::from([("bn".to_string(), 13_600)]);
-        assert_eq!(
-            classify_pool_refreshes(&repos, &last, 100_000, Some(10_000), 86_400),
-            vec![assessment("bn", PoolFreshness::HardStale)]
-        );
-    }
-
-    #[test]
-    fn duplicate_repos_are_classified_once_in_input_order() {
-        let repos = vec!["bn".to_string(), "bn".to_string(), "other".to_string()];
-        assert_eq!(
-            classify_pool_refreshes(&repos, &BTreeMap::new(), 1_000, None, 100),
-            vec![
-                assessment("bn", PoolFreshness::HardStale),
-                assessment("other", PoolFreshness::HardStale),
-            ]
-        );
     }
 
     #[test]

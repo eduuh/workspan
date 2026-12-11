@@ -250,14 +250,9 @@ mod tests {
         assert_eq!(visible(&s), vec!["beta"]);
         press(&mut s, &[Key::Backspace, Key::Backspace]);
         assert_eq!(visible(&s), vec!["alpha", "beta", "gamma"]);
-    }
-
-    #[test]
-    fn ctrl_u_clears_the_whole_query() {
-        let mut s = state(&["alpha", "beta"]);
         press(&mut s, &[Key::Char('b'), Key::Ctrl('u')]);
-        assert!(s.query.is_empty());
-        assert_eq!(visible(&s).len(), 2);
+        assert!(s.query.is_empty(), "ctrl-u clears the whole query");
+        assert_eq!(visible(&s).len(), 3);
     }
 
     #[test]
@@ -283,18 +278,20 @@ mod tests {
     }
 
     #[test]
-    fn enter_accepts_a_match_but_yields_the_query_when_nothing_matched() {
-        let mut s = state(&["alpha"]);
-        assert_eq!(press(&mut s, &[Key::Enter]), Step::Accept);
-        press(&mut s, &[Key::Char('z'), Key::Char('z')]);
-        assert_eq!(press(&mut s, &[Key::Enter]), Step::AcceptQuery);
-    }
-
-    #[test]
-    fn esc_and_ctrl_c_both_cancel() {
-        let mut s = state(&["a"]);
-        assert_eq!(press(&mut s, &[Key::Esc]), Step::Cancel);
-        assert_eq!(press(&mut s, &[Key::Ctrl('c')]), Step::Cancel);
+    fn terminal_steps() {
+        for (label, keys, expected) in [
+            ("enter accepts a match", &[Key::Enter][..], Step::Accept),
+            (
+                "enter yields the query when nothing matched",
+                &[Key::Char('z'), Key::Char('z'), Key::Enter][..],
+                Step::AcceptQuery,
+            ),
+            ("esc cancels", &[Key::Esc][..], Step::Cancel),
+            ("ctrl-c cancels", &[Key::Ctrl('c')][..], Step::Cancel),
+        ] {
+            let mut s = state(&["alpha"]);
+            assert_eq!(press(&mut s, keys), expected, "{label}");
+        }
     }
 
     #[test]

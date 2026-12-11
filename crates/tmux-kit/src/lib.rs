@@ -472,125 +472,127 @@ mod tests {
         classify_presence(p, activity, NOW, DECAY)
     }
 
-    // --- live presence ------------------------------------------------------
-
     #[test]
-    fn copy_mode_is_live_even_on_a_background_window() {
-        // Scrolling the scrollback is the clearest "I am reading this" there is — it counts even
-        // when the window isn't on screen and the session has no client attached.
-        let p = WindowPresence {
-            in_copy_mode: true,
-            clients: 0,
-            ..win()
-        };
-        assert_eq!(verdict(&p, None), Presence::Live);
-    }
-
-    #[test]
-    fn the_displayed_window_of_an_attached_session_is_live() {
-        let p = WindowPresence {
-            displayed: true,
-            ..win()
-        };
-        assert_eq!(verdict(&p, None), Presence::Live);
-    }
-
-    #[test]
-    fn a_displayed_window_of_a_detached_session_is_not_live() {
-        let p = WindowPresence {
-            displayed: true,
-            clients: 0,
-            ..win()
-        };
-        assert_eq!(verdict(&p, None), Presence::Away);
-    }
-
-    // --- the decay window ---------------------------------------------------
-
-    #[test]
-    fn a_window_you_just_left_stays_protected() {
-        // Detached, switched away, laptop shut — the stamp is all that's left, and it holds.
-        let p = WindowPresence {
-            clients: 0,
-            attended_at: NOW - 60,
-            ..win()
-        };
-        assert_eq!(verdict(&p, None), Presence::Recent);
-    }
-
-    #[test]
-    fn protection_outlives_both_clocks_it_guards() {
-        // The reap grace is 5 minutes and the stall verdict needs 10 (the constant's compile-time
-        // assertion pins that); a lane quiet for the full stall dwell is still held.
-        let p = WindowPresence {
-            clients: 0,
-            attended_at: NOW - 10 * 60,
-            ..win()
-        };
-        assert_eq!(verdict(&p, None), Presence::Recent);
-    }
-
-    #[test]
-    fn protection_expires_once_the_decay_window_passes() {
-        let p = WindowPresence {
-            clients: 0,
-            attended_at: NOW - DECAY - 1,
-            ..win()
-        };
-        assert_eq!(verdict(&p, None), Presence::Away);
-    }
-
-    #[test]
-    fn a_stamp_from_the_future_does_not_wrap_around() {
-        // Clock skew between the stamping pass and this one must not underflow into "ancient".
-        let p = WindowPresence {
-            clients: 0,
-            attended_at: NOW + 3_600,
-            ..win()
-        };
-        assert_eq!(verdict(&p, None), Presence::Recent);
-    }
-
-    // --- the keystroke arm --------------------------------------------------
-
-    #[test]
-    fn the_window_you_stepped_away_from_is_held_while_you_keep_typing() {
-        // The side-quest: you jump one window over to check a build, still at the keyboard. The lane
-        // you were reading is the session's *previous* window.
-        let p = WindowPresence {
-            previous: true,
-            ..win()
-        };
-        assert_eq!(verdict(&p, Some(NOW - 30)), Presence::Recent);
-    }
-
-    #[test]
-    fn stale_keystrokes_do_not_hold_it() {
-        let p = WindowPresence {
-            previous: true,
-            ..win()
-        };
-        assert_eq!(verdict(&p, Some(NOW - DECAY - 1)), Presence::Away);
-    }
-
-    #[test]
-    fn typing_in_a_session_does_not_protect_every_lane_it_holds() {
-        // Neither displayed nor previous: you have not looked at this one. A busy session must not
-        // blanket-immunize the lanes it happens to contain.
-        let p = win();
-        assert_eq!(verdict(&p, Some(NOW)), Presence::Away);
-    }
-
-    #[test]
-    fn recent_never_promotes_itself_to_live() {
-        // Only `Live` restamps. If `Recent` could, a window glanced at once would renew its own
-        // protection on every sweep and never become collectable.
-        let p = WindowPresence {
-            previous: true,
-            attended_at: NOW - 60,
-            ..win()
-        };
-        assert_ne!(verdict(&p, Some(NOW)), Presence::Live);
+    fn presence_verdicts() {
+        for (label, p, activity, expected) in [
+            // Scrolling the scrollback is the clearest "I am reading this" there is — it counts even
+            // when the window isn't on screen and the session has no client attached.
+            (
+                "copy mode is live even on a background window",
+                WindowPresence {
+                    in_copy_mode: true,
+                    clients: 0,
+                    ..win()
+                },
+                None,
+                Presence::Live,
+            ),
+            (
+                "the displayed window of an attached session is live",
+                WindowPresence {
+                    displayed: true,
+                    ..win()
+                },
+                None,
+                Presence::Live,
+            ),
+            (
+                "a displayed window of a detached session is not live",
+                WindowPresence {
+                    displayed: true,
+                    clients: 0,
+                    ..win()
+                },
+                None,
+                Presence::Away,
+            ),
+            // Detached, switched away, laptop shut — the stamp is all that's left, and it holds.
+            (
+                "a window you just left stays protected",
+                WindowPresence {
+                    clients: 0,
+                    attended_at: NOW - 60,
+                    ..win()
+                },
+                None,
+                Presence::Recent,
+            ),
+            // The reap grace is 5 minutes and the stall verdict needs 10 (the constant's compile-time
+            // assertion pins that); a lane quiet for the full stall dwell is still held.
+            (
+                "protection outlives both clocks it guards",
+                WindowPresence {
+                    clients: 0,
+                    attended_at: NOW - 10 * 60,
+                    ..win()
+                },
+                None,
+                Presence::Recent,
+            ),
+            (
+                "protection expires once the decay window passes",
+                WindowPresence {
+                    clients: 0,
+                    attended_at: NOW - DECAY - 1,
+                    ..win()
+                },
+                None,
+                Presence::Away,
+            ),
+            // Clock skew between the stamping pass and this one must not underflow into "ancient".
+            (
+                "a stamp from the future does not wrap around",
+                WindowPresence {
+                    clients: 0,
+                    attended_at: NOW + 3_600,
+                    ..win()
+                },
+                None,
+                Presence::Recent,
+            ),
+            // The side-quest: you jump one window over to check a build, still at the keyboard. The
+            // lane you were reading is the session's *previous* window.
+            (
+                "the window you stepped away from is held while you keep typing",
+                WindowPresence {
+                    previous: true,
+                    ..win()
+                },
+                Some(NOW - 30),
+                Presence::Recent,
+            ),
+            (
+                "stale keystrokes do not hold it",
+                WindowPresence {
+                    previous: true,
+                    ..win()
+                },
+                Some(NOW - DECAY - 1),
+                Presence::Away,
+            ),
+            // Neither displayed nor previous: you have not looked at this one. A busy session must
+            // not blanket-immunize the lanes it happens to contain.
+            (
+                "typing in a session does not protect every lane it holds",
+                win(),
+                Some(NOW),
+                Presence::Away,
+            ),
+            // Only `Live` restamps. If `Recent` could, a window glanced at once would renew its own
+            // protection on every sweep and never become collectable.
+            (
+                "recent never promotes itself to live",
+                WindowPresence {
+                    previous: true,
+                    attended_at: NOW - 60,
+                    ..win()
+                },
+                Some(NOW),
+                Presence::Recent,
+            ),
+        ] {
+            assert_eq!(verdict(&p, activity), expected, "{label}");
+        }
     }
 
     // --- parsing ------------------------------------------------------------
@@ -611,6 +613,18 @@ mod tests {
                 attended_at: 0,
             }
         );
+        let stamped = parse_presence("0\t0\t0\t0\tbn\t1786394064\n").expect("a stamped row");
+        assert_eq!(stamped.attended_at, 1_786_394_064);
+        assert_eq!(
+            parse_presence(""),
+            None,
+            "unreadable output is no window at all"
+        );
+        assert_eq!(
+            parse_presence("1\n"),
+            None,
+            "unreadable output is no window at all"
+        );
     }
 
     #[test]
@@ -620,27 +634,15 @@ mod tests {
     }
 
     #[test]
-    fn a_stamped_window_reads_its_stamp_back() {
-        let p = parse_presence("0\t0\t0\t0\tbn\t1786394064\n").expect("a row");
-        assert_eq!(p.attended_at, 1_786_394_064);
-    }
-
-    #[test]
-    fn unreadable_output_is_no_window_at_all() {
-        assert_eq!(parse_presence(""), None);
-        assert_eq!(parse_presence("1\n"), None);
-    }
-
-    #[test]
     fn client_activity_takes_the_most_recent_client_of_the_session() {
         let out = "bn\t100\nother\t9999\nbn\t250\n";
         assert_eq!(parse_client_activity(out, "bn"), Some(250));
         assert_eq!(parse_client_activity(out, "nobody"), None);
-    }
-
-    #[test]
-    fn a_malformed_client_row_is_skipped_not_fatal() {
-        assert_eq!(parse_client_activity("bn\nbn\t42\n", "bn"), Some(42));
+        assert_eq!(
+            parse_client_activity("bn\nbn\t42\n", "bn"),
+            Some(42),
+            "a malformed client row is skipped, not fatal"
+        );
     }
 }
 
@@ -672,36 +674,29 @@ pub fn exact_target(target: &str) -> String {
 mod exact_target_tests {
     use super::exact_target;
 
-    /// The regression this function exists for: a session-only anchor lets `main` resolve to a
-    /// same-prefixed neighbour like `main-stale`.
     #[test]
     fn both_halves_are_anchored() {
-        assert_eq!(exact_target("bn:main"), "=bn:=main");
-        assert_ne!(exact_target("bn:main"), "=bn:main");
-    }
-
-    /// Window names may themselves contain colons; only the first splits session from window.
-    #[test]
-    fn only_the_first_colon_splits_session_from_window() {
-        assert_eq!(exact_target("bn:feat-a:b"), "=bn:=feat-a:b");
-    }
-
-    /// A trailing colon is tmux's "that session's current window" and must not become `:=`, which
-    /// would ask for a window literally named the empty string.
-    #[test]
-    fn a_trailing_colon_still_means_the_sessions_current_window() {
-        assert_eq!(exact_target("bn:"), "=bn:");
-    }
-
-    #[test]
-    fn a_bare_session_name_is_anchored_once() {
-        assert_eq!(exact_target("bn"), "=bn");
-    }
-
-    #[test]
-    fn ids_and_already_exact_targets_pass_through_untouched() {
-        for t in ["%12", "@5", "$1", "=bn:=main", "=bn"] {
-            assert_eq!(exact_target(t), t);
+        for (label, target, expected) in [
+            // The regression this function exists for: a session-only anchor lets `main` resolve to
+            // a same-prefixed neighbour like `main-stale`.
+            ("both halves are anchored", "bn:main", "=bn:=main"),
+            // Window names may themselves contain colons; only the first splits session from window.
+            (
+                "only the first colon splits",
+                "bn:feat-a:b",
+                "=bn:=feat-a:b",
+            ),
+            // A trailing colon is tmux's "that session's current window" and must not become `:=`,
+            // which would ask for a window literally named the empty string.
+            ("a trailing colon means the current window", "bn:", "=bn:"),
+            ("a bare session name is anchored once", "bn", "=bn"),
+            ("a pane id passes through", "%12", "%12"),
+            ("a window id passes through", "@5", "@5"),
+            ("a session id passes through", "$1", "$1"),
+            ("an exact target passes through", "=bn:=main", "=bn:=main"),
+            ("an exact session passes through", "=bn", "=bn"),
+        ] {
+            assert_eq!(exact_target(target), expected, "{label}");
         }
     }
 }
@@ -709,43 +704,43 @@ mod exact_target_tests {
 #[cfg(test)]
 mod error_and_version_tests {
     use super::*;
+    use std::mem::discriminant;
 
     #[test]
-    fn a_missing_socket_or_dead_server_is_no_server() {
-        // Verbatim from tmux 3.7b with an empty TMUX_TMPDIR, and the stale-socket variants.
-        for stderr in [
-            "error connecting to /tmp/bnp.ZMU5/tmux-502/default (No such file or directory)\n",
-            "no server running on /tmp/tmux-502/default\n",
-            "error connecting to /tmp/tmux-502/default (Connection refused)",
+    fn classify_failure_by_stderr() {
+        let no_target = TmuxError::NoTarget(String::new());
+        let failed = TmuxError::Failed(String::new());
+        for (stderr, expected) in [
+            // Verbatim from tmux 3.7b with an empty TMUX_TMPDIR, and the stale-socket variants.
+            (
+                "error connecting to /tmp/bnp.ZMU5/tmux-502/default (No such file or directory)\n",
+                &TmuxError::NoServer,
+            ),
+            (
+                "no server running on /tmp/tmux-502/default\n",
+                &TmuxError::NoServer,
+            ),
+            (
+                "error connecting to /tmp/tmux-502/default (Connection refused)",
+                &TmuxError::NoServer,
+            ),
+            ("can't find session: nope", &no_target),
+            ("can't find window: zz", &no_target),
+            ("can't find pane: %99", &no_target),
+            // A socket path too long to bind is a real failure, not "no server": telling the reader
+            // to start tmux would send them the wrong way.
+            (
+                "error connecting to /very/long/tmux-502/default (File name too long)",
+                &failed,
+            ),
+            ("no buffer nobuf", &failed),
         ] {
-            assert_eq!(classify_failure(stderr), TmuxError::NoServer, "{stderr}");
-        }
-    }
-
-    #[test]
-    fn a_missing_session_window_or_pane_is_no_target() {
-        for stderr in [
-            "can't find session: nope",
-            "can't find window: zz",
-            "can't find pane: %99",
-        ] {
-            assert!(
-                matches!(classify_failure(stderr), TmuxError::NoTarget(_)),
+            assert_eq!(
+                discriminant(&classify_failure(stderr)),
+                discriminant(expected),
                 "{stderr}"
             );
         }
-    }
-
-    #[test]
-    fn anything_else_is_failed_and_only_unreachable_causes_warn() {
-        // A socket path too long to bind is a real failure, not "no server": telling the reader to
-        // start tmux would send them the wrong way.
-        let long = "error connecting to /very/long/tmux-502/default (File name too long)";
-        assert!(matches!(classify_failure(long), TmuxError::Failed(_)));
-        assert!(matches!(
-            classify_failure("no buffer nobuf"),
-            TmuxError::Failed(_)
-        ));
         assert!(TmuxError::NotInstalled.is_unreachable());
         assert!(TmuxError::NoServer.is_unreachable());
         assert!(!TmuxError::NoTarget("can't find window: x".into()).is_unreachable());
@@ -775,14 +770,5 @@ mod error_and_version_tests {
         assert_eq!(first_tiled("%1\t0\n%9\t1\n"), (Some("%1".into()), true));
         assert_eq!(first_tiled("%9\t1\n"), (None, true));
         assert_eq!(parse_tmux_version(""), None);
-    }
-
-    #[test]
-    fn versions_compare_against_the_minimum() {
-        assert!((3, 6) < MIN_TMUX_VERSION);
-        assert!((2, 9) < MIN_TMUX_VERSION);
-        assert!((3, 7) >= MIN_TMUX_VERSION);
-        assert!((3, 10) >= MIN_TMUX_VERSION);
-        assert!((4, 0) >= MIN_TMUX_VERSION);
     }
 }

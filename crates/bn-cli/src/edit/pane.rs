@@ -291,6 +291,18 @@ mod create_tests {
             "no shell wrapper: the pane must die exactly when nvim does"
         );
         assert!(cmd.contains(&"--".to_string()), "argv must be terminated");
+        for (label, side, before) in [("left", Side::Left, true), ("right", Side::Right, false)] {
+            let cmd = create_split_cmd(
+                "%9",
+                Path::new("/w"),
+                Path::new("/s"),
+                side,
+                "70%",
+                "nvim",
+                None,
+            );
+            assert_eq!(cmd.contains(&"-b".to_string()), before, "{label}");
+        }
     }
 
     #[test]
@@ -309,30 +321,6 @@ mod create_tests {
         assert!(!line.contains("--listen"));
         assert!(!line.contains("BN_EDIT_SOCK"));
         assert!(line.ends_with("vim ."));
-    }
-
-    #[test]
-    fn side_selects_whether_the_pane_lands_before_the_target() {
-        assert!(create_split_cmd(
-            "%9",
-            Path::new("/w"),
-            Path::new("/s"),
-            Side::Left,
-            "70%",
-            "nvim",
-            None
-        )
-        .contains(&"-b".to_string()));
-        assert!(!create_split_cmd(
-            "%9",
-            Path::new("/w"),
-            Path::new("/s"),
-            Side::Right,
-            "70%",
-            "nvim",
-            None
-        )
-        .contains(&"-b".to_string()));
     }
 }
 
@@ -369,13 +357,8 @@ mod park_tests {
             scope_for(&cmds, bn_core::editor::PANE_HOME_OPT).as_deref(),
             Some("-p")
         );
-    }
-
-    #[test]
-    fn the_windows_editor_pointer_is_window_scoped() {
         // The counterpart: `@bn_editor` is a property of the window, and is deliberately named
         // differently from `@bn_edit` so inheritance can never leak it into a pane lookup.
-        let cmds = stamp_cmds("%1", Path::new("/wt/bn/feat"), "@12");
         assert_eq!(
             scope_for(&cmds, bn_core::editor::WINDOW_OPT).as_deref(),
             Some("-w")
@@ -389,18 +372,12 @@ mod park_tests {
         let cmds = hide_cmds("%1", "@12", "feat");
         assert!(cmds[0].join(" ").contains(bn_core::editor::PANE_HOME_OPT));
         assert!(cmds[1].join(" ").starts_with("break-pane -d"));
-    }
 
-    #[test]
-    fn hiding_parks_into_the_hold_session_without_following() {
-        let line = hide_cmds("%1", "@12", "feat")[1].join(" ");
-        assert!(line.contains("-d"), "parking must not switch the client");
-        assert!(line.contains(&format!("{}:", bn_core::editor::HOLD_SESSION)));
-    }
+        let park = cmds[1].join(" ");
+        assert!(park.contains("-d"), "parking must not switch the client");
+        assert!(park.contains(&format!("{}:", bn_core::editor::HOLD_SESSION)));
 
-    #[test]
-    fn hiding_clears_the_windows_editor_pointer() {
-        let last = hide_cmds("%1", "@12", "feat").pop().unwrap().join(" ");
+        let last = cmds.last().unwrap().join(" ");
         assert!(
             last.contains("-u"),
             "the window must stop claiming an editor"

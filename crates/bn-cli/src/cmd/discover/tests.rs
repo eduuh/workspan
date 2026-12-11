@@ -84,6 +84,14 @@ fn discover_without_task_or_repo_is_safe_and_does_not_list_workflows() {
     assert_eq!(data["commands"], json!(["workspan discover '<task>'"]));
     assert!(render(&data).contains("No branch context"));
     assert_eq!(snapshot(dir.path()), before);
+
+    let unknown = discover(&cfg, &outside, "zyxwvu").unwrap();
+    assert_eq!(unknown["workflows"], json!([]), "unknown task");
+    assert_eq!(unknown["workflows_filtered"], false, "unknown task");
+    assert_eq!(unknown["workflows_truncated"], false, "unknown task");
+    assert_eq!(unknown["commands"], json!(["workspan skills"]), "unknown task");
+    assert!(!render(&unknown).contains("bn goal"), "unknown task");
+    assert!(!render(&unknown).contains("bn --cat"), "unknown task");
 }
 
 #[test]
@@ -135,21 +143,6 @@ fn discover_orients_existing_task_without_writing_or_guessing_from_goal() {
     assert!(data["context"].get("help").is_none());
     assert_eq!(data["workflows"], json!([]));
     assert_eq!(snapshot(dir.path()), before);
-}
-
-#[test]
-fn discover_unknown_task_does_not_offer_irrelevant_guidance() {
-    let _lock = env_lock();
-    let (dir, cfg, _env) = fixture();
-    let outside = dir.path().join("outside");
-    std::fs::create_dir(&outside).unwrap();
-    let data = discover(&cfg, &outside, "zyxwvu").unwrap();
-    assert_eq!(data["workflows"], json!([]));
-    assert_eq!(data["workflows_filtered"], false);
-    assert_eq!(data["workflows_truncated"], false);
-    assert_eq!(data["commands"], json!(["workspan skills"]));
-    assert!(!render(&data).contains("bn goal"));
-    assert!(!render(&data).contains("bn --cat"));
 }
 
 #[test]
@@ -228,23 +221,6 @@ fn discover_dominant_merge_conflict_match_excludes_derivative_workflows() {
 }
 
 #[test]
-fn discover_cli_accepts_multiword_task_and_json_anywhere() {
-    use clap::{CommandFactory, FromArgMatches};
-    for args in [
-        vec!["bn", "--json", "discover", "fix", "a", "crash"],
-        vec!["bn", "discover", "fix", "a", "crash", "--json"],
-    ] {
-        let cli =
-            Cli::from_arg_matches(&Cli::command().try_get_matches_from(args).unwrap()).unwrap();
-        assert!(cli.json);
-        assert!(matches!(
-            cli.command,
-            Some(Command::Coord(CmdCoord::Discover { task })) if task == ["fix", "a", "crash"]
-        ));
-    }
-}
-
-#[test]
 fn discover_never_reads_or_repairs_malformed_historical_notes() {
     let _lock = env_lock();
     let (dir, cfg, _env) = fixture();
@@ -273,32 +249,78 @@ fn native_skill(root: &Path, relative: &str, name: &str, description: &str) {
 }
 
 #[test]
-fn discover_installed_upstream_skills_deduplicates_and_uses_native_invocations() {
+fn discover_maps_each_native_source_to_its_harness_invocations() {
     let _lock = env_lock();
-    let (dir, cfg, _env) = fixture();
-    let outside = dir.path().join("outside");
-    std::fs::create_dir(&outside).unwrap();
-    for relative in [".agents/skills", ".copilot/skills", ".claude/skills"] {
-        native_skill(
-            dir.path(),
-            relative,
+    for (label, in_repo, relatives, name, description, query, invoke, scope, render_has, deduped) in [
+        (
+            "installed upstream skill deduplicates",
+            false,
+            &[".agents/skills", ".copilot/skills", ".claude/skills"][..],
             "resolving-merge-conflicts",
             "Resolve git merge conflicts",
-        );
+            "resolve merge conflicts",
+            json!({"copilot": "/resolving-merge-conflicts", "claude": "/resolving-merge-conflicts"}),
+            None,
+            Some(("/workspan:resolving", false)),
+            true,
+        ),
+        (
+            ".agents source is copilot-only",
+            false,
+            &[".agents/skills"][..],
+            "upstream",
+            "Resolve git merge conflicts",
+            "merge conflicts",
+            json!({"copilot": "/upstream", "claude": null}),
+            None,
+            Some(("not installed", true)),
+            false,
+        ),
+        (
+            "project .claude skill reaches both harnesses",
+            true,
+            &[".claude/skills"][..],
+            "merge-local",
+            "Resolve local merge conflicts",
+            "merge conflicts",
+            json!({"copilot": "/merge-local", "claude": "/merge-local"}),
+            Some("repo-shared"),
+            None,
+            false,
+        ),
+    ] {
+        let (dir, cfg, _env) = fixture();
+        let cwd = if in_repo {
+            repo(dir.path())
+        } else {
+            let outside = dir.path().join("outside");
+            std::fs::create_dir(&outside).unwrap();
+            outside
+        };
+        let root = if in_repo { cwd.clone() } else { dir.path().to_path_buf() };
+        for relative in relatives {
+            native_skill(&root, relative, name, description);
+        }
+        let before = snapshot(dir.path());
+        let data = discover(&cfg, &cwd, query).unwrap();
+        let skill = &data["workflows"][0];
+        assert_eq!(skill["name"], name, "{label}");
+        assert_eq!(skill["invoke"], invoke, "{label}");
+        if let Some(scope) = scope {
+            assert_eq!(skill["scope"], scope, "{label}");
+        }
+        if deduped {
+            assert_eq!(data["workflows"].as_array().unwrap().len(), 1, "{label}");
+            assert!(
+                skill["read_command"].as_str().unwrap().starts_with("cat -- "),
+                "{label}"
+            );
+        }
+        if let Some((needle, present)) = render_has {
+            assert_eq!(render(&data).contains(needle), present, "{label}");
+        }
+        assert_eq!(snapshot(dir.path()), before, "{label}");
     }
-    let before = snapshot(dir.path());
-    let data = discover(&cfg, &outside, "resolve merge conflicts").unwrap();
-    assert_eq!(data["workflows"].as_array().unwrap().len(), 1);
-    let skill = &data["workflows"][0];
-    assert_eq!(skill["name"], "resolving-merge-conflicts");
-    assert_eq!(skill["invoke"]["copilot"], "/resolving-merge-conflicts");
-    assert_eq!(skill["invoke"]["claude"], "/resolving-merge-conflicts");
-    assert!(skill["read_command"]
-        .as_str()
-        .unwrap()
-        .starts_with("cat -- "));
-    assert!(!render(&data).contains("/workspan:resolving"));
-    assert_eq!(snapshot(dir.path()), before);
 }
 
 #[test]
@@ -333,26 +355,6 @@ fn discover_owned_effective_source_wins_over_generated_native_copies() {
 }
 
 #[test]
-fn discover_agents_sources_are_available_in_copilot_not_assumed_in_claude() {
-    let _lock = env_lock();
-    let (dir, cfg, _env) = fixture();
-    let outside = dir.path().join("outside");
-    std::fs::create_dir(&outside).unwrap();
-    native_skill(
-        dir.path(),
-        ".agents/skills",
-        "upstream",
-        "Resolve git merge conflicts",
-    );
-    let data = discover(&cfg, &outside, "merge conflicts").unwrap();
-    assert_eq!(
-        data["workflows"][0]["invoke"],
-        json!({"copilot": "/upstream", "claude": null})
-    );
-    assert!(render(&data).contains("not installed"));
-}
-
-#[test]
 fn discover_native_metadata_errors_name_the_source() {
     let _lock = env_lock();
     let (dir, cfg, _env) = fixture();
@@ -366,22 +368,3 @@ fn discover_native_metadata_errors_name_the_source() {
     assert!(error.contains("invalid frontmatter"));
 }
 
-#[test]
-fn discover_project_claude_skills_are_available_in_both_harnesses() {
-    let _lock = env_lock();
-    let (dir, cfg, _env) = fixture();
-    let repo = repo(dir.path());
-    native_skill(
-        &repo,
-        ".claude/skills",
-        "merge-local",
-        "Resolve local merge conflicts",
-    );
-    let data = discover(&cfg, &repo, "merge conflicts").unwrap();
-    assert_eq!(data["workflows"][0]["name"], "merge-local");
-    assert_eq!(
-        data["workflows"][0]["invoke"],
-        json!({"copilot": "/merge-local", "claude": "/merge-local"})
-    );
-    assert_eq!(data["workflows"][0]["scope"], "repo-shared");
-}

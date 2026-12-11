@@ -142,48 +142,38 @@ fn held_task(id: &str, claimer: &str) -> ForgeBnTask {
 }
 
 #[test]
-fn tick_releases_claims_with_no_live_agent() {
+fn tick_releases_or_heartbeats_held_claims_by_agent_liveness() {
     let _lock = env_lock();
     let temp = tempfile::tempdir().unwrap();
     write_profile(temp.path());
     let _home = EnvGuard::set("HOME", temp.path());
-    let profile = load_profile("mac-agent").unwrap();
-    let mut client = FakeClient::new();
-    client.all_tasks = vec![held_task("abcdef12-0000-0000-0000-000000000000", "bn@mac")];
-    client.tasks.clear();
+    // (released, held, release calls, heartbeat calls)
+    for (label, live, expected) in [
+        ("no live agent releases", vec![], (1, 0, 1, 0)),
+        (
+            "live agent heartbeats",
+            vec!["bn:dispatch-forge-task-abcdef12-0000".to_string()],
+            (0, 1, 0, 1),
+        ),
+    ] {
+        let profile = load_profile("mac-agent").unwrap();
+        let mut client = FakeClient::new();
+        client.all_tasks = vec![held_task("abcdef12-0000-0000-0000-000000000000", "bn@mac")];
+        client.tasks.clear();
 
-    let outcome = run_tick(&mut client, tick_req(profile, 2, false), &[], &[]).unwrap();
+        let outcome = run_tick(&mut client, tick_req(profile, 2, false), &live, &[]).unwrap();
 
-    let ForgeOutcome::Tick { released, held, .. } = outcome else {
-        panic!("expected tick outcome");
-    };
-    assert_eq!(released.len(), 1);
-    assert!(held.is_empty());
-    assert_eq!(client.release_calls.len(), 1);
-    assert!(client.heartbeat_calls.is_empty());
-}
-
-#[test]
-fn tick_heartbeats_claims_with_a_live_agent() {
-    let _lock = env_lock();
-    let temp = tempfile::tempdir().unwrap();
-    write_profile(temp.path());
-    let _home = EnvGuard::set("HOME", temp.path());
-    let profile = load_profile("mac-agent").unwrap();
-    let mut client = FakeClient::new();
-    client.all_tasks = vec![held_task("abcdef12-0000-0000-0000-000000000000", "bn@mac")];
-    client.tasks.clear();
-    let live = vec!["bn:dispatch-forge-task-abcdef12-0000".to_string()];
-
-    let outcome = run_tick(&mut client, tick_req(profile, 2, false), &live, &[]).unwrap();
-
-    let ForgeOutcome::Tick { released, held, .. } = outcome else {
-        panic!("expected tick outcome");
-    };
-    assert!(released.is_empty());
-    assert_eq!(held.len(), 1);
-    assert_eq!(client.heartbeat_calls.len(), 1);
-    assert!(client.release_calls.is_empty());
+        let ForgeOutcome::Tick { released, held, .. } = outcome else {
+            panic!("{label}: expected tick outcome");
+        };
+        let got = (
+            released.len(),
+            held.len(),
+            client.release_calls.len(),
+            client.heartbeat_calls.len(),
+        );
+        assert_eq!(got, expected, "{label}");
+    }
 }
 
 #[test]
