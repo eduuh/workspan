@@ -23,6 +23,87 @@ fn configure_command(sb: &Sandbox, command: &str) -> anyhow::Result<()> {
 }
 
 #[test]
+#[ignore = "e2e: needs a built workspan binary and python3"]
+fn interactive_stdin_and_foreground_are_preserved() -> anyhow::Result<()> {
+    let sb = Sandbox::new()?;
+    configure_command(
+        &sb,
+        "IFS= read -r value && test \"$value\" = accepted && printf 'stdin accepted\\n' && sleep 0.05",
+    )?;
+    job(&sb, "blocked", "sleep 10")?;
+    let script = r#"
+import errno, os, pty, select, signal, subprocess, sys, termios, time, traceback
+
+pid, master = pty.fork()
+if pid == 0:
+    try:
+        previous = os.tcgetpgrp(0)
+        attributes = termios.tcgetattr(0)
+        attributes[3] |= termios.TOSTOP
+        termios.tcsetattr(0, termios.TCSANOW, attributes)
+        for args, code in (([], 0), (['--json'], 0), (['--json', '--job', 'blocked'], 124)):
+            run = subprocess.run([sys.argv[1], 'verify', '--timeout', '1', *args],
+                                 timeout=10)
+            assert run.returncode == code, run.returncode
+            assert os.tcgetpgrp(0) == previous, 'foreground terminal was not restored'
+        print('pty-success', flush=True)
+    except BaseException:
+        traceback.print_exc()
+        os._exit(1)
+    os._exit(0)
+
+data = bytearray()
+try:
+    os.write(master, b'accepted\naccepted\n')
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if not select.select([master], [], [], 0.05)[0]:
+            continue
+        try:
+            chunk = os.read(master, 65536)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            break
+        if not chunk:
+            break
+        data.extend(chunk)
+    else:
+        raise AssertionError('isolated PTY verification exceeded watchdog')
+    status = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+    assert status.si_code == os.CLD_EXITED and status.si_status == 0, data.decode(errors='replace')
+    assert b'pty-success' in data, data
+finally:
+    try:
+        foreground = os.tcgetpgrp(master)
+    except OSError:
+        foreground = 0
+    for group in (foreground, pid):
+        try:
+            if group > 0 and os.getsid(group) == pid:
+                os.killpg(group, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    os.close(master)
+    try:
+        os.waitpid(pid, 0)
+    except ChildProcessError:
+        pass
+"#;
+    let output = sb
+        .command(Path::new("python3"))
+        .args(["-c", script])
+        .arg(sb.path("home/.config/bn/workspan"))
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "e2e: needs a built workspan binary"]
 fn concurrent_workspace_change_is_kept_as_noncurrent_evidence() -> anyhow::Result<()> {
     let sb = Sandbox::new()?;
