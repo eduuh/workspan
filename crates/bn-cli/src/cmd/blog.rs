@@ -3,10 +3,9 @@
 //! Posts are read from the blog repo's configured branch with git plumbing, so listing and
 //! staleness need no checkout of it; `mark` and `readme` write, and act on the worktree you are in.
 use crate::*;
-use bn_core::blog::{self, Post};
-use bn_core::repos::RepoInfo;
+pub(crate) use bn_core::blog::drift;
+use bn_core::blog::{self, documenting, find_repo, git, posts, tip};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const YELLOW: &str = style::Tone::Warn.sgr();
 const NC: &str = style::RESET;
@@ -15,63 +14,15 @@ pub(crate) fn emit_blog(cfg: &Config, action: Option<BlogCmd>, json: bool) -> i3
     match action.unwrap_or(BlogCmd::List { repo: None }) {
         BlogCmd::List { repo } => list(cfg, repo.as_deref(), json),
         BlogCmd::Stale { repo } => stale(cfg, repo.as_deref(), json),
-        BlogCmd::Mark { slug, repo, as_of } => mark(cfg, &slug, &repo, as_of.as_deref(), json),
+        BlogCmd::Suggest { repo, limit } => suggest(cfg, repo.as_deref(), usize::from(limit), json),
+        BlogCmd::Mark {
+            slug,
+            repo,
+            as_of,
+            paths,
+        } => mark(cfg, &slug, &repo, as_of.as_deref(), &paths, json),
         BlogCmd::Readme { check } => readme(cfg, check, json),
     }
-}
-
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).to_string())
-}
-
-/// `origin/<branch>` when the clone tracks one, else the local branch.
-fn tip(git_dir: &Path, branch: &str) -> Option<String> {
-    [format!("origin/{branch}"), branch.to_string()]
-        .into_iter()
-        .find(|r| git(git_dir, &["rev-parse", "--verify", "-q", &format!("{r}^{{commit}}")]).is_some())
-}
-
-fn find_repo(cfg: &Config, name: &str) -> Option<RepoInfo> {
-    bn_core::repos::inventory(cfg)
-        .into_iter()
-        .find(|r| r.repo == name)
-}
-
-/// Every post on the blog branch, in file order.
-fn posts(cfg: &Config) -> Result<Vec<Post>, String> {
-    let b = &cfg.blog;
-    let repo = find_repo(cfg, &b.repo).ok_or_else(|| format!("blog repo `{}` is not cloned", b.repo))?;
-    let tip = tip(&repo.git_dir, &b.branch)
-        .ok_or_else(|| format!("blog repo `{}` has no branch `{}`", b.repo, b.branch))?;
-    let dir = format!("{}/", b.posts_dir.trim_end_matches('/'));
-    let names = git(&repo.git_dir, &["ls-tree", "--name-only", &tip, &dir]).unwrap_or_default();
-    Ok(names
-        .lines()
-        .filter(|p| p.ends_with(".md") || p.ends_with(".mdx"))
-        .filter_map(|path| {
-            let text = git(&repo.git_dir, &["show", &format!("{tip}:{path}")])?;
-            let file = path.rsplit('/').next().unwrap_or(path);
-            blog::parse_post(file, &text)
-        })
-        .collect())
-}
-
-/// The published posts documenting `repo`, in the order the README lists them.
-fn documenting<'a>(posts: &'a [Post], repo: &str) -> Vec<&'a Post> {
-    let mut mine: Vec<&Post> = posts
-        .iter()
-        .filter(|p| p.published && p.repos.contains_key(repo))
-        .collect();
-    mine.sort_by(|a, b| a.title.cmp(&b.title));
-    mine
 }
 
 /// Write `path`, refusing a symlink: a cloned repo's README or post could point anywhere.
@@ -91,7 +42,7 @@ fn list(cfg: &Config, repo: Option<&str>, json: bool) -> i32 {
         Ok(p) => p,
         Err(e) => return fail_with(json, &e),
     };
-    let rows: Vec<&Post> = posts
+    let rows: Vec<&blog::Post> = posts
         .iter()
         .filter(|p| !p.repos.is_empty())
         .filter(|p| repo.is_none_or(|r| p.repos.contains_key(r)))
@@ -110,79 +61,6 @@ fn list(cfg: &Config, repo: Option<&str>, json: bool) -> i32 {
         println!("{:<44} {}{draft}", p.slug, repos.join(" "));
     }
     0
-}
-
-#[derive(serde::Serialize)]
-pub(crate) struct Drift {
-    pub(crate) repo: String,
-    /// `post` (commits since the recorded one), `unknown-sha`, or `readme`.
-    pub(crate) kind: &'static str,
-    pub(crate) slug: Option<String>,
-    pub(crate) sha: Option<String>,
-    /// The post is not published yet.
-    pub(crate) draft: bool,
-    pub(crate) commits: Vec<String>,
-}
-
-/// Everything that has drifted, for `stale` and `workspan next`.
-pub(crate) fn drift(cfg: &Config, only: Option<&str>) -> Result<Vec<Drift>, String> {
-    let posts = posts(cfg)?;
-    let mut repos: Vec<&str> = posts
-        .iter()
-        .flat_map(|p| p.repos.keys().map(String::as_str))
-        .filter(|r| only.is_none_or(|o| o == *r))
-        .collect();
-    repos.sort_unstable();
-    repos.dedup();
-    let mut out = Vec::new();
-    for name in repos {
-        let Some(info) = find_repo(cfg, name) else {
-            continue;
-        };
-        let Some(tip) = tip(&info.git_dir, &info.default_branch) else {
-            continue;
-        };
-        for p in posts.iter().filter(|p| p.repos.contains_key(name)) {
-            let sha = &p.repos[name];
-            let known = !sha.is_empty()
-                && git(&info.git_dir, &["cat-file", "-e", &format!("{sha}^{{commit}}")]).is_some();
-            let commits: Vec<String> = if known {
-                git(&info.git_dir, &["log", "--no-merges", "--format=%h %s", &format!("{sha}..{tip}")])
-                    .unwrap_or_default()
-                    .lines()
-                    .filter(|l| blog::is_user_facing(l.split_once(' ').map_or("", |(_, s)| s)))
-                    .map(str::to_string)
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            if known && commits.is_empty() {
-                continue;
-            }
-            out.push(Drift {
-                repo: name.to_string(),
-                kind: if known { "post" } else { "unknown-sha" },
-                slug: Some(p.slug.clone()),
-                sha: Some(sha.clone()),
-                draft: !p.published,
-                commits,
-            });
-        }
-        let readme = git(&info.git_dir, &["show", &format!("{tip}:README.md")]).unwrap_or_default();
-        if let Some(current) = blog::current_block(&readme) {
-            if current != blog::render_block(&cfg.blog, &documenting(&posts, name)) {
-                out.push(Drift {
-                    repo: name.to_string(),
-                    kind: "readme",
-                    slug: None,
-                    sha: None,
-                    draft: false,
-                    commits: Vec::new(),
-                });
-            }
-        }
-    }
-    Ok(out)
 }
 
 fn stale(cfg: &Config, repo: Option<&str>, json: bool) -> i32 {
@@ -210,9 +88,13 @@ fn stale(cfg: &Config, repo: Option<&str>, json: bool) -> i32 {
                 d.slug.as_deref().unwrap_or(""),
                 d.sha.as_deref().unwrap_or("")
             ),
+            "diverged" => println!(
+                "{YELLOW}{}{NC} {}: recorded commit is not an ancestor of the default branch; review before stamping",
+                d.repo, d.slug.as_deref().unwrap_or("")
+            ),
             _ => {
                 println!(
-                    "{YELLOW}{}{NC} {}{}: {} user-facing commit(s) since {}",
+                    "{YELLOW}{}{NC} {}{}: {} relevant commit(s) since {}",
                     d.repo,
                     d.slug.as_deref().unwrap_or(""),
                     if d.draft { " (draft)" } else { "" },
@@ -228,11 +110,43 @@ fn stale(cfg: &Config, repo: Option<&str>, json: bool) -> i32 {
     0
 }
 
+fn suggest(cfg: &Config, repo: Option<&str>, limit: usize, json: bool) -> i32 {
+    let repo = repo
+        .map(str::to_string)
+        .or_else(|| here(cfg).map(|(_, name)| name));
+    let Some(repo) = repo else {
+        return fail_with(json, "name a repo with --repo or run inside a cloned repo");
+    };
+    let report = match blog::review(cfg, &repo, limit) {
+        Ok(report) => report,
+        Err(e) => return fail_with(json, &e),
+    };
+    if json {
+        json_ok("blog_suggest", serde_json::json!(report));
+    } else {
+        println!(
+            "{repo}: blog candidates from the latest {} non-merge commits (review required)",
+            report.history_limit
+        );
+        for idea in &report.suggestions {
+            println!("  {} — {}", idea.title, idea.commit);
+            println!("    {}", idea.paths.join(", "));
+        }
+        if report.suggestions.is_empty() {
+            println!("  No uncovered user-facing changes.");
+        }
+    }
+    0
+}
+
 /// The toplevel of the worktree you are in and the inventory name of its repo.
 fn here(cfg: &Config) -> Option<(PathBuf, String)> {
     let cwd = std::env::current_dir().ok()?;
     let top = PathBuf::from(git(&cwd, &["rev-parse", "--show-toplevel"])?.trim());
-    let common = git(&cwd, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    let common = git(
+        &cwd,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
     let common = std::fs::canonicalize(common.trim()).ok()?;
     let name = bn_core::repos::inventory(cfg)
         .into_iter()
@@ -256,21 +170,29 @@ fn commit_as_of(git_dir: &Path, tip: &str, date: Option<&str>) -> Option<String>
         })
 }
 
-fn mark(cfg: &Config, slug: &str, repos: &[String], as_of: Option<&str>, json: bool) -> i32 {
+fn mark(
+    cfg: &Config,
+    slug: &str,
+    repos: &[String],
+    as_of: Option<&str>,
+    paths: &[String],
+    json: bool,
+) -> i32 {
+    if !paths.is_empty() && repos.len() != 1 {
+        return fail_with(json, "--path requires exactly one --repo");
+    }
+    if let Err(e) = blog::validate_paths(paths) {
+        return fail_with(json, &e);
+    }
     let Some((top, _)) = here(cfg).filter(|(_, n)| *n == cfg.blog.repo) else {
-        return fail_with(json, &format!("run inside a worktree of `{}`", cfg.blog.repo));
+        return fail_with(
+            json,
+            &format!("run inside a worktree of `{}`", cfg.blog.repo),
+        );
     };
-    let dir = top.join(&cfg.blog.posts_dir);
-    let found = std::fs::read_dir(&dir).ok().and_then(|it| {
-        it.flatten().find_map(|e| {
-            let file = e.file_name().to_string_lossy().to_string();
-            let text = std::fs::read_to_string(e.path()).ok()?;
-            let post = blog::parse_post(&file, &text)?;
-            (post.slug == slug).then_some((e.path(), text, post))
-        })
-    });
-    let Some((path, mut text, post)) = found else {
-        return fail_with(json, &format!("no post with slug `{slug}` in {}", dir.display()));
+    let (path, mut text, post) = match blog::local_post(cfg, &top, slug) {
+        Ok(post) => post,
+        Err(e) => return fail_with(json, &e),
     };
     let targets: Vec<String> = if repos.is_empty() {
         post.repos.keys().cloned().collect()
@@ -278,7 +200,10 @@ fn mark(cfg: &Config, slug: &str, repos: &[String], as_of: Option<&str>, json: b
         repos.to_vec()
     };
     if targets.is_empty() {
-        return fail_with(json, &format!("`{slug}` lists no repos; name one with --repo"));
+        return fail_with(
+            json,
+            &format!("`{slug}` lists no repos; name one with --repo"),
+        );
     }
     let mut stamped = serde_json::Map::new();
     for r in &targets {
@@ -289,19 +214,37 @@ fn mark(cfg: &Config, slug: &str, repos: &[String], as_of: Option<&str>, json: b
             .and_then(|t| commit_as_of(&info.git_dir, &t, as_of))
             .and_then(|c| git(&info.git_dir, &["rev-parse", "--short=7", &c]))
         else {
-            return fail_with(json, &format!("repo `{r}` has no `{}`", info.default_branch));
+            return fail_with(
+                json,
+                &format!("repo `{r}` has no `{}`", info.default_branch),
+            );
         };
         let sha = sha.trim().to_string();
-        text = blog::set_repo_sha(&text, r, &sha).unwrap_or(text);
+        let Some(updated) = blog::set_repo_sha(&text, r, &sha) else {
+            return fail_with(json, "cannot update post tracking");
+        };
+        text = updated;
         stamped.insert(r.clone(), sha.into());
+    }
+    if !paths.is_empty() {
+        let Some(updated) = blog::set_repo_paths(&text, &repos[0], paths) else {
+            return fail_with(json, "cannot update post coverage");
+        };
+        text = updated;
     }
     if let Err(e) = write_regular(&path, &text) {
         return fail_with(json, &format!("write {}: {e}", path.display()));
     }
     if json {
-        json_ok("blog", serde_json::json!({ "slug": slug, "file": path, "repos": stamped }));
+        json_ok(
+            "blog",
+            serde_json::json!({ "slug": slug, "file": path, "repos": stamped }),
+        );
     } else {
-        let list: Vec<String> = stamped.iter().map(|(r, s)| format!("{r}@{}", s.as_str().unwrap_or(""))).collect();
+        let list: Vec<String> = stamped
+            .iter()
+            .map(|(r, s)| format!("{r}@{}", s.as_str().unwrap_or("")))
+            .collect();
         println!("{slug}: {}", list.join(" "));
     }
     0
@@ -334,9 +277,16 @@ fn readme(cfg: &Config, check: bool, json: bool) -> i32 {
     } else if current {
         println!("{name}: README links {} post(s), up to date.", mine.len());
     } else if check {
-        println!("{name}: README block is out of date ({} post(s)).", mine.len());
+        println!(
+            "{name}: README block is out of date ({} post(s)).",
+            mine.len()
+        );
     } else {
-        println!("{name}: wrote {} post link(s) to {}.", mine.len(), path.display());
+        println!(
+            "{name}: wrote {} post link(s) to {}.",
+            mine.len(),
+            path.display()
+        );
     }
     i32::from(check && !current)
 }
@@ -371,7 +321,7 @@ pub(crate) fn job_blog_stale(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
             return 1;
         }
     };
-    let mut by_repo: std::collections::BTreeMap<&str, Vec<&Drift>> = Default::default();
+    let mut by_repo: std::collections::BTreeMap<&str, Vec<&blog::Drift>> = Default::default();
     for d in &rows {
         by_repo.entry(d.repo.as_str()).or_default().push(d);
     }
