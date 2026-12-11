@@ -520,7 +520,29 @@ mod tests {
             bounded(&mut command, 32, Instant::now() + Duration::from_secs(1)),
             Err("output_limit")
         );
-        let mut command = Command::new("cat");
-        assert_eq!(bounded(&mut command, 32, Instant::now()), Err("time_limit"));
+        let mut command = Command::new("sleep");
+        command.arg("1");
+        assert_eq!(
+            bounded(&mut command, 32, Instant::now() + Duration::from_millis(10)),
+            Err("time_limit")
+        );
+        std::fs::remove_file(temp.path().join("main.rs")).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(
+            outside.path().join("not-an-input"),
+            "synthetic excluded data",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("not-an-input"),
+            temp.path().join("main.rs"),
+        )
+        .unwrap();
+        assert_eq!(
+            capture(temp.path(), &["main.rs".into()]),
+            WorkspaceObservation::Incomplete {
+                reason: "unsafe_input".into()
+            }
+        );
     }
 }

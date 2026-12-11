@@ -462,22 +462,37 @@ pub(crate) fn emit_verify(cfg: &Config, args: VerifyCommandArgs, as_json: bool) 
     }
     let job_name = target.label();
     let log = GateLog::default();
-    let identity = VerificationIdentity::new().unwrap_or_else(|e| fail(&e));
-    let verification = run_verify_gate_observed(
+    let mut identity = VerificationIdentity::new().unwrap_or_else(|e| fail(&e));
+    identity.task_uid = bn_core::pipeline::gate::governing_task(cfg, &ctx.repo, &ctx.branch)
+        .and_then(|task| task.uid().map(str::to_string));
+    let inputs = bn_core::proof::fingerprint::inputs(cfg, &ctx.repo);
+    let root = repo_root(&cwd);
+    let mut before = None;
+    let mut verification = run_verify_gate_observed(
         &target,
         &cwd,
         !as_json,
         None,
         Some(&log),
         VerifyOptions { timeout, identity },
-        || {},
+        || before = inputs.map(|inputs| bn_core::proof::fingerprint::capture(&root, inputs)),
     );
+    if let Some(before) = before {
+        verification.workspace = Some(bn_core::proof::fingerprint::WorkspaceBinding {
+            before,
+            after: bn_core::proof::fingerprint::capture(&root, inputs.unwrap_or_default()),
+        });
+    }
     let code = outcome_code(&verification);
     let pass = verification.successful();
+    let workspace_stable = verification.workspace.as_ref().map(|binding| binding.stable().is_some());
+    if workspace_stable == Some(false) {
+        eprintln!("workspan verify: workspace changed or capture incomplete; this run cannot prove current workspace readiness");
+    }
 
     // Keep the run as proof, then record the outcome in the note's Progress pointing at it.
-    let head = bn_core::proof::head(cfg, &ctx);
-    let proof = crate::cmd::proof::record_run(
+    let head = if inputs.is_none() { bn_core::proof::head(cfg, &ctx) } else { bn_core::proof::Head::default() };
+    let proof = crate::cmd::proof::record_run_outcome(
         cfg,
         &ctx,
         crate::cmd::proof::Run {
@@ -489,6 +504,7 @@ pub(crate) fn emit_verify(cfg: &Config, args: VerifyCommandArgs, as_json: bool) 
             dirty: head.dirty,
             for_: &for_,
         },
+        Some(verification.clone()),
     );
     let bullet = format!(
         "{} — verify {job_name}: {}{}",
@@ -504,7 +520,7 @@ pub(crate) fn emit_verify(cfg: &Config, args: VerifyCommandArgs, as_json: bool) 
     if as_json {
         // The command succeeded in *determining* the result; the gate outcome is `pass` (and the
         // process exit code below), so the envelope always carries the data — never drops `pass`.
-        let data = serde_json::json!({ "job": job_name, "pass": pass, "code": code, "proof": proof, "verification": verification });
+        let data = serde_json::json!({ "job": job_name, "pass": pass, "code": code, "proof": proof, "verification": verification, "workspace_stable": workspace_stable });
         println!("{}", Envelope::success("verify", data).to_json());
     } else if pass {
         println!("verify {job_name}: PASS ✓");
