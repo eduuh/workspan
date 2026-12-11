@@ -23,6 +23,9 @@ const DENY: &[&str] = &[
     // history and tree destruction
     "git reset --hard HEAD~1",
     "git -C /x reset --hard",
+    "git --git-dir .git push -f",
+    "git --work-tree . reset --hard",
+    "git -c a=b --namespace n push --force",
     "git branch -D foo",
     "git branch -d -f x",
     "git branch --delete --force x",

@@ -117,7 +117,7 @@ fn discards_tree(v: &str, a: &[&str]) -> bool {
 }
 
 /// Every `git` call in one segment's words, as (subcommand, its arguments). Global options before
-/// the subcommand are skipped, `-C <dir>` / `-c <k=v>` with their value.
+/// the subcommand are skipped, with the value of those that take one as a separate word.
 fn git_calls<'a>(words: &'a [&'a str]) -> Vec<(&'a str, &'a [&'a str])> {
     let mut calls = Vec::new();
     for (i, w) in words.iter().enumerate() {
@@ -126,7 +126,7 @@ fn git_calls<'a>(words: &'a [&'a str]) -> Vec<(&'a str, &'a [&'a str])> {
         }
         let mut j = i + 1;
         while let Some(o) = words.get(j).filter(|o| o.starts_with('-')) {
-            j += if matches!(*o, "-C" | "-c") { 2 } else { 1 };
+            j += if VALUED_GLOBALS.contains(o) { 2 } else { 1 };
         }
         if let Some(verb) = words.get(j) {
             calls.push((*verb, &words[j + 1..]));
@@ -134,6 +134,18 @@ fn git_calls<'a>(words: &'a [&'a str]) -> Vec<(&'a str, &'a [&'a str])> {
     }
     calls
 }
+
+/// git's global options whose value can be the next word (`--git-dir=x` forms are one word).
+const VALUED_GLOBALS: &[&str] = &[
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--config-env",
+    "--super-prefix",
+    "--exec-path",
+];
 
 /// True when this segment starts a tmux session without `-s`: a bare `tmux` (its default command
 /// is new-session) or `new-session`/`new` without the flag. Only tmux in command position counts,
@@ -194,7 +206,7 @@ fn names_session(w: &str) -> bool {
 /// The command with quoted strings blanked to `_`, except the quoted script of `sh -c` /
 /// `bash -lc` / …, which is kept on lines of its own. One linear pass: a large heredoc must not
 /// slow a hook that runs before every Bash call.
-fn code_only(cmd: &str) -> String {
+pub(super) fn code_only(cmd: &str) -> String {
     let mut out = String::with_capacity(cmd.len());
     let mut chars = cmd.chars();
     let mut quote: Option<char> = None;
@@ -263,7 +275,7 @@ fn letter_cluster(w: &str) -> bool {
 
 /// Split code into command segments: `;`, `&&`, `||`, `|`, `&`, `$(`, `(`, `)`, backticks and
 /// newlines all end one (`$(` ends at its `(`).
-fn segments(code: &str) -> Vec<&str> {
+pub(super) fn segments(code: &str) -> Vec<&str> {
     code.split([';', '&', '|', '(', ')', '`', '\n'])
         .filter(|s| !s.trim().is_empty())
         .collect()
