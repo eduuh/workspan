@@ -357,42 +357,40 @@ mod tests {
         AgentLeaseRegistry { leases }
     }
 
-    /// `run_attribution` records are never garbage-collected — 86 of them on the machine this was
-    /// written for. Without a lower bound, `workspan resume --all` offered to restore branches abandoned
-    /// weeks earlier, including one named after a date.
     #[test]
-    fn evidence_older_than_the_window_is_archaeology_not_prior_work() {
+    fn window() {
         let stale = BOOT - PRIOR_WINDOW_SECS - 1;
-        let rows = fold(
-            &[agent("/w/a", "claude", "s1", stale)],
-            &[launch("/w/b", "claude", "s2", stale)],
-            &registry(vec![lease("/w/c", "claude", "s3", stale)]),
-            BOOT,
-        );
-        assert!(rows.is_empty(), "{rows:?}");
-    }
-
-    #[test]
-    fn evidence_just_inside_the_window_is_kept() {
         let recent = BOOT - PRIOR_WINDOW_SECS + 1;
-        let rows = fold(
-            &[],
-            &[launch("/w/b", "claude", "s2", recent)],
-            &registry(vec![]),
-            BOOT,
-        );
-        assert_eq!(rows.len(), 1, "{rows:?}");
-    }
-
-    #[test]
-    fn work_after_the_boot_is_not_prior_work() {
-        let rows = fold(
-            &[agent("/w/a", "claude", "s1", BOOT + 10)],
-            &[launch("/w/b", "claude", "s2", BOOT + 10)],
-            &registry(vec![lease("/w/c", "claude", "s3", BOOT + 10)]),
-            BOOT,
-        );
-        assert!(rows.is_empty(), "{rows:?}");
+        let cases = [
+            // `run_attribution` records are never garbage-collected — 86 of them on the machine this
+            // was written for. Without a lower bound, `workspan resume --all` offered to restore
+            // branches abandoned weeks earlier, including one named after a date.
+            (
+                "evidence older than the window is archaeology, not prior work",
+                vec![agent("/w/a", "claude", "s1", stale)],
+                vec![launch("/w/b", "claude", "s2", stale)],
+                vec![lease("/w/c", "claude", "s3", stale)],
+                0,
+            ),
+            (
+                "evidence just inside the window is kept",
+                vec![],
+                vec![launch("/w/b", "claude", "s2", recent)],
+                vec![],
+                1,
+            ),
+            (
+                "work after the boot is not prior work",
+                vec![agent("/w/a", "claude", "s1", BOOT + 10)],
+                vec![launch("/w/b", "claude", "s2", BOOT + 10)],
+                vec![lease("/w/c", "claude", "s3", BOOT + 10)],
+                0,
+            ),
+        ];
+        for (label, agents, launches, leases, expected) in cases {
+            let rows = fold(&agents, &launches, &registry(leases), BOOT);
+            assert_eq!(rows.len(), expected, "{label}: {rows:?}");
+        }
     }
 
     /// The three stores describe the same checkout; the transcript wins because it is the only one
@@ -409,6 +407,16 @@ mod tests {
         assert_eq!(rows[0].session_id, "from-transcript");
         assert_eq!(rows[0].session_source, SessionSource::Transcript);
         assert!(rows[0].verified);
+
+        // The attribution record carries the readable task name; the transcript usually does not.
+        // Winning the merge must not throw it away.
+        let rows = fold(
+            &[agent("/w/a", "claude", "s1", BOOT - 10)],
+            &[launch("/w/a", "claude", "s1", BOOT - 20)],
+            &registry(vec![]),
+            BOOT,
+        );
+        assert_eq!(rows[0].task_name.as_deref(), Some("ship the thing"));
     }
 
     /// Only a transcript-backed row may be handed to `--resume-session`.
@@ -452,10 +460,8 @@ mod tests {
             BOOT,
         );
         assert_eq!(rows.len(), 1, "{rows:?}");
-    }
 
-    #[test]
-    fn a_trailing_slash_is_the_same_checkout() {
+        // A trailing slash is the same checkout.
         let rows = fold(
             &[agent("/w/a/", "claude", "s1", BOOT - 10)],
             &[launch("/w/a", "claude", "s1", BOOT - 20)],
@@ -503,18 +509,5 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].session_source, SessionSource::Lease);
         assert_eq!(rows[0].harness, "copilot");
-    }
-
-    /// The attribution record carries the readable task name; the transcript usually does not.
-    /// Winning the merge must not throw it away.
-    #[test]
-    fn a_stronger_source_inherits_the_task_name_it_lacks() {
-        let rows = fold(
-            &[agent("/w/a", "claude", "s1", BOOT - 10)],
-            &[launch("/w/a", "claude", "s1", BOOT - 20)],
-            &registry(vec![]),
-            BOOT,
-        );
-        assert_eq!(rows[0].task_name.as_deref(), Some("ship the thing"));
     }
 }
