@@ -40,6 +40,9 @@ class ScriptTest(unittest.TestCase):
         self.fake(
             "workspan",
             """#!/bin/sh
+# Commands ported to Rust answer as an older binary would (unknown, exit 2), so these tests
+# cover the shims' shell fallback; the Rust side has its own tests.
+case "$1 $2" in "wt stow-check"|pr-packet*) exit 2 ;; esac
 printf '%s\\n' "$*" >> "$CALLS"
 case "$1 $2" in
   "discover "*|"discover") printf 'r/b: thing\\n  task context: x\\nnext: workspan task doc t7\\n' ;;

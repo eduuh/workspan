@@ -260,6 +260,10 @@ pub enum WtCmd {
         #[arg(long)]
         update: bool,
     },
+    /// Is this worktree safe to reset, compact or hand off? One `ok` / `info` / `block` line per
+    /// check (uncommitted files, commits on no remote, plan step, task, session capture); exit 1
+    /// when anything blocks.
+    StowCheck,
     /// Run git with author and committer pinned to the noreply address (commit-privacy), refusing
     /// a conflicting --author. `noreply check` exits 1 when an unpublished commit carries any other
     /// address, naming short shas only.
