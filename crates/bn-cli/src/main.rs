@@ -42,6 +42,7 @@ mod edit;
 mod event_loop;
 mod harness_dispatch;
 mod identity;
+mod inspection;
 mod jump;
 mod launchd;
 mod mcp;
@@ -159,6 +160,10 @@ struct Cli {
     #[arg(long = "json", global = true)]
     json: bool,
 
+    /// Inspect audited existing state without writes, housekeeping, or network access.
+    #[arg(long = "inspect", global = true)]
+    inspect: bool,
+
     /// Write a structured action log (verbose/debug mode) of every high-value action Workspan performs
     /// to a rotating file under the state dir. Also enabled by `BN_VERBOSE`/`BN_LOG` or `[log]`
     /// in config.toml. `--debug` is an alias.
@@ -251,6 +256,10 @@ fn main() {
         .try_get_matches_from(args)
         .and_then(|m| <Cli as clap::FromArgMatches>::from_arg_matches(&m))
         .unwrap_or_else(|e| e.exit());
+    if cli.inspect {
+        inspection::run(cli);
+        return;
+    }
     // Discovery skips side-effecting command startup: no config migration, action log,
     // catch-up jobs or timer reconciliation before its snapshot.
     if let Some(Command::Coord(CmdCoord::Discover { task })) = &cli.command {

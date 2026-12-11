@@ -4,6 +4,18 @@ use crate::*;
 use bn_core::cmds;
 use bn_core::resolver::JobScope;
 
+pub(crate) fn emit_inspected_timeline(read: bn_core::cmds::TimelineRead, json: bool) -> i32 {
+    match read.command(json).status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) => crate::fail_json(
+            json,
+            "inspect",
+            "inspection_unavailable",
+            &format!("timeline reader unavailable: {error}"),
+        ),
+    }
+}
+
 pub(crate) fn emit_cmd(
     cfg: &Config,
     name: Option<String>,

@@ -132,8 +132,13 @@ fn doc_name(task: &Task) -> Option<String> {
 /// `None` only when the task has neither a `doc:` nor an `id:` to derive one from. The returned
 /// path may not exist yet — [`ensure`] is what creates it.
 pub fn doc_path(cfg: &Config, task: &Task) -> Option<PathBuf> {
+    doc_name(task)?;
+    doc_path_in(cfg, task, &cfg.tasks_dir())
+}
+
+fn doc_path_in(cfg: &Config, task: &Task, tasks_dir: &std::path::Path) -> Option<PathBuf> {
     let name = doc_name(task)?;
-    let stable = cfg.tasks_dir().join("context").join(&name);
+    let stable = tasks_dir.join("context").join(&name);
     if stable.is_file() {
         return Some(stable);
     }
@@ -145,7 +150,18 @@ pub fn doc_path(cfg: &Config, task: &Task) -> Option<PathBuf> {
             }
         }
     }
-    Some(staging_path(cfg, &name))
+    Some(tasks_dir.join(name))
+}
+
+pub fn read_passive(cfg: &Config, task: &Task) -> std::io::Result<Option<TaskDoc>> {
+    let Some(path) = doc_path_in(cfg, task, &cfg.tasks_dir_passive()?) else {
+        return Ok(None);
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(TaskDoc { path, text })),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Read a task's context doc, if it has one on disk.

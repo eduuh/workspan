@@ -178,6 +178,70 @@ pub fn command(
     command
 }
 
+pub struct TimelineRead {
+    args: Vec<String>,
+}
+
+impl TimelineRead {
+    pub fn parse(args: &[String]) -> Option<Self> {
+        let [mode, uid, rest @ ..] = args else {
+            return None;
+        };
+        if cfg!(windows)
+            || mode != "--timeline"
+            || uid.trim().is_empty()
+            || uid.starts_with('-')
+            || uid.chars().count() > 256
+            || uid.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let mut rest = rest.iter();
+        let mut json = false;
+        let mut sources = std::collections::BTreeSet::new();
+        while let Some(arg) = rest.next() {
+            match arg.as_str() {
+                "--json" if !json => json = true,
+                "--source" => {
+                    let (node, root) = rest.next()?.split_once('=')?;
+                    if node.trim().is_empty()
+                        || node == "local"
+                        || node.starts_with('-')
+                        || node.chars().count() > 256
+                        || node.chars().any(char::is_control)
+                        || root.is_empty()
+                        || root.chars().any(char::is_control)
+                        || !sources.insert(node)
+                    {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        Some(Self {
+            args: args.to_vec(),
+        })
+    }
+
+    pub fn command(&self, json: bool) -> std::process::Command {
+        let mut command = std::process::Command::new("python3");
+        // Embed the audited reader: mutable installed copies and shadowing scripts are not trusted.
+        command.args([
+            "-I",
+            "-S",
+            "-B",
+            "-c",
+            include_str!("../../../config/cmds/runs.py"),
+        ]);
+        command.args(&self.args).stdin(std::process::Stdio::null());
+        if json && !self.args.iter().any(|arg| arg == "--json") {
+            command.arg("--json");
+        }
+        command
+    }
+}
+
 /// The PATH every process workspan spawns to run the user's own scripts gets.
 ///
 /// The leading entry is this executable's own directory, and it is load-bearing: on a stock install
