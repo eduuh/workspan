@@ -22,6 +22,53 @@
     ],
     "defaultMode": "bypassPermissions"
   },
+  "sandbox": {
+    "enabled": true,
+    "autoAllowBashIfSandboxed": true,
+    "excludedCommands": [
+      "tmux:*",
+      "workspan:*",
+      "ws:*",
+      "wt:*",
+      "git:*",
+      "gh:*",
+      "ssh:*",
+      "nvim:*",
+      "docker:*"
+    ],
+    "filesystem": {
+      "allowWrite": [
+        "~/projects",
+        "~/.cargo",
+        "~/.rustup",
+        "~/.cache",
+        "~/.npm",
+        "~/.local/state",
+        "~/.local/share",
+        "~/.bn"
+      ],
+      "denyRead": [
+        "~/.ssh",
+        "~/.config/gh",
+        "~/.gnupg",
+        "~/.aws",
+        "~/.config/op"
+      ]
+    },
+    "network": {
+      "allowedDomains": [
+        "github.com",
+        "*.github.com",
+        "*.githubusercontent.com",
+        "crates.io",
+        "*.crates.io",
+        "static.rust-lang.org",
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org"
+      ]
+    }
+  },
   "statusLine": {
     "type": "command",
     "command": "$HOME/.config/bn/repo/config/workflow/bin/claude-statusline.sh"
