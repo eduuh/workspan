@@ -220,7 +220,7 @@ fn own_session() -> Option<String> {
 
 /// Kill `ref`'s session (passed via `{-1}`), unless it's the one this picker is running in.
 pub(super) fn kill_from_line(r: &str) {
-    if r.is_empty() {
+    if r.is_empty() || r.starts_with("mesh:") {
         return;
     }
     let sess = ref_session(r);
