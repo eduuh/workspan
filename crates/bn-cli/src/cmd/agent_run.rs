@@ -760,29 +760,25 @@ mod tests {
     }
 
     #[test]
-    fn an_arg_without_an_equals_is_refused() {
-        let err = parse_args(&["date".to_string()]).unwrap_err();
-        assert!(err.contains("KEY=VALUE"), "{err}");
-    }
-
-    #[test]
-    fn an_arg_with_an_empty_key_is_refused() {
-        assert!(parse_args(&["=today".to_string()]).is_err());
-    }
-
-    #[test]
-    fn args_parse_into_the_template_map() {
-        let map = parse_args(&["date=2026-09-05".to_string()])
-            .unwrap()
-            .expect("map");
-        assert_eq!(map.get("date").and_then(Value::as_str), Some("2026-09-05"));
-    }
-
-    #[test]
-    fn no_args_is_none_not_an_empty_map() {
-        // An empty map and `None` are not the same to `render_checked`: a declared-but-optional
-        // argument resolves differently, so the distinction has to survive parsing.
-        assert!(parse_args(&[]).unwrap().is_none());
+    fn parse_args_turns_pairs_into_the_template_map() {
+        for (label, input, expected) in [
+            ("no equals", &["date"][..], Err("KEY=VALUE")),
+            ("empty key", &["=today"][..], Err("")),
+            ("key=value", &["date=2026-09-05"][..], Ok(Some("2026-09-05"))),
+            // An empty map and `None` are not the same to `render_checked`: a declared-but-optional
+            // argument resolves differently, so the distinction has to survive parsing.
+            ("no args", &[][..], Ok(None)),
+        ] {
+            let pairs: Vec<String> = input.iter().map(|s| s.to_string()).collect();
+            match (parse_args(&pairs), expected) {
+                (Err(err), Err(needle)) => assert!(err.contains(needle), "{label}: {err}"),
+                (Ok(map), Ok(want)) => {
+                    let got = map.map(|m| m.get("date").and_then(Value::as_str).map(String::from));
+                    assert_eq!(got, want.map(|v| Some(v.to_string())), "{label}");
+                }
+                (got, _) => panic!("{label}: unexpected {got:?}"),
+            }
+        }
     }
 
     #[test]
@@ -790,47 +786,36 @@ mod tests {
         let seed = compose_seed("Body.", &entry("scout", Source::Agent), "check the bump");
         assert!(seed.contains("## Your task"), "{seed}");
         assert!(seed.trim_end().ends_with("check the bump"), "{seed}");
-    }
 
-    #[test]
-    fn no_instruction_leaves_the_body_alone() {
-        let seed = compose_seed("Body.", &entry("scout", Source::Agent), "   ");
-        assert!(!seed.contains("## Your task"), "{seed}");
-        assert_eq!(seed.trim(), "Body.");
+        let blank = compose_seed("Body.", &entry("scout", Source::Agent), "   ");
+        assert!(!blank.contains("## Your task"), "blank instruction: {blank}");
+        assert_eq!(blank.trim(), "Body.", "blank instruction");
     }
 
     #[test]
     fn declared_skills_become_the_equipped_block() {
-        let mut e = entry("scout", Source::Agent);
-        e.skills = vec!["repo-reference".to_string()];
-        let seed = compose_seed("Body.", &e, "");
-        assert!(seed.contains("Equipped for this run"), "{seed}");
-        assert!(seed.contains("repo-reference"), "{seed}");
-    }
-
-    #[test]
-    fn an_entry_with_no_skills_adds_no_equipped_block() {
-        let seed = compose_seed("Body.", &entry("debug", Source::Skill), "");
-        assert!(!seed.contains("Equipped for this run"), "{seed}");
+        for (label, skills, equipped) in [
+            ("declared skill", vec!["repo-reference".to_string()], true),
+            ("no skills", Vec::new(), false),
+        ] {
+            let mut e = entry("scout", Source::Agent);
+            e.skills = skills;
+            let seed = compose_seed("Body.", &e, "");
+            assert_eq!(seed.contains("Equipped for this run"), equipped, "{label}: {seed}");
+            assert_eq!(seed.contains("repo-reference"), equipped, "{label}: {seed}");
+        }
     }
 
     #[test]
     fn a_worktree_skill_goes_through_the_dispatch_skill_envelope() {
-        let e = entry("debug", Source::Skill);
-        let (skill, seed) = worktree_route(&e, "composed body");
-        assert_eq!(skill, Some("debug"));
-        assert_eq!(seed, None, "a skill must not also override the seed");
-    }
-
-    #[test]
-    fn a_worktree_agent_hands_over_its_own_seed_and_no_skill() {
-        let e = entry("scout", Source::Agent);
-        let (skill, seed) = worktree_route(&e, "composed body");
-        assert_eq!(
-            skill, None,
-            "an agent must not be dispatched under a skill name"
-        );
-        assert_eq!(seed, Some("composed body"));
+        for (label, e, expected) in [
+            // A skill must not also override the seed.
+            ("skill", entry("debug", Source::Skill), (Some("debug"), None)),
+            // An agent must not be dispatched under a skill name.
+            ("agent", entry("scout", Source::Agent), (None, Some("composed body"))),
+        ] {
+            assert_eq!(worktree_route(&e, "composed body"), expected, "{label}");
+        }
     }
 
     #[test]
@@ -844,13 +829,6 @@ mod tests {
     }
 
     #[test]
-    fn a_row_carries_the_name_in_the_hidden_column() {
-        let all = vec![entry("debug", Source::Skill)];
-        let line = rows(&all, None)[0].line();
-        assert_eq!(line.split(TAB).nth(1), Some("debug"));
-    }
-
-    #[test]
     fn required_arguments_are_flagged_in_the_picker_row() {
         let mut e = entry("today-agent", Source::Agent);
         e.arguments = vec![ArgumentDef {
@@ -859,6 +837,8 @@ mod tests {
             required: true,
         }];
         let all = vec![e];
-        assert!(rows(&all, None)[0].display.contains("needs date"));
+        let row = &rows(&all, None)[0];
+        assert!(row.display.contains("needs date"));
+        assert_eq!(row.line().split(TAB).nth(1), Some("today-agent"));
     }
 }

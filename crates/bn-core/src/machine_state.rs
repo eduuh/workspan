@@ -246,13 +246,14 @@ mod tests {
         );
         assert_eq!(summary.added, 1);
         assert_eq!(summary.skipped, 0);
-    }
 
-    #[test]
-    fn a_line_the_destination_already_has_is_not_added_twice() {
         let shared = r#"{"ts":10,"kind":"a"}"#;
         let (merged, summary) = merge_lines(&lines(&[shared]), &lines(&[shared]));
-        assert_eq!(merged, lines(&[shared]));
+        assert_eq!(
+            merged,
+            lines(&[shared]),
+            "a line the destination already has is not added twice"
+        );
         assert_eq!(summary.added, 0);
         assert_eq!(summary.skipped, 1);
     }
@@ -348,14 +349,10 @@ mod tests {
             temp.path().join("Mac.lan"),
             "must resolve to the directory that exists, not a second one differing only in case"
         );
-    }
-
-    #[test]
-    fn an_unknown_host_resolves_to_its_literal_path() {
-        let temp = tempfile::tempdir().expect("tempdir");
         assert_eq!(
             resolve_machine_dir(temp.path(), "brand-new"),
-            temp.path().join("brand-new")
+            temp.path().join("brand-new"),
+            "an unknown host resolves to its literal path"
         );
     }
 

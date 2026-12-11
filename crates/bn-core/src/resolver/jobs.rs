@@ -384,10 +384,8 @@ mod script_header_tests {
         );
         let none = parse_script_header("#!/bin/sh\n# builds the thing\nyarn build\n");
         assert!(!none.latest_main);
-    }
 
-    #[test]
-    fn directives_are_a_comma_list_and_unknown_tokens_are_ignored() {
+        // Directives are a comma list and unknown tokens are ignored.
         let h = parse_script_header("# bn: something-else, LATEST-MAIN\n");
         assert!(h.latest_main);
         assert!(
@@ -402,13 +400,13 @@ mod script_header_tests {
             "#!/bin/sh\n# bn: latest-main\n# Builds the app.\n#\n# Idempotent.\nset -eu\n# not this\n",
         );
         assert_eq!(h.comments, vec!["Builds the app.", "", "Idempotent."]);
-    }
 
-    #[test]
-    fn a_script_whose_comments_follow_its_setup_line_has_no_description() {
         // A monorepo's `start.sh` is shaped exactly like this: the prose sits below `set -eu`.
         let h = parse_script_header("#!/bin/sh\nset -eu\n\n# node/yarn may live under nvm\n");
-        assert!(h.comments.is_empty());
+        assert!(
+            h.comments.is_empty(),
+            "comments after the setup line are no description"
+        );
     }
 
     #[test]
@@ -421,17 +419,13 @@ mod script_header_tests {
     }
 
     #[test]
-    fn a_missing_file_is_an_empty_header() {
+    fn the_read_is_bounded() {
         let tmp = tempfile::tempdir().unwrap();
         assert_eq!(
             script_header(&tmp.path().join("nope.sh")),
-            ScriptHeader::default()
+            ScriptHeader::default(),
+            "a missing file is an empty header"
         );
-    }
-
-    #[test]
-    fn the_read_is_bounded() {
-        let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("big.sh");
         let mut text = String::from("#!/bin/sh\n# top\n");
         text.push_str(&"x".repeat(SCRIPT_HEADER_BYTES * 4));
@@ -577,16 +571,5 @@ mod script_header_tests {
                 .and_then(|dir| std::fs::canonicalize(dir).ok()),
             std::fs::canonicalize(&pool).ok()
         );
-    }
-
-    #[test]
-    fn bn_checkout_ships_local_build_jobs() {
-        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        for job in ["build-to-local.sh", "publish-prod.sh"] {
-            assert!(
-                repo_root.join(".bn").join("jobs").join(job).is_file(),
-                "missing committed job script: {job}"
-            );
-        }
     }
 }

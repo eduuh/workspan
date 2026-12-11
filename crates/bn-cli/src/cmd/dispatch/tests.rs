@@ -158,21 +158,16 @@ fn ship_solo_seed_uses_the_solo_stance_even_under_yolo() {
 
 #[test]
 fn explicit_skill_ship_seed_is_interactive_by_default() {
-    let s = seed(false, false, false, "build-from-plan");
-    assert!(s.contains("propose a concrete plan"));
-    assert!(!s.contains("unattended worktree"));
-    assert!(s.contains("--- WORKFLOW: build-from-plan ---"));
-    assert!(s.contains("CONCURRENCY DISCIPLINE"));
-    // Exactly one completion protocol and one reflect hook.
-    assert_eq!(s.matches("finish.sh agent").count(), 1);
-    assert_eq!(s.matches("workspan reflect \"skill:").count(), 1);
-}
-
-#[test]
-fn yolo_seed_carries_the_unattended_stance() {
-    let s = seed(true, false, false, "build-from-plan");
-    assert!(s.contains("unattended worktree"));
-    assert!(!s.contains("propose a concrete plan"));
+    for (label, yolo, interactive) in [("default", false, true), ("yolo", true, false)] {
+        let s = seed(yolo, false, false, "build-from-plan");
+        assert_eq!(s.contains("propose a concrete plan"), interactive, "{label}");
+        assert_eq!(s.contains("unattended worktree"), !interactive, "{label}");
+        assert!(s.contains("--- WORKFLOW: build-from-plan ---"), "{label}");
+        assert!(s.contains("CONCURRENCY DISCIPLINE"), "{label}");
+        // Exactly one completion protocol and one reflect hook.
+        assert_eq!(s.matches("finish.sh agent").count(), 1, "{label}");
+        assert_eq!(s.matches("workspan reflect \"skill:").count(), 1, "{label}");
+    }
 }
 
 #[test]
@@ -190,6 +185,10 @@ fn verify_gate_renders_once_and_never_for_self_gating_workflows() {
 
 #[test]
 fn plan_gate_suppresses_bootstrap_verification_and_completion() {
+    let ungated = seed(true, false, false, "build-from-plan");
+    assert!(ungated.contains("Markdown execution contract"), "ungated");
+    assert!(ungated.contains("workspan plan init"), "ungated");
+
     let s = seed(true, true, true, "build-from-plan");
     // The bootstrap ("Markdown execution contract" is its sentinel phrase) must vanish: the
     // gate owns the plan file, and the two instructions contradicted each other pre-fix.
@@ -204,13 +203,6 @@ fn plan_gate_suppresses_bootstrap_verification_and_completion() {
     // And the approved branch promotes the reviewed draft to the active plan.
     assert!(full.contains("workspan plan promote sid-1"));
     assert!(full.contains("--plan-file plans/agents/sid-1.md"));
-}
-
-#[test]
-fn ungated_plan_work_seed_keeps_the_bootstrap() {
-    let s = seed(true, false, false, "build-from-plan");
-    assert!(s.contains("Markdown execution contract"));
-    assert!(s.contains("workspan plan init"));
 }
 
 #[test]

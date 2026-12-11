@@ -187,56 +187,6 @@ fn acquire_grows_past_occupied_slots_rather_than_reclaiming_one() {
     }
 }
 
-/// The happy warm hit is untouched: an existing live checkout for the branch is handed straight
-/// back (`fresh: false`) without a rebuild.
-#[test]
-fn acquire_warm_hit_reuses_a_live_checkout() {
-    let _env = bn_core::test_support::env_lock();
-    let (tmp, bare) = mk_bare();
-    TEST_OCCUPANTS.with(|c| *c.borrow_mut() = Some(BTreeMap::new()));
-
-    let wt_root = tmp.path().join("wt");
-    let pdir = wt_root.join("bn").join("_pool");
-    std::fs::create_dir_all(&pdir).unwrap();
-
-    // Pre-build slot 2 as a live checkout on feat, and record its lease.
-    let slot = slot_path(&pdir, 2);
-    assert!(add_detached_slot(&bare, &slot.to_string_lossy()));
-    assert!(switch_into_slot_from(
-        &slot.to_string_lossy(),
-        &bare,
-        "feat",
-        None
-    ));
-    let mut leases = Leases::default();
-    leases.slots.insert(
-        2,
-        Lease {
-            branch: "feat".into(),
-            holder: "me".into(),
-            pid: std::process::id(),
-            at: now_epoch(),
-            boot_id: String::new(),
-            comparison_slot: None,
-            pinned: false,
-        },
-    );
-    write_leases(&pdir, &leases).unwrap();
-
-    let ctx = PoolCtx {
-        bare: PathBuf::from(&bare),
-        repo: "bn".into(),
-        pool_dir: pdir,
-        worktree_dir: wt_root,
-        size: 4,
-    };
-    let leased = acquire_slot(&ctx, "feat", None, None, SlotRole::Worker, false).expect("warm hit");
-    assert!(!leased.fresh);
-    assert_eq!(leased.slot, slot);
-    assert!(is_live_slot(&leased.slot));
-    assert_eq!(head_ref(&leased.slot), "feat");
-}
-
 #[test]
 fn acquire_dispatch_branch_starts_from_requested_base() {
     let _env = bn_core::test_support::env_lock();

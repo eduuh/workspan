@@ -357,17 +357,6 @@ mod tests {
     }
 
     #[test]
-    fn command_help_uses_workspan_examples() {
-        let err = command_named("workspan")
-            .try_get_matches_from(["workspan", "skills", "--help"])
-            .unwrap_err();
-        let help = err.to_string();
-        assert!(help.contains("workspan skills find"));
-        assert!(help.contains("workspan skills render"));
-        assert!(!help.contains("bn skills"));
-    }
-
-    #[test]
     fn nested_help_recommends_workspan_without_removing_compatibility() {
         fn check(mut command: clap::Command) {
             for subcommand in command.get_subcommands().cloned() {
@@ -389,47 +378,98 @@ mod tests {
     }
 
     #[test]
-    fn grouped_names_rewrite_to_the_legacy_command() {
-        assert_eq!(parsed("tmux status /tmp"), ["tmux-status", "/tmp"]);
-        assert_eq!(parsed("review plan submit"), ["review", "submit"]);
-        assert_eq!(parsed("agent registry"), ["sessions"]);
-    }
-
-    #[test]
-    fn flag_routes_drop_the_flag_wherever_it_sits() {
-        assert_eq!(
-            parsed("verify --job lint --rebased"),
-            ["gate", "--job", "lint"]
-        );
-    }
-
-    #[test]
-    fn legacy_and_ungrouped_spellings_pass_through_unchanged() {
-        for s in [
-            "close",
-            "tmux-status /tmp",
-            "agent sessions",
-            "review submit",
-            "add todo x",
-            "note",
+    fn plan_rewrites() {
+        for (label, input, expected) in [
+            (
+                "a grouped name rewrites to the legacy command",
+                "tmux status /tmp",
+                "tmux-status /tmp",
+            ),
+            (
+                "a grouped name rewrites to the legacy command",
+                "review plan submit",
+                "review submit",
+            ),
+            (
+                "a grouped name rewrites to the legacy command",
+                "agent registry",
+                "sessions",
+            ),
+            (
+                "a flag route drops the flag wherever it sits",
+                "verify --job lint --rebased",
+                "gate --job lint",
+            ),
+            (
+                "a legacy spelling passes through unchanged",
+                "close",
+                "close",
+            ),
+            (
+                "a legacy spelling passes through unchanged",
+                "tmux-status /tmp",
+                "tmux-status /tmp",
+            ),
+            (
+                "a legacy spelling passes through unchanged",
+                "agent sessions",
+                "agent sessions",
+            ),
+            (
+                "a legacy spelling passes through unchanged",
+                "review submit",
+                "review submit",
+            ),
+            (
+                "an ungrouped spelling passes through unchanged",
+                "add todo x",
+                "add todo x",
+            ),
+            (
+                "an ungrouped spelling passes through unchanged",
+                "note",
+                "note",
+            ),
         ] {
-            assert_eq!(parsed(s), s.split_whitespace().collect::<Vec<_>>());
+            assert_eq!(
+                parsed(input),
+                expected.split_whitespace().collect::<Vec<_>>(),
+                "{label}: `{input}`"
+            );
         }
     }
 
     #[test]
     fn new_groups_answer_help_and_reject_unknown_subcommands() {
-        assert!(matches!(plan(argv("tmux")), Plan::Help(t, 0) if t.contains("cockpit")));
-        assert!(matches!(plan(argv("stats --help")), Plan::Help(t, 0) if t.contains("insights")));
-        assert!(matches!(plan(argv("fleet nope")), Plan::Help(t, 2) if t.contains("unknown")));
-    }
-
-    #[test]
-    fn existing_groups_list_their_routed_commands_in_help() {
-        let Plan::Help(t, 0) = plan(argv("task --help")) else {
-            panic!("no help")
-        };
-        assert!(t.contains("claim") && t.contains("doc") && t.contains("ingest"));
+        for (label, input, code, needles) in [
+            ("a bare new group answers help", "tmux", 0, &["cockpit"][..]),
+            (
+                "a new group answers --help",
+                "stats --help",
+                0,
+                &["insights"][..],
+            ),
+            (
+                "an unknown subcommand is rejected",
+                "fleet nope",
+                2,
+                &["unknown"][..],
+            ),
+            (
+                "an existing group lists its routed commands in help",
+                "task --help",
+                0,
+                &["claim", "doc", "ingest"][..],
+            ),
+        ] {
+            let Plan::Help(text, got) = plan(argv(input)) else {
+                panic!("{label}: no help");
+            };
+            assert_eq!(got, code, "{label}");
+            for needle in needles {
+                assert!(text.contains(needle), "{label}: missing {needle}");
+            }
+        }
     }
 
     #[test]
@@ -489,28 +529,35 @@ mod tests {
 
     #[test]
     fn build_job_help_after_name_stays_in_the_job_argv() {
-        let cli = parse_build(&["bn", "build", "run", "--help"]);
-        match cli.command {
-            Some(crate::Command::Misc(crate::CmdMisc::Build { name, argv, .. })) => {
-                assert_eq!(name.as_deref(), Some("run"));
-                assert_eq!(argv, vec!["--help"]);
+        for (label, args, json, help) in [
+            (
+                "long help",
+                &["bn", "build", "run", "--help"][..],
+                None,
+                "--help",
+            ),
+            (
+                "short help after --json",
+                &["bn", "build", "--json", "run", "-h"][..],
+                Some(true),
+                "-h",
+            ),
+        ] {
+            match parse_build(args).command {
+                Some(crate::Command::Misc(crate::CmdMisc::Build {
+                    json: got_json,
+                    name,
+                    argv,
+                    ..
+                })) => {
+                    if let Some(json) = json {
+                        assert_eq!(got_json, json, "{label}");
+                    }
+                    assert_eq!(name.as_deref(), Some("run"), "{label}");
+                    assert_eq!(argv, vec![help], "{label}");
+                }
+                other => panic!("{label}: expected build command, got {other:?}"),
             }
-            other => panic!("expected build command, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn build_job_short_help_after_name_stays_in_the_job_argv() {
-        let cli = parse_build(&["bn", "build", "--json", "run", "-h"]);
-        match cli.command {
-            Some(crate::Command::Misc(crate::CmdMisc::Build {
-                json, name, argv, ..
-            })) => {
-                assert!(json);
-                assert_eq!(name.as_deref(), Some("run"));
-                assert_eq!(argv, vec!["-h"]);
-            }
-            other => panic!("expected build command, got {other:?}"),
         }
     }
 

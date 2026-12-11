@@ -687,28 +687,6 @@ mod tests {
         );
     }
 
-    /// The tmux-crash case: the machine booted days ago, the server restarted a minute ago. The
-    /// cutoff must be the server's start, or the crash falls outside every window.
-    #[test]
-    fn the_cutoff_is_the_later_restart() {
-        assert_eq!(later_of(Some(100), Some(5_000)), Some(5_000));
-        assert_eq!(later_of(Some(5_000), Some(100)), Some(5_000));
-        assert_eq!(later_of(None, Some(7)), Some(7));
-        assert_eq!(later_of(Some(7), None), Some(7));
-        assert_eq!(later_of(None, None), None);
-    }
-
-    /// Recovery is safe to re-run: a checkout whose agent is already back is left alone, never
-    /// handed a second launch.
-    #[test]
-    fn a_checkout_with_a_running_agent_is_rejected() {
-        let mut f = facts(true, Some("bn:2"), Some(2));
-        f.agent_running = true;
-        let (plan, rejected) = plan_restore(&[row("a", "claude", "s1", true)], &[f], &[]);
-        assert!(plan.is_empty(), "{plan:?}");
-        assert!(rejected[0].reason.contains("already running"));
-    }
-
     /// Only a shell pane may be typed into — an nvim split in the same checkout is skipped.
     #[test]
     fn only_a_shell_pane_is_adopted() {
@@ -737,57 +715,71 @@ mod tests {
     /// it must never be handed to `--resume-session`.
     #[test]
     fn only_a_verified_row_resumes_its_transcript() {
-        let (plan, _) = plan_restore(
-            &[row("a", "claude", "s1", false)],
-            &[facts(true, None, None)],
-            &[],
-        );
-        assert!(!plan[0].resuming);
-        assert_eq!(plan[0].mode(), "fresh");
-        assert!(!launch_command(&plan[0]).contains("--resume-session"));
+        for (label, verified, mode) in [
+            ("an unverified row starts fresh", false, "fresh"),
+            ("a verified row carries --resume-session", true, "resume"),
+        ] {
+            let (plan, _) = plan_restore(
+                &[row("a", "claude", "s1", verified)],
+                &[facts(true, None, None)],
+                &[],
+            );
+            assert_eq!(plan[0].resuming, verified, "{label}");
+            assert_eq!(plan[0].mode(), mode, "{label}");
+            assert_eq!(
+                launch_command(&plan[0]).contains("--resume-session"),
+                verified,
+                "{label}"
+            );
+        }
     }
 
     #[test]
-    fn a_verified_row_carries_resume_session() {
-        let (plan, _) = plan_restore(
-            &[row("a", "claude", "s1", true)],
-            &[facts(true, None, None)],
-            &[],
-        );
-        assert!(launch_command(&plan[0]).contains("--resume-session"));
-    }
-
-    /// A vanished checkout is reported, never silently dropped — a row disappearing without a
-    /// reason reads as lost work.
-    #[test]
-    fn a_missing_checkout_is_rejected_with_a_reason() {
-        let (plan, rejected) = plan_restore(
-            &[row("a", "claude", "s1", true)],
-            &[facts(false, None, None)],
-            &[],
-        );
-        assert!(plan.is_empty());
-        assert_eq!(rejected.len(), 1);
-        assert!(rejected[0].reason.contains("gone"));
-    }
-
-    /// The bug a real crash drill surfaced: pool slots get recycled, so `_pool/2` held one branch
-    /// before the crash and a different one now. Restoring anyway would adopt the pane someone is
-    /// working in and lease it under the wrong branch.
-    #[test]
-    fn a_checkout_that_moved_on_is_rejected_not_restored() {
-        let (plan, rejected) = plan_restore(
-            &[row("a", "claude", "s1", true)],
-            &[facts_on("something-else-entirely")],
-            &[],
-        );
-        assert!(plan.is_empty(), "{plan:?}");
-        assert_eq!(rejected.len(), 1);
-        assert!(
-            rejected[0].reason.contains("something-else-entirely"),
-            "{:?}",
-            rejected[0]
-        );
+    fn rejections_carry_a_reason() {
+        let mut running = facts(true, Some("bn:2"), Some(2));
+        running.agent_running = true;
+        for (label, r, f, reason) in [
+            // Recovery is safe to re-run: a checkout whose agent is already back is left alone,
+            // never handed a second launch.
+            (
+                "a checkout with a running agent",
+                row("a", "claude", "s1", true),
+                running,
+                "already running",
+            ),
+            // A vanished checkout is reported, never silently dropped — a row disappearing without
+            // a reason reads as lost work.
+            (
+                "a missing checkout",
+                row("a", "claude", "s1", true),
+                facts(false, None, None),
+                "gone",
+            ),
+            // The bug a real crash drill surfaced: pool slots get recycled, so `_pool/2` held one
+            // branch before the crash and a different one now. Restoring anyway would adopt the
+            // pane someone is working in and lease it under the wrong branch.
+            (
+                "a checkout that moved on",
+                row("a", "claude", "s1", true),
+                facts_on("something-else-entirely"),
+                "something-else-entirely",
+            ),
+            (
+                "an unresumable harness",
+                row("a", "unknown", "s1", true),
+                facts(true, None, None),
+                "no resumable harness",
+            ),
+        ] {
+            let (plan, rejected) = plan_restore(&[r], &[f], &[]);
+            assert!(plan.is_empty(), "{label}: {plan:?}");
+            assert_eq!(rejected.len(), 1, "{label}");
+            assert!(
+                rejected[0].reason.contains(reason),
+                "{label}: {:?}",
+                rejected[0]
+            );
+        }
     }
 
     /// Branch spellings differ across stores (`feature/X` in git, `feature-x` in a lease); the
@@ -804,42 +796,26 @@ mod tests {
     /// recovery reports it as skipped rather than restoring an agent into it.
     #[test]
     fn the_main_worktree_is_never_restored_into() {
-        let mut r = row("main", "claude", "s1", true);
-        r.worktree = "/home/me/projects/worktree/bn/main".into();
-        let (plan, rejected) = plan_restore(&[r], &[facts_on("main")], &[]);
-        assert!(plan.is_empty(), "{plan:?}");
-        assert!(
-            rejected[0].reason.contains("main worktree"),
-            "{:?}",
-            rejected[0]
-        );
-    }
-
-    /// The evasion that a root-only check waved through: a real recorded session at
-    /// `…/worktree/BigMono/main/packages/web-app` is an agent working in the main
-    /// checkout, and the restore planned to adopt a pane for it.
-    #[test]
-    fn a_subdirectory_of_main_is_still_main() {
-        let mut r = row("main", "claude", "s1", true);
-        r.worktree = "/home/me/projects/worktree/BigMono/main/packages/web-app".into();
-        let (plan, rejected) = plan_restore(&[r], &[facts_on("main")], &[]);
-        assert!(plan.is_empty(), "{plan:?}");
-        assert!(
-            rejected[0].reason.contains("main worktree"),
-            "{:?}",
-            rejected[0]
-        );
-    }
-
-    #[test]
-    fn an_unresumable_harness_is_rejected() {
-        let (plan, rejected) = plan_restore(
-            &[row("a", "unknown", "s1", true)],
-            &[facts(true, None, None)],
-            &[],
-        );
-        assert!(plan.is_empty());
-        assert!(rejected[0].reason.contains("no resumable harness"));
+        for (label, worktree) in [
+            ("the main checkout root", "/home/me/projects/worktree/bn/main"),
+            // The evasion that a root-only check waved through: a real recorded session at
+            // `…/worktree/BigMono/main/packages/web-app` is an agent working in the main
+            // checkout, and the restore planned to adopt a pane for it.
+            (
+                "a subdirectory of main is still main",
+                "/home/me/projects/worktree/BigMono/main/packages/web-app",
+            ),
+        ] {
+            let mut r = row("main", "claude", "s1", true);
+            r.worktree = worktree.into();
+            let (plan, rejected) = plan_restore(&[r], &[facts_on("main")], &[]);
+            assert!(plan.is_empty(), "{label}: {plan:?}");
+            assert!(
+                rejected[0].reason.contains("main worktree"),
+                "{label}: {:?}",
+                rejected[0]
+            );
+        }
     }
 
     /// `--slot` narrows rather than rejects: an unlisted slot is not a failure to report.

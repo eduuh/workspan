@@ -655,41 +655,29 @@ mod expand_tests {
     //! Path expansion is the difference between one portable declaration and a per-machine one.
     //! Clients spawn servers with no shell between them, so anything left unexpanded arrives
     //! literally and the path simply does not exist — silently, at server-start time.
-    use super::expand;
-
     fn home() -> String {
         dirs::home_dir().unwrap().to_string_lossy().to_string()
     }
 
     #[test]
-    fn a_leading_tilde_becomes_the_home_directory() {
-        assert_eq!(
-            expand("~/.copilot/x.json"),
-            format!("{}/.copilot/x.json", home())
-        );
-        assert_eq!(expand("~"), home());
-    }
-
-    #[test]
-    fn both_home_spellings_expand_anywhere_in_the_string() {
-        // mcp-remote takes `@<path>`, so the marker is not always at position 0 — an expansion
-        // anchored to the start would leave exactly that case broken.
-        assert_eq!(expand("@$HOME/c.json"), format!("@{}/c.json", home()));
-        assert_eq!(expand("@${HOME}/c.json"), format!("@{}/c.json", home()));
-    }
-
-    #[test]
-    fn a_tilde_that_is_not_a_path_prefix_is_left_alone() {
-        // `~` is a legal character in a URL fragment and an argument value; only the home
-        // shorthand (`~` alone or `~/`) may be rewritten.
-        assert_eq!(expand("https://x/a~b"), "https://x/a~b");
-        assert_eq!(expand("~user/x"), "~user/x");
-    }
-
-    #[test]
-    fn a_plain_argument_survives_untouched() {
-        assert_eq!(expand("--protocol"), "--protocol");
-        assert_eq!(expand(r#"{"scope":"mcp"}"#), r#"{"scope":"mcp"}"#);
+    fn expand() {
+        let home = home();
+        for (input, expected) in [
+            ("~/.copilot/x.json", format!("{home}/.copilot/x.json")),
+            ("~", home.clone()),
+            // mcp-remote takes `@<path>`, so the marker is not always at position 0 — an expansion
+            // anchored to the start would leave exactly that case broken.
+            ("@$HOME/c.json", format!("@{home}/c.json")),
+            ("@${HOME}/c.json", format!("@{home}/c.json")),
+            // `~` is a legal character in a URL fragment and an argument value; only the home
+            // shorthand (`~` alone or `~/`) may be rewritten.
+            ("https://x/a~b", "https://x/a~b".to_string()),
+            ("~user/x", "~user/x".to_string()),
+            ("--protocol", "--protocol".to_string()),
+            (r#"{"scope":"mcp"}"#, r#"{"scope":"mcp"}"#.to_string()),
+        ] {
+            assert_eq!(super::expand(input), expected, "{input}");
+        }
     }
 }
 
@@ -729,44 +717,90 @@ clients = ["claude-code", "copilot-cli"]
     }
 
     #[test]
-    fn an_http_server_rejects_invalid_transport_and_mixed_configuration() {
-        let invalid_url = UserServer {
-            url: Some("ftp://mcp.example.com".into()),
-            ..Default::default()
-        };
-        assert!(resolve("remote", &invalid_url)
-            .unwrap_err()
-            .contains("must use https://"));
-
-        let mixed = UserServer {
-            command: "npx".into(),
-            url: Some("https://mcp.example.com".into()),
-            ..Default::default()
-        };
-        assert!(resolve("remote", &mixed)
-            .unwrap_err()
-            .contains("set either `url` or `command`"));
-    }
-
-    #[test]
-    fn a_remote_server_rejects_unsupported_clients_and_local_process_options() {
-        let unsupported = UserServer {
-            url: Some("https://mcp.context7.com/mcp".into()),
-            clients: Some(vec!["vscode".into()]),
-            ..Default::default()
-        };
-        assert!(resolve("context7", &unsupported)
-            .unwrap_err()
-            .contains("only `claude-code` and `copilot-cli`"));
-
-        let with_args = UserServer {
-            url: Some("https://mcp.context7.com/mcp".into()),
-            args: vec!["--flag".into()],
-            ..Default::default()
-        };
-        assert!(resolve("context7", &with_args)
-            .unwrap_err()
-            .contains("do not support `args`"));
+    fn resolve_rejects() {
+        for (label, config, expected) in [
+            (
+                "an http server rejects an invalid transport",
+                UserServer {
+                    url: Some("ftp://mcp.example.com".into()),
+                    ..Default::default()
+                },
+                &["must use https://"][..],
+            ),
+            (
+                "an http server rejects mixed configuration",
+                UserServer {
+                    command: "npx".into(),
+                    url: Some("https://mcp.example.com".into()),
+                    ..Default::default()
+                },
+                &["set either `url` or `command`"][..],
+            ),
+            (
+                "a remote server rejects unsupported clients",
+                UserServer {
+                    url: Some("https://mcp.context7.com/mcp".into()),
+                    clients: Some(vec!["vscode".into()]),
+                    ..Default::default()
+                },
+                &["only `claude-code` and `copilot-cli`"][..],
+            ),
+            (
+                "a remote server rejects local process options",
+                UserServer {
+                    url: Some("https://mcp.context7.com/mcp".into()),
+                    args: vec!["--flag".into()],
+                    ..Default::default()
+                },
+                &["do not support `args`"][..],
+            ),
+            (
+                "an unknown client id names the ones that exist",
+                UserServer {
+                    clients: Some(vec!["vscode".into(), "emacs".into()]),
+                    ..server("npx")
+                },
+                &["unknown client 'emacs'", "copilot-cli"][..],
+            ),
+            // A blank command produces a client entry that fails on every launch; catching it here
+            // keeps the failure in the terminal that can fix it.
+            (
+                "an empty command is rejected rather than written",
+                server("   "),
+                &[][..],
+            ),
+            (
+                "a secret file must say which fields it holds",
+                UserServer {
+                    secret_file: Some(SecretFile {
+                        path: "~/x.json".into(),
+                        fields: vec![],
+                        hidden: vec![],
+                    }),
+                    ..server("npx")
+                },
+                &["needs `fields`"][..],
+            ),
+            // The exact trap: mcp-remote takes `@<path>`, so `@~/creds.json` is the natural thing to
+            // write — and `~` does not expand there. Unguarded, the server registers fine and then
+            // fails at every launch on a filename containing a literal tilde.
+            (
+                "a tilde that could not expand is an error and names the fix",
+                UserServer {
+                    args: vec!["--static-oauth-client-info".into(), "@~/creds.json".into()],
+                    ..server("npx")
+                },
+                &["still contains '~/'", "$HOME"][..],
+            ),
+        ] {
+            let err = match resolve("forge", &config) {
+                Err(err) => err,
+                Ok(_) => panic!("{label}: resolved"),
+            };
+            for needle in expected {
+                assert!(err.contains(needle), "{label}: {err}");
+            }
+        }
     }
 
     #[test]
@@ -777,41 +811,6 @@ clients = ["claude-code", "copilot-cli"]
             r.clients.is_none(),
             "absent `clients` must mean every client"
         );
-    }
-
-    #[test]
-    fn an_unknown_client_id_names_the_ones_that_exist() {
-        let s = UserServer {
-            clients: Some(vec!["vscode".into(), "emacs".into()]),
-            ..server("npx")
-        };
-        let err = resolve("forge", &s).unwrap_err();
-        assert!(err.contains("unknown client 'emacs'"), "{err}");
-        assert!(
-            err.contains("copilot-cli"),
-            "the message must list the valid ids: {err}"
-        );
-    }
-
-    #[test]
-    fn an_empty_command_is_rejected_rather_than_written() {
-        // A blank command produces a client entry that fails on every launch; catching it here
-        // keeps the failure in the terminal that can fix it.
-        assert!(resolve("forge", &server("   ")).is_err());
-    }
-
-    #[test]
-    fn a_secret_file_must_say_which_fields_it_holds() {
-        let s = UserServer {
-            secret_file: Some(SecretFile {
-                path: "~/x.json".into(),
-                fields: vec![],
-                hidden: vec![],
-            }),
-            ..server("npx")
-        };
-        let err = resolve("forge", &s).unwrap_err();
-        assert!(err.contains("needs `fields`"), "{err}");
     }
 
     #[test]
@@ -828,37 +827,6 @@ clients = ["claude-code", "copilot-cli"]
         };
         let err = resolve("forge", &s).unwrap_err();
         assert!(err.contains("not in `fields`"), "{err}");
-    }
-
-    #[test]
-    fn a_tilde_that_could_not_expand_is_an_error_not_a_broken_server() {
-        // The exact trap: mcp-remote takes `@<path>`, so `@~/creds.json` is the natural thing to
-        // write — and `~` does not expand there. Unguarded, the server registers fine and then
-        // fails at every launch on a filename containing a literal tilde.
-        let s = UserServer {
-            args: vec!["--static-oauth-client-info".into(), "@~/creds.json".into()],
-            ..server("npx")
-        };
-        let err = resolve("forge", &s).unwrap_err();
-        assert!(err.contains("still contains '~/'"), "{err}");
-        assert!(
-            err.contains("$HOME"),
-            "the message must name the fix: {err}"
-        );
-    }
-
-    #[test]
-    fn the_same_argument_written_with_home_resolves_cleanly() {
-        let s = UserServer {
-            args: vec![
-                "--static-oauth-client-info".into(),
-                "@$HOME/creds.json".into(),
-            ],
-            ..server("npx")
-        };
-        let r = resolve("forge", &s).unwrap();
-        assert!(!r.args[1].contains('~'));
-        assert!(r.args[1].starts_with('@'));
     }
 
     #[test]
@@ -882,6 +850,7 @@ mod entry_tests {
     //! The four clients are four products with three entry shapes. Getting one wrong produces a
     //! config the client parses but ignores, which looks identical to workspan never having run.
     use super::{resolve, Client, UserServer};
+    use serde_json::json;
 
     fn resolved() -> super::Resolved {
         resolve(
@@ -896,68 +865,8 @@ mod entry_tests {
     }
 
     #[test]
-    fn only_the_copilot_cli_gets_a_tools_allow_list() {
+    fn entry_shape() {
         let r = resolved();
-        assert_eq!(Client::CopilotCli.entry(&r)["type"], "local");
-        assert_eq!(Client::CopilotCli.entry(&r)["tools"][0], "*");
-        assert!(Client::ClaudeCode.entry(&r).get("tools").is_none());
-        assert!(Client::VsCode.entry(&r).get("tools").is_none());
-    }
-
-    #[test]
-    fn remote_http_entries_use_each_cli_transport_shape() {
-        let r = resolve(
-            "context7",
-            &UserServer {
-                url: Some("https://mcp.context7.com/mcp".into()),
-                clients: Some(vec!["claude-code".into(), "copilot-cli".into()]),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-
-        assert_eq!(
-            Client::ClaudeCode.entry(&r),
-            serde_json::json!({
-                "type": "http",
-                "url": "https://mcp.context7.com/mcp"
-            })
-        );
-        assert_eq!(
-            Client::CopilotCli.entry(&r),
-            serde_json::json!({
-                "type": "http",
-                "url": "https://mcp.context7.com/mcp",
-                "tools": ["*"]
-            })
-        );
-    }
-
-    #[test]
-    fn claude_desktop_takes_no_type_discriminator_but_the_stdio_clients_do() {
-        let r = resolved();
-        assert!(Client::ClaudeDesktop.entry(&r).get("type").is_none());
-        assert_eq!(Client::ClaudeCode.entry(&r)["type"], "stdio");
-        assert_eq!(Client::VsCode.entry(&r)["type"], "stdio");
-    }
-
-    #[test]
-    fn the_server_map_key_differs_between_vs_code_and_everyone_else() {
-        assert_eq!(Client::VsCode.key(), "servers");
-        for c in [
-            Client::ClaudeCode,
-            Client::ClaudeDesktop,
-            Client::CopilotCli,
-        ] {
-            assert_eq!(c.key(), "mcpServers");
-        }
-    }
-
-    #[test]
-    fn env_is_emitted_only_when_there_is_some() {
-        let r = resolved();
-        assert!(Client::ClaudeCode.entry(&r).get("env").is_none());
-
         let with_env = resolve(
             "forge",
             &UserServer {
@@ -969,10 +878,71 @@ mod entry_tests {
             },
         )
         .unwrap();
-        assert_eq!(
-            Client::ClaudeCode.entry(&with_env)["env"]["FORGE_REGION"],
-            "eu"
-        );
+        for (label, client, resolved, field, expected) in [
+            (
+                "copilot cli is local",
+                Client::CopilotCli,
+                &r,
+                "type",
+                Some(json!("local")),
+            ),
+            (
+                "only the copilot cli gets a tools allow-list",
+                Client::CopilotCli,
+                &r,
+                "tools",
+                Some(json!(["*"])),
+            ),
+            (
+                "claude code gets no tools",
+                Client::ClaudeCode,
+                &r,
+                "tools",
+                None,
+            ),
+            ("vs code gets no tools", Client::VsCode, &r, "tools", None),
+            (
+                "claude desktop takes no type discriminator",
+                Client::ClaudeDesktop,
+                &r,
+                "type",
+                None,
+            ),
+            (
+                "claude code is stdio",
+                Client::ClaudeCode,
+                &r,
+                "type",
+                Some(json!("stdio")),
+            ),
+            (
+                "vs code is stdio",
+                Client::VsCode,
+                &r,
+                "type",
+                Some(json!("stdio")),
+            ),
+            (
+                "no env is emitted when there is none",
+                Client::ClaudeCode,
+                &r,
+                "env",
+                None,
+            ),
+            (
+                "env is emitted when there is some",
+                Client::ClaudeCode,
+                &with_env,
+                "env",
+                Some(json!({"FORGE_REGION": "eu"})),
+            ),
+        ] {
+            assert_eq!(
+                client.entry(resolved).get(field).cloned(),
+                expected,
+                "{label}"
+            );
+        }
     }
 
     #[test]

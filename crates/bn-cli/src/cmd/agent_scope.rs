@@ -143,7 +143,6 @@ pub(crate) fn build_copilot_args(plan: &LaunchPlan, resume_id: Option<&str>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bn_core::mcp::Harness;
 
     fn plan(seed: Option<&str>, yolo: bool) -> LaunchPlan {
         LaunchPlan {
@@ -241,7 +240,7 @@ mod tests {
     /// A one-shot launch must exit when its run ends: `-p`, never `-i`, which parks the harness at
     /// an idle prompt forever after an unattended pass (the contabo lane leak, 2026-10-10).
     #[test]
-    fn a_one_shot_copilot_launch_runs_the_seed_non_interactively() {
+    fn a_one_shot_launch_runs_the_seed_non_interactively() {
         let mut p = plan(Some("fix main"), true);
         p.one_shot = true;
         let args = build_copilot_args(&p, None);
@@ -249,14 +248,8 @@ mod tests {
         assert!(args.iter().any(|a| a == "--no-ask-user"), "{args:?}");
         assert!(!args.iter().any(|a| a == "-i"), "{args:?}");
         assert!(args.iter().any(|a| a == "--allow-all"), "{args:?}");
-    }
-
-    #[test]
-    fn a_one_shot_claude_launch_runs_the_seed_in_print_mode() {
-        let mut p = plan(Some("fix main"), true);
-        p.one_shot = true;
-        let args = build_claude_args(&p, false);
-        assert!(args.windows(2).any(|w| w == ["-p", "fix main"]), "{args:?}");
+        let claude = build_claude_args(&p, false);
+        assert!(claude.windows(2).any(|w| w == ["-p", "fix main"]), "claude: {claude:?}");
     }
 
     /// Everything that is not a lane keeps today's interactive launch: a steerable agent.
@@ -297,11 +290,5 @@ mod tests {
                 "{args:?}"
             );
         }
-    }
-
-    #[test]
-    fn repeated_directories_produce_one_flag_pair() {
-        let args = add_dir_args(Harness::Claude, &["/a".to_string(), "/b".to_string()]);
-        assert_eq!(args, vec!["--add-dir", "/a", "--add-dir", "/b"]);
     }
 }

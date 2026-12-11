@@ -388,6 +388,41 @@ fn readiness_follows_evidence_and_verdicts() {
     .unwrap();
     assert_eq!(state("abc", Freshness::Exact), ItemState::Unproven);
     assert!(!ready_at(&cfg, &ctx, "abc", Freshness::Exact).ready);
+
+    // Every criterion accepted is ready.
+    let temp = tempfile::tempdir().unwrap();
+    let (cfg, ctx) = setup(temp.path());
+    add(&cfg, &ctx, &new(Kind::Verify, &["w1", "w2"], "abc"), "t").unwrap();
+    judge(&cfg, &ctx, "p1", HUMAN, Judgement::Accept, "ok", None, "t").unwrap();
+    assert!(ready_at(&cfg, &ctx, "abc", Freshness::Exact).ready);
+
+    // Unknown commits are never current under exact.
+    let temp = tempfile::tempdir().unwrap();
+    let (cfg, ctx) = setup(temp.path());
+    let mut no_sha = new(Kind::Manual, &["w1"], "abc");
+    no_sha.sha = None;
+    add(&cfg, &ctx, &no_sha, "t").unwrap();
+    judge(&cfg, &ctx, "p1", HUMAN, Judgement::Accept, "ok", None, "t").unwrap();
+    let criteria = super::gate::criteria(&cfg, &ctx);
+    let listing = list(&cfg, &ctx);
+    let (v, _) = verdicts(&cfg, &ctx);
+    let at = |head: Option<&str>, f| {
+        derive(&criteria, &listing.proofs, &v, head, f, &|_, _| true).items[0]
+            .state
+            .clone()
+    };
+    assert!(matches!(
+        at(Some("abc"), Freshness::Exact),
+        ItemState::Stale { .. }
+    ));
+    assert!(matches!(
+        at(None, Freshness::Exact),
+        ItemState::Stale { .. }
+    ));
+    assert!(matches!(
+        at(None, Freshness::Any),
+        ItemState::Accepted { .. }
+    ));
 }
 
 #[test]
@@ -426,15 +461,6 @@ fn a_failed_run_never_proves_done_and_hand_ticks_stay_visible() {
     let w2 = r.item("w2").unwrap();
     assert!(w2.hand_ticked, "ticked by hand without evidence");
     assert!(!r.ready);
-}
-
-#[test]
-fn all_criteria_accepted_is_ready() {
-    let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
-    add(&cfg, &ctx, &new(Kind::Verify, &["w1", "w2"], "abc"), "t").unwrap();
-    judge(&cfg, &ctx, "p1", HUMAN, Judgement::Accept, "ok", None, "t").unwrap();
-    assert!(ready_at(&cfg, &ctx, "abc", Freshness::Exact).ready);
 }
 
 #[test]
@@ -523,34 +549,4 @@ fn done_on_a_criterion_follows_the_policy() {
 
     cfg.proof_done_requires = "off".into();
     assert_eq!(check_done(&cfg, &ctx, "w2"), DoneCheck::Clear);
-}
-
-#[test]
-fn unknown_commits_are_never_current_under_exact() {
-    let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
-    let mut no_sha = new(Kind::Manual, &["w1"], "abc");
-    no_sha.sha = None;
-    add(&cfg, &ctx, &no_sha, "t").unwrap();
-    judge(&cfg, &ctx, "p1", HUMAN, Judgement::Accept, "ok", None, "t").unwrap();
-    let criteria = super::gate::criteria(&cfg, &ctx);
-    let listing = list(&cfg, &ctx);
-    let (v, _) = verdicts(&cfg, &ctx);
-    let at = |head: Option<&str>, f| {
-        derive(&criteria, &listing.proofs, &v, head, f, &|_, _| true).items[0]
-            .state
-            .clone()
-    };
-    assert!(matches!(
-        at(Some("abc"), Freshness::Exact),
-        ItemState::Stale { .. }
-    ));
-    assert!(matches!(
-        at(None, Freshness::Exact),
-        ItemState::Stale { .. }
-    ));
-    assert!(matches!(
-        at(None, Freshness::Any),
-        ItemState::Accepted { .. }
-    ));
 }
