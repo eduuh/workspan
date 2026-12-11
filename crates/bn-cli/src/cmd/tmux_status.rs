@@ -408,74 +408,111 @@ mod attn_badge_tests {
         Badge { urgent, other }
     }
 
-    /// The regression the old fall-through arm caused: a working agent was matched by `_ => {}`
-    /// and discarded, so a busy machine tallied identically to an idle one.
     #[test]
-    fn a_working_agent_is_counted_rather_than_dropped() {
-        let lines = [row("working", 0), row("working", 0), row("waiting", 500)].join("\n");
-        let t = attn_window_tally(&lines, 1_000);
-        assert_eq!(t.working, 2);
-        assert_eq!(t.waiting, 1);
-        assert_eq!(t.wait, 500);
-    }
-
-    /// The whole point of widening the vocabulary: a stopped agent is the state that most needs a
-    /// human, and it used to hit `_ => {}` and be counted as nothing at all. All three escalation
-    /// states share the `waiting` lane and its wait clock.
-    #[test]
-    fn a_blocked_or_failed_agent_counts_as_needing_you() {
-        let lines = [
-            row("blocked", 400),
-            row("needs-decision", 600),
-            row("failed", 200),
-        ]
-        .join("\n");
-        let t = attn_window_tally(&lines, 1_000);
-        assert_eq!(t.waiting, 3);
-        assert_eq!(t.wait, 800, "the oldest of the three sets the clock");
-    }
-
-    /// `limited` is stalled on a usage cap, not on you — busy, not actionable, so it belongs with
-    /// `working` rather than raising the badge.
-    #[test]
-    fn a_rate_limited_agent_counts_as_working_not_waiting() {
-        let t = attn_window_tally(&row("limited", 0), 1_000);
-        assert_eq!((t.waiting, t.working), (0, 1));
-    }
-
-    /// The silence-watch fallback (`@bn_done == ✓` on a window with no `@bn_agent`) still counts
-    /// as ready — behaviour the lane split must not disturb.
-    #[test]
-    fn the_silence_watch_fallback_still_counts_as_ready() {
-        let t = attn_window_tally("\t\u{2713}\t", 1_000);
-        assert_eq!(t.ready, 1);
-        assert_eq!(t.working, 0);
-    }
-
-    /// The longest wait wins, not the most recent one — the bar should report the agent that has
-    /// been blocked on you the longest.
-    #[test]
-    fn the_wait_reported_is_the_oldest_of_several() {
-        let lines = [row("waiting", 900), row("waiting", 100)].join("\n");
-        assert_eq!(attn_window_tally(&lines, 1_000).wait, 900);
-    }
-
-    #[test]
-    fn a_quiet_cockpit_renders_no_badge_at_all() {
-        let t = AgentTally::default();
-        assert_eq!(render_attn_badge(&badge(0, 0), &t, false), None);
-    }
-
-    /// Ready windows alone are enough to render — they were part of the old summed total, so
-    /// dropping them would be a silent regression.
-    #[test]
-    fn ready_windows_alone_still_render() {
-        let t = AgentTally {
-            ready: 1,
-            ..Default::default()
+    fn attn_window_tally_cases() {
+        let tally = |waiting, ready, working, wait| AgentTally {
+            waiting,
+            ready,
+            working,
+            wait,
         };
-        let out = render_attn_badge(&badge(0, 0), &t, false).expect("ready is worth saying");
-        assert!(out.contains(bn_core::glyph::CHECK), "{out}");
+        for (label, lines, expected) in [
+            // The regression the old fall-through arm caused: a working agent was matched by
+            // `_ => {}` and discarded, so a busy machine tallied identically to an idle one.
+            (
+                "a working agent is counted rather than dropped",
+                [row("working", 0), row("working", 0), row("waiting", 500)].join("\n"),
+                tally(1, 0, 2, 500),
+            ),
+            // The whole point of widening the vocabulary: a stopped agent is the state that most
+            // needs a human, and it used to hit `_ => {}` and be counted as nothing at all. All
+            // three escalation states share the `waiting` lane and its wait clock; the oldest of
+            // the three sets the clock.
+            (
+                "a blocked or failed agent counts as needing you",
+                [
+                    row("blocked", 400),
+                    row("needs-decision", 600),
+                    row("failed", 200),
+                ]
+                .join("\n"),
+                tally(3, 0, 0, 800),
+            ),
+            // `limited` is stalled on a usage cap, not on you — busy, not actionable, so it belongs
+            // with `working` rather than raising the badge.
+            (
+                "a rate-limited agent counts as working, not waiting",
+                row("limited", 0),
+                tally(0, 0, 1, 0),
+            ),
+            // The silence-watch fallback (`@bn_done == ✓` on a window with no `@bn_agent`) still
+            // counts as ready — behaviour the lane split must not disturb.
+            (
+                "the silence-watch fallback still counts as ready",
+                "\t\u{2713}\t".to_string(),
+                tally(0, 1, 0, 0),
+            ),
+            // The longest wait wins, not the most recent one — the bar should report the agent
+            // that has been blocked on you the longest.
+            (
+                "the wait reported is the oldest of several",
+                [row("waiting", 900), row("waiting", 100)].join("\n"),
+                tally(2, 0, 0, 900),
+            ),
+        ] {
+            assert_eq!(attn_window_tally(&lines, 1_000), expected, "{label}");
+        }
+    }
+
+    #[test]
+    fn render_attn_badge_edges() {
+        type Check = fn(&Option<String>) -> bool;
+        for (label, tally, dead_channel, check) in [
+            (
+                "a quiet cockpit renders no badge at all",
+                AgentTally::default(),
+                false,
+                (|out| out.is_none()) as Check,
+            ),
+            // Ready windows alone are enough to render — they were part of the old summed total,
+            // so dropping them would be a silent regression.
+            (
+                "ready windows alone still render",
+                AgentTally {
+                    ready: 1,
+                    ..Default::default()
+                },
+                false,
+                |out| out.as_deref().is_some_and(|o| o.contains(bn_core::glyph::CHECK)),
+            ),
+            // A broken push channel is announced ahead of everything else, and says nothing at all
+            // when the backend is healthy.
+            (
+                "a dead notification channel is announced first",
+                AgentTally {
+                    working: 1,
+                    ..Default::default()
+                },
+                true,
+                |out| {
+                    out.as_deref().is_some_and(|o| {
+                        o.starts_with(&format!("#[fg=red]{}dead ", bn_core::glyph::BELL_SLASH))
+                    })
+                },
+            ),
+            (
+                "a healthy channel says nothing about it",
+                AgentTally {
+                    working: 1,
+                    ..Default::default()
+                },
+                false,
+                |out| out.as_deref().is_some_and(|o| !o.contains("dead")),
+            ),
+        ] {
+            let out = render_attn_badge(&badge(0, 0), &tally, dead_channel);
+            assert!(check(&out), "{label}: {out:?}");
+        }
     }
 
     /// The whole point of the change: four conditions that used to sum into one red integer now
@@ -500,38 +537,17 @@ mod attn_badge_tests {
         assert_eq!(out, expected);
     }
 
-    /// A wait is amber while an agent is merely thinking and red once you are plainly the
+    /// Sub-minute waits are not worth the width; beyond that the format switches at an hour. A
+    /// wait is amber while an agent is merely thinking and red once you are plainly the
     /// bottleneck; the boundary is 15 minutes.
-    #[test]
-    fn a_wait_turns_red_at_fifteen_minutes() {
-        assert_eq!(wait_color(899), "colour214");
-        assert_eq!(wait_color(900), "red");
-    }
-
-    /// Sub-minute waits are not worth the width; beyond that the format switches at an hour.
     #[test]
     fn a_wait_is_formatted_only_once_it_is_worth_reading() {
         assert_eq!(fmt_wait(59), None);
         assert_eq!(fmt_wait(60).as_deref(), Some("1m"));
         assert_eq!(fmt_wait(2_700).as_deref(), Some("45m"));
         assert_eq!(fmt_wait(8_100).as_deref(), Some("2h15m"));
-    }
-
-    /// A broken push channel is announced ahead of everything else, and says nothing at all when
-    /// the backend is healthy.
-    #[test]
-    fn a_dead_notification_channel_is_announced_first() {
-        let t = AgentTally {
-            working: 1,
-            ..Default::default()
-        };
-        let dead = render_attn_badge(&badge(0, 0), &t, true).expect("something to say");
-        assert!(
-            dead.starts_with(&format!("#[fg=red]{}dead ", bn_core::glyph::BELL_SLASH)),
-            "{dead}"
-        );
-        let healthy = render_attn_badge(&badge(0, 0), &t, false).expect("something to say");
-        assert!(!healthy.contains("dead"), "{healthy}");
+        assert_eq!(wait_color(899), "colour214");
+        assert_eq!(wait_color(900), "red");
     }
 
     /// `workspan tmux-attn-count` is a separate, unchanged surface — pin its output so the AgentTally

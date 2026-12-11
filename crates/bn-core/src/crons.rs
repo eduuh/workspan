@@ -291,23 +291,6 @@ on_calendar = "daily"
 job = "overridden"
 repo = "arena"
 on_calendar = "hourly"
-"#,
-        )
-        .expect("write manifest");
-
-        let entries = parse_manifest(&path).expect("parse manifest");
-        assert_eq!(entries[0].repo.as_deref(), Some("bn"));
-        assert_eq!(entries[1].repo.as_deref(), Some("arena"));
-    }
-
-    #[test]
-    fn an_empty_entry_repo_opts_out_of_the_manifest_repo() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let path = temp.path().join("crons.toml");
-        std::fs::write(
-            &path,
-            r#"
-repo = "bn"
 
 [[cron]]
 job = "everywhere"
@@ -318,7 +301,10 @@ on_calendar = "*:0/5"
         .expect("write manifest");
 
         let entries = parse_manifest(&path).expect("parse manifest");
-        assert_eq!(entries[0].repo, None);
+        assert_eq!(entries[0].repo.as_deref(), Some("bn"));
+        assert_eq!(entries[1].repo.as_deref(), Some("arena"));
+        // An empty entry repo opts out of the manifest repo.
+        assert_eq!(entries[2].repo, None);
     }
 }
 
@@ -737,71 +723,66 @@ mod tests {
     const NOW: i64 = 1_800_000_000;
 
     #[test]
-    fn a_job_that_still_resolves_is_never_retired_however_long_it_has_been_quiet() {
-        let live = LiveJobs::from_names(["quarter-review"]);
-        // A year of silence: a declared job is still a job, so this is "broken", not "gone".
-        let stale = failing("quarter-review", NOW - 365 * 24 * 60 * 60);
-        assert!(!live.is_retired(&stale, NOW));
-        assert_eq!(
-            alerting_crons(&[stale], ALERT_MIN_FAILURES, &live, NOW).len(),
-            1
-        );
-    }
-
-    #[test]
-    fn a_job_nothing_declares_still_alerts_while_it_keeps_running() {
-        // The native-job case: nothing on disk names `cron-health`, so only its own recency shows
-        // it is still scheduled. Suppressing it here would mute a real, ongoing failure.
-        let live = LiveJobs::from_names::<[&str; 0], &str>([]);
-        let recent = failing("cron-health", NOW - 15 * 60);
-        assert!(!live.is_retired(&recent, NOW));
-        assert_eq!(
-            alerting_crons(&[recent], ALERT_MIN_FAILURES, &live, NOW).len(),
-            1
-        );
-    }
-
-    #[test]
-    fn a_renamed_job_retires_once_it_is_both_unresolvable_and_silent() {
-        // `task-improve` after the rename to `task-enhance`: its 7/7 failures are frozen in the
-        // event log and it will never run again, so the watchdog must stop raising it.
-        let live = LiveJobs::from_names(["task-enhance"]);
-        let renamed = failing("task-improve", NOW - RETIREMENT_HORIZON_SECS - 1);
-        assert!(live.is_retired(&renamed, NOW));
-        assert!(alerting_crons(&[renamed], ALERT_MIN_FAILURES, &live, NOW).is_empty());
-    }
-
-    #[test]
-    fn retirement_waits_out_the_full_horizon() {
-        // Exactly at the boundary the job is not yet retired — the horizon has to be *exceeded*,
-        // so a weekly cron that fails is never mistaken for a deleted one.
-        let live = LiveJobs::from_names(["task-enhance"]);
-        let at_boundary = failing("task-improve", NOW - RETIREMENT_HORIZON_SECS);
-        assert!(!live.is_retired(&at_boundary, NOW));
-    }
-
-    #[test]
-    fn a_tombstone_retires_a_job_at_once_without_waiting_for_the_horizon() {
-        // The whole point of the explicit form: `task-improve` failed minutes ago, so the recency
-        // clause alone would keep it alerting for a fortnight.
-        let live = LiveJobs::from_names(["task-enhance"]).with_tombstone("task-improve", NOW - 60);
-        let recent = failing("task-improve", NOW - 120);
-        assert!(live.is_retired(&recent, NOW));
-        assert!(alerting_crons(&[recent], ALERT_MIN_FAILURES, &live, NOW).is_empty());
-    }
-
-    #[test]
-    fn running_again_after_a_tombstone_revives_the_job() {
-        // A tombstone is a claim about the past, so a later run overrides it — reviving a name
-        // costs nothing but running it, and a tombstone aimed at the wrong job self-heals on its
-        // next cadence rather than muting it forever.
-        let live = LiveJobs::from_names::<[&str; 0], &str>([]).with_tombstone("revived", NOW - 600);
-        let ran_since = failing("revived", NOW - 60);
-        assert!(!live.is_retired(&ran_since, NOW));
-        assert_eq!(
-            alerting_crons(&[ran_since], ALERT_MIN_FAILURES, &live, NOW).len(),
-            1
-        );
+    fn is_retired() {
+        let none = || LiveJobs::from_names::<[&str; 0], &str>([]);
+        let cases = [
+            // A year of silence: a declared job is still a job, so this is "broken", not "gone".
+            (
+                "a job that still resolves is never retired however long it has been quiet",
+                LiveJobs::from_names(["quarter-review"]),
+                failing("quarter-review", NOW - 365 * 24 * 60 * 60),
+                false,
+            ),
+            // The native-job case: nothing on disk names `cron-health`, so only its own recency shows
+            // it is still scheduled. Suppressing it here would mute a real, ongoing failure.
+            (
+                "a job nothing declares still alerts while it keeps running",
+                none(),
+                failing("cron-health", NOW - 15 * 60),
+                false,
+            ),
+            // `task-improve` after the rename to `task-enhance`: its 7/7 failures are frozen in the
+            // event log and it will never run again, so the watchdog must stop raising it.
+            (
+                "a renamed job retires once it is both unresolvable and silent",
+                LiveJobs::from_names(["task-enhance"]),
+                failing("task-improve", NOW - RETIREMENT_HORIZON_SECS - 1),
+                true,
+            ),
+            // Exactly at the boundary the job is not yet retired — the horizon has to be *exceeded*,
+            // so a weekly cron that fails is never mistaken for a deleted one.
+            (
+                "retirement waits out the full horizon",
+                LiveJobs::from_names(["task-enhance"]),
+                failing("task-improve", NOW - RETIREMENT_HORIZON_SECS),
+                false,
+            ),
+            // The whole point of the explicit form: `task-improve` failed minutes ago, so the recency
+            // clause alone would keep it alerting for a fortnight.
+            (
+                "a tombstone retires a job at once without waiting for the horizon",
+                LiveJobs::from_names(["task-enhance"]).with_tombstone("task-improve", NOW - 60),
+                failing("task-improve", NOW - 120),
+                true,
+            ),
+            // A tombstone is a claim about the past, so a later run overrides it — reviving a name
+            // costs nothing but running it, and a tombstone aimed at the wrong job self-heals on its
+            // next cadence rather than muting it forever.
+            (
+                "running again after a tombstone revives the job",
+                none().with_tombstone("revived", NOW - 600),
+                failing("revived", NOW - 60),
+                false,
+            ),
+        ];
+        for (label, live, status, retired) in cases {
+            assert_eq!(live.is_retired(&status, NOW), retired, "{label}");
+            assert_eq!(
+                alerting_crons(&[status], ALERT_MIN_FAILURES, &live, NOW).len(),
+                usize::from(!retired),
+                "{label}"
+            );
+        }
     }
 
     #[test]
@@ -860,10 +841,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["alpha", "beta"]
         );
-    }
 
-    #[test]
-    fn child_rows_are_preserved_without_a_scheduler_row() {
+        // Child rows are preserved without a scheduler row.
         let views = vec![cron("alpha"), cron("plain-cron"), cron("beta")];
         let nested = nest_agent_schedules(views, vec![agent("alpha"), agent("beta")]);
 

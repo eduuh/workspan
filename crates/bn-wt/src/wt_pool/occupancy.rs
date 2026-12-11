@@ -231,60 +231,70 @@ mod tests {
     }
 
     #[test]
-    fn a_detached_daemon_is_not_a_tenant() {
-        // The Nx daemon this fix exists for: ppid 1, no controlling terminal.
-        assert!(is_detached_daemon(1, "??"));
-        assert!(is_detached_daemon(1, "?"));
-        assert!(is_detached_daemon(1, "-"));
-        assert!(is_detached_daemon(1, ""));
+    fn is_detached_daemon_cases() {
+        for (label, ppid, tty, expected) in [
+            // The Nx daemon this fix exists for: ppid 1, no controlling terminal.
+            ("ppid 1, tty ??", 1, "??", true),
+            ("ppid 1, tty ?", 1, "?", true),
+            ("ppid 1, tty -", 1, "-", true),
+            ("ppid 1, no tty", 1, "", true),
+            // An agent under a tmux pane, or a person in a shell.
+            ("ppid 1 on a terminal", 1, "ttys004", false),
+            ("parented, no tty", 4242, "??", false),
+            ("parented on a terminal", 4242, "ttys004", false),
+        ] {
+            assert_eq!(is_detached_daemon(ppid, tty), expected, "{label}");
+        }
     }
 
     #[test]
-    fn a_process_on_a_terminal_is_a_tenant() {
-        // An agent under a tmux pane, or a person in a shell.
-        assert!(!is_detached_daemon(1, "ttys004"));
-        assert!(!is_detached_daemon(4242, "??"));
-        assert!(!is_detached_daemon(4242, "ttys004"));
-    }
-
-    #[test]
-    fn a_slot_holding_only_daemons_is_free() {
-        let kinds = vec![
-            (10, 1, "??".to_string(), "nx".to_string()),
-            (11, 1, "?".to_string(), "nx".to_string()),
-        ];
-        assert!(!tenants_among(&[10, 11], Some(&kinds)));
-    }
-
-    #[test]
-    fn one_tenant_among_daemons_still_occupies() {
-        let kinds = vec![
-            (10, 1, "??".to_string(), "nx".to_string()),
-            (11, 900, "ttys004".to_string(), "nx".to_string()),
-        ];
-        assert!(tenants_among(&[10, 11], Some(&kinds)));
-    }
-
-    #[test]
-    fn a_failed_kind_lookup_reads_as_occupied() {
-        // Same direction as an unreadable process table: "could not look" is never "idle".
-        assert!(tenants_among(&[10], None));
-    }
-
-    #[test]
-    fn a_pid_that_exited_between_probes_does_not_occupy() {
-        assert!(!tenants_among(&[10], Some(&[])));
-    }
-
-    #[test]
-    fn the_bn_tmux_git_poller_is_not_a_tenant() {
-        let kinds = vec![(
+    fn tenants_among_cases() {
+        let kind = |pid: i32, ppid: i32, tty: &str, command: &str| {
+            (pid, ppid, tty.to_string(), command.to_string())
+        };
+        let only_daemons = [kind(10, 1, "??", "nx"), kind(11, 1, "?", "nx")];
+        let tenant_among_daemons = [kind(10, 1, "??", "nx"), kind(11, 900, "ttys004", "nx")];
+        let poller = [kind(
             10,
             900,
-            "ttys004".to_string(),
-            "workspan tmux-git /home/me/projects/worktree/BigMono/_pool/2".to_string(),
+            "ttys004",
+            "workspan tmux-git /home/me/projects/worktree/BigMono/_pool/2",
         )];
-        assert!(!tenants_among(&[10], Some(&kinds)));
+        for (label, pids, kinds, expected) in [
+            (
+                "a slot holding only daemons is free",
+                &[10, 11][..],
+                Some(&only_daemons[..]),
+                false,
+            ),
+            (
+                "one tenant among daemons still occupies",
+                &[10, 11][..],
+                Some(&tenant_among_daemons[..]),
+                true,
+            ),
+            // Same direction as an unreadable process table: "could not look" is never "idle".
+            (
+                "a failed kind lookup reads as occupied",
+                &[10][..],
+                None,
+                true,
+            ),
+            (
+                "a pid that exited between probes does not occupy",
+                &[10][..],
+                Some(&[][..]),
+                false,
+            ),
+            (
+                "the bn tmux-git poller is not a tenant",
+                &[10][..],
+                Some(&poller[..]),
+                false,
+            ),
+        ] {
+            assert_eq!(tenants_among(pids, kinds), expected, "{label}");
+        }
     }
 
     #[test]
@@ -323,53 +333,43 @@ mod tests {
     }
 
     #[test]
-    fn empty_process_table_is_not_reachable_as_idle() {
-        // An empty *slice* is a genuine "nothing is in this slot" answer — distinct from `None`.
-        // `process_cwds_cached` never hands one back, because a machine with zero processes on it
-        // is not a state that exists; it maps that case to `None` instead.
-        assert!(!slot_occupied_by_process(
-            Some(&[]),
-            Path::new("/w/repo/_pool/7")
-        ));
-    }
-
-    #[test]
-    fn a_process_inside_the_slot_occupies_it() {
-        let table = rows(&["/w/repo/_pool/7", "/elsewhere"]);
-        assert!(slot_occupied_by_process(
-            Some(&table),
-            Path::new("/w/repo/_pool/7")
-        ));
-    }
-
-    #[test]
-    fn a_process_below_the_slot_occupies_it() {
-        // An agent's shell sits in a subdirectory far more often than at the checkout root.
-        let table = rows(&["/w/repo/_pool/7/crates/bn-cli/src"]);
-        assert!(slot_occupied_by_process(
-            Some(&table),
-            Path::new("/w/repo/_pool/7")
-        ));
-    }
-
-    #[test]
-    fn a_sibling_slot_does_not_occupy_it() {
-        // `starts_with` is per path *component*, so slot 7 must not be occupied by slot 70 — the
-        // string-prefix version of this check would have said it was.
-        let table = rows(&["/w/repo/_pool/70", "/w/repo/_pool/7x"]);
-        assert!(!slot_occupied_by_process(
-            Some(&table),
-            Path::new("/w/repo/_pool/7")
-        ));
-    }
-
-    #[test]
-    fn an_unrelated_checkout_does_not_occupy_it() {
-        let table = rows(&["/w/other/_pool/7", "/home/me"]);
-        assert!(!slot_occupied_by_process(
-            Some(&table),
-            Path::new("/w/repo/_pool/7")
-        ));
+    fn slot_occupied_by_process_cases() {
+        let slot = Path::new("/w/repo/_pool/7");
+        for (label, table, expected) in [
+            // An empty *slice* is a genuine "nothing is in this slot" answer — distinct from `None`.
+            // `process_cwds_cached` never hands one back, because a machine with zero processes on it
+            // is not a state that exists; it maps that case to `None` instead.
+            ("empty process table", rows(&[]), false),
+            (
+                "a process inside the slot",
+                rows(&["/w/repo/_pool/7", "/elsewhere"]),
+                true,
+            ),
+            // An agent's shell sits in a subdirectory far more often than at the checkout root.
+            (
+                "a process below the slot",
+                rows(&["/w/repo/_pool/7/crates/bn-cli/src"]),
+                true,
+            ),
+            // `starts_with` is per path *component*, so slot 7 must not be occupied by slot 70 — the
+            // string-prefix version of this check would have said it was.
+            (
+                "a sibling slot",
+                rows(&["/w/repo/_pool/70", "/w/repo/_pool/7x"]),
+                false,
+            ),
+            (
+                "an unrelated checkout",
+                rows(&["/w/other/_pool/7", "/home/me"]),
+                false,
+            ),
+        ] {
+            assert_eq!(
+                slot_occupied_by_process(Some(&table), slot),
+                expected,
+                "{label}"
+            );
+        }
     }
 }
 

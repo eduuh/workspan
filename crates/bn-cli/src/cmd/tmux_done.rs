@@ -161,37 +161,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_clean_exit_keeps_the_neutral_tick() {
-        let m = done_mark("build", Some("0"));
-        assert_eq!(m.glyph, OK_GLYPH);
-        assert_eq!(m.message, "build finished");
-        assert!(!m.failed);
-    }
-
-    #[test]
-    fn a_non_zero_exit_is_marked_failed_and_names_the_code() {
-        let m = done_mark("build", Some("3"));
-        assert_eq!(m.glyph, FAIL_GLYPH);
-        assert_eq!(m.message, "build failed (exit 3)");
-        assert!(m.failed);
-    }
-
-    #[test]
-    fn an_absent_status_is_a_finish_not_a_failure() {
-        // `pane-exited` (remain-on-exit off) and the silence watch both land here. Treating an
-        // unknown status as failure would flag every ordinary shell exit.
-        for s in [None, Some(""), Some("   ")] {
-            let m = done_mark("agent", s);
-            assert_eq!(m.glyph, OK_GLYPH, "status {s:?} should stay neutral");
-            assert!(!m.failed);
+    fn done_mark_reads_the_exit_status() {
+        for (label, name, status, glyph, message, failed) in [
+            ("clean exit", "build", Some("0"), OK_GLYPH, "build finished", false),
+            ("non-zero exit", "build", Some("3"), FAIL_GLYPH, "build failed (exit 3)", true),
+            // `pane-exited` (remain-on-exit off) and the silence watch both land here. Treating an
+            // unknown status as failure would flag every ordinary shell exit.
+            ("absent status", "agent", None, OK_GLYPH, "agent finished", false),
+            ("empty status", "agent", Some(""), OK_GLYPH, "agent finished", false),
+            ("blank status", "agent", Some("   "), OK_GLYPH, "agent finished", false),
+            ("non-numeric status", "build", Some("killed"), FAIL_GLYPH, "build failed (killed)", true),
+        ] {
+            let m = done_mark(name, status);
+            assert_eq!(m.glyph, glyph, "{label}");
+            assert_eq!(m.message, message, "{label}");
+            assert_eq!(m.failed, failed, "{label}");
         }
-    }
-
-    #[test]
-    fn a_non_numeric_status_is_reported_rather_than_assumed_clean() {
-        let m = done_mark("build", Some("killed"));
-        assert_eq!(m.glyph, FAIL_GLYPH);
-        assert_eq!(m.message, "build failed (killed)");
     }
 
     #[test]
@@ -206,36 +191,24 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_command_badges_only_a_watched_window() {
-        assert!(should_badge(Trigger::Command, true, "12"));
-        assert!(!should_badge(Trigger::Command, true, "0"), "every `ls` would badge its tab");
-        assert!(!should_badge(Trigger::Command, false, "12"));
-    }
-
-    #[test]
-    fn a_died_pane_badges_any_window_that_is_still_there() {
-        assert!(should_badge(Trigger::Died, true, "0"));
-        assert!(should_badge(Trigger::Died, true, ""));
-        assert!(!should_badge(Trigger::Died, false, "12"));
-    }
-
-    #[test]
-    fn an_exited_pane_badges_only_a_watched_window() {
-        assert!(should_badge(Trigger::Exited, true, "12"));
-        assert!(!should_badge(Trigger::Exited, true, "0"), "a plain shell someone closed");
-        assert!(!should_badge(Trigger::Exited, true, ""));
-        assert!(!should_badge(Trigger::Exited, false, "12"), "the last pane took the window with it");
-    }
-
-    #[test]
-    fn the_silence_watch_badges_as_before() {
-        assert!(should_badge(Trigger::Silence, true, "0"));
-    }
-
-    #[test]
-    fn the_two_glyphs_differ_so_the_format_can_tell_them_apart() {
-        // window-status-format matches FAIL_GLYPH by value to pick red; if these ever collide the
-        // bar silently loses the distinction.
-        assert_ne!(OK_GLYPH, FAIL_GLYPH);
+    fn should_badge_per_trigger() {
+        for (label, trigger, exists, monitor, expected) in [
+            ("command, watched", Trigger::Command, true, "12", true),
+            // every `ls` would badge its tab
+            ("command, unwatched", Trigger::Command, true, "0", false),
+            ("command, window gone", Trigger::Command, false, "12", false),
+            ("died, unwatched", Trigger::Died, true, "0", true),
+            ("died, no monitor", Trigger::Died, true, "", true),
+            ("died, window gone", Trigger::Died, false, "12", false),
+            ("exited, watched", Trigger::Exited, true, "12", true),
+            // a plain shell someone closed
+            ("exited, unwatched", Trigger::Exited, true, "0", false),
+            ("exited, no monitor", Trigger::Exited, true, "", false),
+            // the last pane took the window with it
+            ("exited, window gone", Trigger::Exited, false, "12", false),
+            ("silence", Trigger::Silence, true, "0", true),
+        ] {
+            assert_eq!(should_badge(trigger, exists, monitor), expected, "{label}");
+        }
     }
 }

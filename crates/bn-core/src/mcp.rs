@@ -803,39 +803,37 @@ mod harness_arg_tests {
     use super::Harness;
 
     #[test]
-    fn both_harnesses_take_the_shared_effort_levels() {
+    fn effort_arg() {
+        let mut rows = vec![];
         for level in ["low", "medium", "high", "xhigh", "max"] {
-            assert_eq!(Harness::Claude.effort_arg(level), Some(level));
-            assert_eq!(Harness::Copilot.effort_arg(level), Some(level));
+            rows.push(("shared level", Harness::Claude, level, Some(level)));
+            rows.push(("shared level", Harness::Copilot, level, Some(level)));
         }
-    }
-
-    /// The asymmetry that motivates the guard: pinning a Copilot-only tier on a Claude stage is an
-    /// easy mistake, and unguarded it took the whole launch down.
-    #[test]
-    fn only_copilot_can_turn_reasoning_down_to_nothing() {
+        // The asymmetry that motivates the guard: pinning a Copilot-only tier on a Claude stage is
+        // an easy mistake, and unguarded it took the whole launch down.
         for level in ["none", "minimal"] {
-            assert_eq!(Harness::Copilot.effort_arg(level), Some(level));
-            assert_eq!(Harness::Claude.effort_arg(level), None);
+            rows.push(("copilot-only level", Harness::Copilot, level, Some(level)));
+            rows.push(("copilot-only level", Harness::Claude, level, None));
         }
-    }
-
-    #[test]
-    fn an_unknown_level_is_dropped_rather_than_passed_on() {
         for level in ["", "  ", "insane", "very-high", "9"] {
-            assert_eq!(Harness::Claude.effort_arg(level), None, "claude: {level:?}");
+            rows.push(("unknown level is dropped", Harness::Claude, level, None));
+            rows.push(("unknown level is dropped", Harness::Copilot, level, None));
+        }
+        // Config is hand-edited, so `High` must work; the harness gets what the operator wrote.
+        rows.push((
+            "case-insensitive, verbatim",
+            Harness::Claude,
+            "  High  ",
+            Some("High"),
+        ));
+        for (label, harness, level, expected) in rows {
+            let name = harness.name();
             assert_eq!(
-                Harness::Copilot.effort_arg(level),
-                None,
-                "copilot: {level:?}"
+                harness.effort_arg(level),
+                expected,
+                "{label}: {name} {level:?}"
             );
         }
-    }
-
-    #[test]
-    fn effort_is_matched_case_insensitively_but_returned_verbatim() {
-        // Config is hand-edited, so `High` must work; the harness gets what the operator wrote.
-        assert_eq!(Harness::Claude.effort_arg("  High  "), Some("High"));
     }
 
     #[test]

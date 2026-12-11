@@ -258,16 +258,13 @@ mod pane_parse_tests {
         let panes = parse_pane_rows(&out);
         assert_eq!(panes.len(), 1);
         assert_eq!(panes[0].pane, "%1");
-    }
 
-    #[test]
-    fn a_parked_pane_keeps_the_home_it_came_from() {
         let out = row("%7", "@42", "_bn_edit", "0", "/wt/bn/feat", "@12");
-        let panes = parse_pane_rows(&out);
-        assert_eq!(panes[0].session, "_bn_edit");
+        let parked = parse_pane_rows(&out);
+        assert_eq!(parked[0].session, "_bn_edit");
         assert_eq!(
-            panes[0].home, "@12",
-            "restore has to know where to put it back"
+            parked[0].home, "@12",
+            "restore has to know where to put a parked pane back"
         );
     }
 
@@ -293,88 +290,107 @@ mod classify_tests {
     }
 
     #[test]
-    fn nothing_found_is_absent() {
-        assert_eq!(
-            classify(false, None, false, Shape::Shell),
-            EditState::Absent
-        );
-    }
-
-    #[test]
-    fn a_socket_with_no_pane_is_absent_not_alive() {
-        // A leftover socket from a killed window. Reporting it as live would strand the caller:
-        // there is no pane to show, and create must be free to unlink and start over.
-        assert_eq!(classify(true, None, false, Shape::Shell), EditState::Absent);
-    }
-
-    #[test]
-    fn a_pane_at_home_with_a_live_socket_is_shown() {
-        let p = pane("bn", "@12", "@12", false);
-        assert_eq!(
-            classify(true, Some(&p), true, Shape::Shell),
-            EditState::Shown
-        );
-    }
-
-    #[test]
-    fn a_pane_in_the_hold_session_is_hidden() {
-        let p = pane(editor::HOLD_SESSION, "@42", "@12", false);
-        assert_eq!(
-            classify(true, Some(&p), true, Shape::Shell),
-            EditState::Hidden
-        );
-    }
-
-    #[test]
-    fn a_pane_somewhere_else_entirely_is_detached() {
-        // `prefix !` breaks a pane into its own window. It is still our editor, just not where we
-        // left it, so `show` joins it home rather than splitting in a second nvim.
-        let p = pane("bn", "@99", "@12", false);
-        assert_eq!(
-            classify(true, Some(&p), true, Shape::Shell),
-            EditState::Detached
-        );
-    }
-
-    #[test]
-    fn a_parked_pane_whose_home_window_died_is_still_hidden() {
-        // Being parked is decided by the session it sits in, not by whether home survived — a
-        // worktree window closed while the editor was away still has to be re-homed, not recreated.
-        let p = pane(editor::HOLD_SESSION, "@42", "@12", false);
-        assert_eq!(
-            classify(true, Some(&p), false, Shape::Shell),
-            EditState::Hidden
-        );
-    }
-
-    #[test]
-    fn a_live_pane_with_a_refusing_socket_is_dead() {
-        // nvim quit but `remain-on-exit on` kept the pane. Reusing it would attach to nothing.
-        let p = pane("bn", "@12", "@12", false);
-        assert_eq!(
-            classify(false, Some(&p), true, Shape::Shell),
-            EditState::Dead
-        );
-    }
-
-    #[test]
-    fn a_dead_pane_is_dead_even_when_something_answers_the_socket() {
-        let p = pane("bn", "@12", "@12", true);
-        assert_eq!(
-            classify(true, Some(&p), true, Shape::Shell),
-            EditState::Dead
-        );
-    }
-
-    #[test]
-    fn an_editor_shaped_window_is_always_host() {
-        // nvim *is* the window. There is no guest pane to park, and `break-pane` on the only pane
-        // would strip the window of its identity and trip the respawn-last path.
-        assert_eq!(classify(true, None, false, Shape::Editor), EditState::Host);
-        let p = pane("bn", "@12", "@12", false);
-        assert_eq!(
-            classify(true, Some(&p), true, Shape::Editor),
-            EditState::Host
-        );
+    fn classify_maps_every_pane_state() {
+        let home = pane("bn", "@12", "@12", false);
+        let held = pane(editor::HOLD_SESSION, "@42", "@12", false);
+        let elsewhere = pane("bn", "@99", "@12", false);
+        let dead = pane("bn", "@12", "@12", true);
+        for (label, socket, found, home_alive, shape, expected) in [
+            (
+                "nothing found",
+                false,
+                None,
+                false,
+                Shape::Shell,
+                EditState::Absent,
+            ),
+            // A leftover socket from a killed window. Reporting it as live would strand the caller:
+            // there is no pane to show, and create must be free to unlink and start over.
+            (
+                "socket with no pane",
+                true,
+                None,
+                false,
+                Shape::Shell,
+                EditState::Absent,
+            ),
+            (
+                "pane at home, live socket",
+                true,
+                Some(&home),
+                true,
+                Shape::Shell,
+                EditState::Shown,
+            ),
+            (
+                "pane in the hold session",
+                true,
+                Some(&held),
+                true,
+                Shape::Shell,
+                EditState::Hidden,
+            ),
+            // `prefix !` breaks a pane into its own window. It is still our editor, just not where we
+            // left it, so `show` joins it home rather than splitting in a second nvim.
+            (
+                "pane somewhere else",
+                true,
+                Some(&elsewhere),
+                true,
+                Shape::Shell,
+                EditState::Detached,
+            ),
+            // Being parked is decided by the session it sits in, not by whether home survived — a
+            // worktree window closed while the editor was away still has to be re-homed, not recreated.
+            (
+                "parked, home window died",
+                true,
+                Some(&held),
+                false,
+                Shape::Shell,
+                EditState::Hidden,
+            ),
+            // nvim quit but `remain-on-exit on` kept the pane. Reusing it would attach to nothing.
+            (
+                "live pane, refusing socket",
+                false,
+                Some(&home),
+                true,
+                Shape::Shell,
+                EditState::Dead,
+            ),
+            (
+                "dead pane, answering socket",
+                true,
+                Some(&dead),
+                true,
+                Shape::Shell,
+                EditState::Dead,
+            ),
+            // nvim *is* the window. There is no guest pane to park, and `break-pane` on the only pane
+            // would strip the window of its identity and trip the respawn-last path.
+            (
+                "editor-shaped, no pane",
+                true,
+                None,
+                false,
+                Shape::Editor,
+                EditState::Host,
+            ),
+            (
+                "editor-shaped, pane at home",
+                true,
+                Some(&home),
+                true,
+                Shape::Editor,
+                EditState::Host,
+            ),
+        ] {
+            assert_eq!(
+                classify(socket, found, home_alive, shape),
+                expected,
+                "{label}"
+            );
+        }
     }
 }
