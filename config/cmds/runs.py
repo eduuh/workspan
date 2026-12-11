@@ -18,10 +18,10 @@ import uuid
 
 
 RUN_ID = re.compile(r"[0-9]{20}-[0-9a-f]{32}")
-STATES = {"running", "passed", "failed", "cancelled"}
+STATES = {"running", "passed", "failed", "cancelled", "timed_out"}
 DISPLAY_STATES = {
     "running": "RUN", "passed": "PASS", "failed": "FAIL",
-    "cancelled": "CANCEL", "unknown": "UNKNOWN",
+    "cancelled": "CANCEL", "timed_out": "TIMEOUT", "unknown": "UNKNOWN",
 }
 
 
@@ -59,6 +59,8 @@ class RunRecord:
             "started_at": time.time(), "finished_at": None, "duration": 0,
             "state": "running", "exit_code": None, "log": str(log_path),
         }
+        if getattr(args, "timeout", None) is not None:
+            self.data["timeout_seconds"] = args.timeout
         try:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.write()
@@ -77,13 +79,25 @@ class RunRecord:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def update(self, duration, code=None, cancelled=False):
-        self.data["duration"] = duration
+    def update(self, duration, code=None, cancelled=False, *, timed_out=False,
+               timeout_seconds=None, signal=None, cleanup_complete=None):
+        data = dict(self.data, duration=duration)
+        metadata = {
+            "timeout_seconds": timeout_seconds, "signal": signal,
+            "cleanup_complete": cleanup_complete,
+        }
+        data.update({key: value for key, value in metadata.items() if value is not None})
         if code is not None:
-            self.data.update(
+            data.update(
                 exit_code=code, finished_at=time.time(),
-                state="cancelled" if cancelled else "passed" if code == 0 else "failed",
+                state="timed_out" if timed_out else (
+                    "cancelled" if cancelled else "passed" if code == 0 else "failed"
+                ),
             )
+        elif timed_out:
+            raise ValueError("timed_out requires a terminal exit code")
+        validate_record(data, self.path, Path(data["workspace"]))
+        self.data = data
         self.write()
 
     def close(self):
@@ -109,6 +123,18 @@ def validate_record(record, path, workspace):
         and record["duration"] >= 0 and record["interval"] > 0 and record["idle_after"] > 0
     )
     if valid:
+        timeout = record.get("timeout_seconds")
+        signal = record.get("signal")
+        cleanup = record.get("cleanup_complete")
+        valid = (
+            (timeout is None or (
+                type(timeout) in (int, float) and math.isfinite(timeout) and timeout > 0
+            ))
+            and (signal is None or (type(signal) is int and signal > 0))
+            and (cleanup is None or type(cleanup) is bool)
+            and not (record["state"] == "passed" and cleanup is False)
+        )
+    if valid:
         if record["state"] == "running":
             valid = record.get("exit_code") is None and record.get("finished_at") is None
         else:
@@ -117,7 +143,7 @@ def validate_record(record, path, workspace):
                 and record["exit_code"] >= 0
                 and type(record.get("finished_at")) in (int, float)
                 and math.isfinite(record["finished_at"])
-                and (record["state"] == "cancelled"
+                and (record["state"] in {"cancelled", "timed_out"}
                      or (record["exit_code"] == 0) == (record["state"] == "passed"))
             )
     if not valid:
@@ -167,7 +193,7 @@ def summary_parts(records):
     for record in records:
         latest.setdefault(record["label"], record)
     running = [record for record in records if record["state"] == "running"]
-    failed = [record for record in latest.values() if record["state"] == "failed"]
+    failed = [record for record in latest.values() if record["state"] in {"failed", "timed_out"}]
     unknown = [record for record in latest.values() if record["state"] == "unknown"]
     chosen = (running or failed or unknown or records)[0]
     return chosen, running, failed, unknown
@@ -188,9 +214,9 @@ def summary(records, badge=False):
         text += f" {int(chosen['duration'])}s" if not badge else ""
         if len(running) > 1 and not badge:
             text += f" +{len(running) - 1}"
-    elif chosen["state"] == "failed" and not badge:
+    elif chosen["state"] in {"failed", "timed_out"} and not badge:
         text += f" {chosen['exit_code']}"
-    if failed and chosen["state"] != "failed":
+    if failed and chosen["state"] not in {"failed", "timed_out"}:
         text += f" !{len(failed)}"
     if unknown and chosen["state"] != "unknown":
         text += f" ?{len(unknown)}"
@@ -228,10 +254,12 @@ def rerun(record):
         raise ValueError("command is still running")
     if workspace_path(record["cwd"]) != Path(record["workspace"]):
         raise ValueError("original working directory no longer belongs to this workspace")
+    timeout = record.get("timeout_seconds")
+    timeout_args = ["--timeout", str(timeout)] if timeout is not None else []
     return subprocess.run(
         [sys.executable, str(Path(__file__).with_name("run.py")),
          "--label", record["label"], "--interval", str(record["interval"]),
-         "--idle-after", str(record["idle_after"]), "--", *record["command"]],
+         "--idle-after", str(record["idle_after"]), *timeout_args, "--", *record["command"]],
         cwd=record["cwd"],
     ).returncode
 
