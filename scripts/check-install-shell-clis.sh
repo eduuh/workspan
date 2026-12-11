@@ -28,7 +28,7 @@ done
 # Check the installer's defaults and opt-outs without running its deployment steps.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-sed -n '/^mode="full"/,/^# workspan home/{ /^# workspan home/d; p; }' "$repo/install.sh" > "$tmp/settings.sh"
+source "$repo/scripts/install-workspan.sh"
 sed -n '/^# --- shell CLIs/,/^preflight_report "\$mode"/p' "$repo/install.sh" > "$tmp/phase.sh"
 
 check_shell_cli_mode() (
@@ -39,8 +39,9 @@ check_shell_cli_mode() (
   [ "$deps" = default ] || export BN_INSTALL_DEPS="$deps"
   local calls=0
   bn_install_ensure_shell_clis() { calls=$((calls + 1)); }
+  workspan_install_external() { :; }
   preflight_report() { :; }
-  source "$tmp/settings.sh"
+  workspan_install_parse "$@"
   source "$tmp/phase.sh"
   [ "$calls" = "$expected" ] ||
     fail "expected $expected shell CLI installs for setting=$setting deps=$deps args=$*, got $calls"

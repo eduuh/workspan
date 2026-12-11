@@ -42,6 +42,11 @@ bn_install_stow() {
     while IFS= read -r -d '' src; do
       rel="${src#"$dir/$pkg"/}"
       dest="$target/$rel"
+      if [ -n "${ws_install_run:-}" ]; then
+        want=$(bn_install_stow_relpath "$src" "$dest")
+        workspan_install_link "$want" "$dest" dotfiles
+        continue
+      fi
       if [ -e "$dest" ] || [ -L "$dest" ]; then
         if [ -L "$dest" ] && [ "$(bn_install_stow_canon "$dest")" = "$(bn_install_stow_canon "$src")" ]; then
           continue
