@@ -94,6 +94,12 @@ exit 0
 
 
 class GitNoreplyTests(ScriptTest):
+    # The logic is tested in Rust (wt/noreply.rs); with a binary that predates `wt noreply`, these
+    # cover the shim's fallback to the shell version.
+    def setUp(self):
+        super().setUp()
+        self.fake("workspan", "#!/bin/sh\nexit 2\n")
+
     def test_commits_carry_the_noreply_address_and_check_passes(self):
         work = self.repo()
         r = self.run_([str(BIN / "git-noreply"), "commit", "-q", "--allow-empty", "-m", "x"], cwd=work,

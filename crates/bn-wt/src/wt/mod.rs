@@ -260,6 +260,14 @@ pub enum WtCmd {
         #[arg(long)]
         update: bool,
     },
+    /// Run git with author and committer pinned to the noreply address (commit-privacy), refusing
+    /// a conflicting --author. `noreply check` exits 1 when an unpublished commit carries any other
+    /// address, naming short shas only.
+    Noreply {
+        /// `check`, or the git arguments to run (`commit -m x`, `merge …`, `cherry-pick …`).
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Surface worktrees with uncommitted changes — the ones `cleanup` can't remove until you
     /// commit or stash. The "stuck worktree" report (local + fast; add --pr to flag merged ones).
     Status {
