@@ -76,6 +76,19 @@ pub fn run(cfg: &Config, action: WtCmd, json: bool) {
             };
             json_exit("wt-pool-get", result)
         }
+        (
+            true,
+            WtCmd::Pool {
+                action: PoolCmd::Return { target, force },
+            },
+        ) => json_exit(
+            "wt-pool-return",
+            crate::wt_pool::workspace::return_json(cfg, target, force),
+        ),
+        (true, WtCmd::Workspace { action }) => json_exit(
+            "wt-workspace",
+            crate::wt_pool::workspace::dispatch(cfg, action),
+        ),
         (json, WtCmd::BaseCheck { update }) => std::process::exit(base_check::run(update, json)),
         (_, WtCmd::Noreply { args }) => std::process::exit(noreply::run(args)),
         (json, WtCmd::StowCheck) => std::process::exit(stow_check::run(json)),
@@ -183,6 +196,7 @@ pub fn run_code(cfg: &Config, action: WtCmd) -> i32 {
         WtCmd::StowCheck => return stow_check::run(false),
         WtCmd::Sweep { apply, windows } => sweep::cmd_sweep(cfg, apply, windows),
         WtCmd::Pool { action } => crate::wt_pool::run(cfg, action),
+        WtCmd::Workspace { action } => crate::wt_pool::workspace::run(cfg, action),
     };
     if ok {
         0

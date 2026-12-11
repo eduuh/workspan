@@ -291,6 +291,51 @@ pub enum WtCmd {
         #[command(subcommand)]
         action: PoolCmd,
     },
+    /// One piece of work across several repos: a worktree leased in each, released together once
+    /// every repo's PR is merged or closed. Until then cleanup, reap and the merge hook hold a
+    /// member whose own PR merged early.
+    Workspace {
+        #[command(subcommand)]
+        action: WorkspaceCmd,
+    },
+}
+
+/// `workspan wt workspace` subcommands; handlers in `wt_pool::workspace`.
+#[derive(Subcommand, Debug)]
+pub enum WorkspaceCmd {
+    /// Lease a worktree in every `--repo`, all or nothing. Re-running returns the same paths and
+    /// adds any new repo.
+    Create {
+        /// Workspace name (one path component).
+        name: String,
+        /// A repo to include, as `repo` or `repo:branch`. Repeat for each repo; the first is the
+        /// primary, the one `--task` is bound to.
+        #[arg(long = "repo", required = true)]
+        repos: Vec<String>,
+        /// Branch for repos given without one (default: the workspace name).
+        #[arg(long)]
+        branch: Option<String>,
+        /// Base branch new branches are cut from (default: each repo's default branch).
+        #[arg(long)]
+        base: Option<String>,
+        /// Task that owns the work: claimed for the primary repo, closed when the workspace is done.
+        #[arg(long)]
+        task: Option<String>,
+        /// Cut named worktrees instead of leasing pool slots.
+        #[arg(long)]
+        cold: bool,
+    },
+    /// Each repo's worktree, PR state, dirty and ahead counts, and whether the workspace is done.
+    Status { name: String },
+    /// Every workspace on this machine.
+    List,
+    /// Release the workspace once every PR is finished (else report what is pending). `--force`
+    /// releases now, discarding uncommitted changes.
+    Finish {
+        name: String,
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 /// `workspan wt pool` subcommands. Handlers live in the sibling `wt_pool` module; the enum stays here so

@@ -395,6 +395,77 @@ fn close_task(cfg: &Config, id: &str) {
     }
 }
 
+/// Run a `wt workspace` verb, answering with the data its `--json` envelope carries.
+pub fn dispatch(cfg: &Config, action: wt::WorkspaceCmd) -> Result<Value, Failure> {
+    match action {
+        wt::WorkspaceCmd::Create {
+            name,
+            repos,
+            branch,
+            base,
+            task,
+            cold,
+        } => {
+            let specs: Vec<RepoSpec> = repos.iter().map(|r| RepoSpec::parse(r)).collect();
+            create(
+                cfg,
+                &name,
+                &specs,
+                branch.as_deref(),
+                base.as_deref(),
+                task.as_deref(),
+                cold,
+            )
+        }
+        wt::WorkspaceCmd::Status { name } => status(&name),
+        wt::WorkspaceCmd::List => Ok(list()),
+        wt::WorkspaceCmd::Finish { name, force } => finish(cfg, &name, force),
+    }
+}
+
+/// The human form: the same data, pretty-printed.
+pub fn run(cfg: &Config, action: wt::WorkspaceCmd) -> bool {
+    match dispatch(cfg, action) {
+        Ok(v) => {
+            println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+            true
+        }
+        Err((_, msg)) => {
+            eprintln!("{RED}{msg}{NC}");
+            false
+        }
+    }
+}
+
+/// `wt pool return --json <path>`: hand one slot back and report the outcome. A workspace member
+/// returned this way leaves its workspace.
+pub fn return_json(cfg: &Config, target: Option<String>, force: bool) -> Result<Value, Failure> {
+    let Some(slot) = target
+        .as_deref()
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .and_then(|p| pool_slot_root(&p))
+    else {
+        return Err((
+            "invalid",
+            "wt pool return --json needs the absolute path of a pool slot".to_string(),
+        ));
+    };
+    let outcome = release_slot(cfg, &slot, force);
+    let ok = matches!(
+        outcome,
+        SlotRelease::Returned { .. } | SlotRelease::NotLeased { .. }
+    );
+    if !ok {
+        let msg = outcome
+            .message()
+            .unwrap_or_else(|| format!("{} is not a pool slot", slot.display()));
+        return Err(("not_returned", msg));
+    }
+    forget(&slot);
+    Ok(serde_json::to_value(&outcome).unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::git_integration_tests::build_repo_into;
