@@ -67,12 +67,19 @@ fn joined_user(name: &str) -> Option<String> {
 }
 
 /// Who to log in as on `name`: `[hosts.<name>] user`, then the user a `machine join` recorded,
-/// then this machine's own user.
+/// then the user the last sync wrote into its block, then this machine's own user. The block
+/// matters once a join is retired: its user would otherwise be lost, and the next sync would
+/// rewrite a working route with this machine's user name.
 fn login_user(cfg: &Config, name: &str) -> String {
+    let written = || {
+        let config = std::fs::read_to_string(crate::connect::ssh_dir().join("config")).ok()?;
+        tailnet::block_user(&config, name)
+    };
     cfg.hosts
         .get(name)
         .and_then(|h| h.user.clone())
         .or_else(|| joined_user(name))
+        .or_else(written)
         .or_else(|| std::env::var("USER").ok())
         .filter(|u| plain_user(u))
         .unwrap_or_else(|| "root".to_string())

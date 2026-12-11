@@ -234,6 +234,17 @@ pub fn upsert_block(config: &str, name: &str, block: &str) -> String {
     s
 }
 
+/// The `User` of `name`'s managed block in `config`: the login that the last sync wrote.
+pub fn block_user(config: &str, name: &str) -> Option<String> {
+    let open = format!("{BLOCK_OPEN}{name} >>>");
+    let close = format!("{BLOCK_CLOSE}{name} <<<");
+    config
+        .lines()
+        .skip_while(|l| l.trim_end() != open)
+        .take_while(|l| l.trim_end() != close)
+        .find_map(|l| l.trim().strip_prefix("User ").map(|u| u.trim().to_string()))
+}
+
 /// The machines that have a managed tailnet block in `config`.
 pub fn managed_names(config: &str) -> Vec<String> {
     config
@@ -336,6 +347,24 @@ mod tests {
             "station.example.ts.net ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA\n\
              station.example.ts.net ecdsa-sha2-nistp256 AAAAE2Vj=\n"
         );
+    }
+
+    #[test]
+    fn the_last_written_login_user_is_read_back_from_its_own_block() {
+        let t = parse_status(STATUS).unwrap();
+        let config = upsert_block(
+            &upsert_block(
+                "Host x\n  User other\n",
+                "station",
+                &ssh_block(t.find("station").unwrap(), "dush"),
+            ),
+            "mac",
+            &ssh_block(t.find("mac").unwrap(), "me"),
+        );
+        assert_eq!(block_user(&config, "station").as_deref(), Some("dush"));
+        assert_eq!(block_user(&config, "mac").as_deref(), Some("me"));
+        assert_eq!(block_user(&config, "x"), None, "only managed blocks count");
+        assert_eq!(block_user(&config, "absent"), None);
     }
 
     #[test]
