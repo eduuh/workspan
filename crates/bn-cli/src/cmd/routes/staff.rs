@@ -75,6 +75,8 @@ pub(super) fn route(cfg: &Config, action: CmdStaff, json: bool) {
                 std::process::exit(crate::cmd::machine::run_mesh(cfg, &["leave".to_string(), name]))
             }
             MachineCmd::Mesh => std::process::exit(crate::cmd::machine::run_mesh(cfg, &["status".to_string()])),
+            MachineCmd::Tailnet { sync } => crate::cmd::tailnet::emit_tailnet(cfg, sync, json),
+            MachineCmd::Send { args } => std::process::exit(crate::cmd::tailnet::send(&args)),
         },
         CmdStaff::Cron {
             action,

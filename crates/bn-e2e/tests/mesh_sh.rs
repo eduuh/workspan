@@ -97,3 +97,23 @@ fn saved_nodes_are_listed_by_name() {
     );
     assert_eq!(out, "contabo\nlan-box\nreverse\n");
 }
+
+#[test]
+fn a_node_counts_as_on_the_tailnet_by_its_name_or_the_host_it_joined() {
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(home.path().join(".cache/bn")).unwrap();
+    fs::write(
+        home.path().join(".cache/bn/tailnet.status"),
+        "station ok 1 station.example.ts.net\nbox down 1 box.example.ts.net\nvps ok 1 vps-1.example.ts.net\n",
+    )
+    .unwrap();
+    let out = mesh_sh(
+        home.path(),
+        r#"bn_mesh_put station target dush@station
+           bn_mesh_put lab target root@vps-1.example.ts.net:22
+           bn_mesh_put box target me@box
+           bn_mesh_put far target root@203.0.113.9
+           for n in station lab box far; do bn_mesh_tailnet_ok "$n" && echo "$n yes" || echo "$n no"; done"#,
+    );
+    assert_eq!(out, "station yes\nlab yes\nbox no\nfar no\n");
+}

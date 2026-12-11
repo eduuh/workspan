@@ -22,6 +22,8 @@ use crate::resolver::Config;
 ///   * one `mcp:<name>` per configured MCP server;
 ///   * `home:<machine>`, so an agent pinned to a specific box by `[staff].home` can express that
 ///     pin as an ordinary requirement rather than a bespoke check.
+///   * one `pool:<repo>` per repo with a warm idle pool slot here, so placement can prefer the
+///     machine where a new agent starts in a checkout whose dependencies are already installed.
 ///
 /// Sorted and deduped, so a status diff shows real change rather than reordering.
 pub fn advertised_labels(cfg: &Config, base_dir: &std::path::Path) -> Vec<String> {
@@ -45,6 +47,12 @@ pub fn advertised_labels(cfg: &Config, base_dir: &std::path::Path) -> Vec<String
         mcp_names(cfg)
             .into_iter()
             .map(|m| format!("{MCP_PREFIX}{m}")),
+    );
+    labels.extend(
+        crate::pool::pooled_repos(cfg)
+            .into_iter()
+            .filter(|repo| crate::pool::pool_status(cfg, repo).warm > 0)
+            .map(|repo| format!("pool:{repo}")),
     );
     labels.sort();
     labels.dedup();

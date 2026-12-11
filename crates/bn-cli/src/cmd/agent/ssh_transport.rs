@@ -2,7 +2,7 @@
 //!
 //! Split out of `cmd::agent` because it is one self-contained concern: how a `repo:branch` that
 //! was launched with `--host` is reached. Callers keep using `agent::resolve_agent_transport` and
-//! `agent::SSH_SHARED_CONNECTION`, which `cmd::agent` re-exports.
+//! `agent::shared_ssh`, which `cmd::agent` re-exports.
 use crate::*;
 
 use super::{mesh, recorded_host, remote, resolve_agent_channel, resolve_tmux_target, tmux_exact_target};
@@ -18,7 +18,7 @@ fn ssh_tmux_command(args: &[&str]) -> String {
 /// `workspan agent msg` is three calls, and through a Dev Tunnel every new connection costs seconds.
 /// The socket path is the one tunnel-connect writes into `~/.ssh/config`, so a tunnel host's
 /// existing master is reused; any other host gets one on first use.
-pub(crate) const SSH_SHARED_CONNECTION: [&str; 6] = [
+const SSH_SHARED_CONNECTION: [&str; 6] = [
     "-o",
     "ControlMaster=auto",
     "-o",
@@ -27,18 +27,63 @@ pub(crate) const SSH_SHARED_CONNECTION: [&str; 6] = [
     "ControlPersist=10m",
 ];
 
-fn ssh_tmux_output(host: &str, args: &[&str]) -> Option<std::process::Output> {
-    let remote_cmd = ssh_tmux_command(args);
-    std::process::Command::new("ssh")
-        .arg("-tt")
+/// Set to `1` to print a line to stderr for every ssh a cross-machine call spawns, so its cost can
+/// be counted (`BN_SSH_TRACE=1 workspan agent msg … 2>&1 | grep -c ssh-trace`).
+const TRACE_ENV: &str = "BN_SSH_TRACE";
+
+/// Count one ssh to `host` under `BN_SSH_TRACE=1`; for a caller that builds its own ssh command.
+pub(crate) fn trace_ssh(host: &str) {
+    if std::env::var(TRACE_ENV).is_ok_and(|v| v == "1") {
+        eprintln!("ssh-trace: {host}");
+    }
+}
+
+/// An ssh to `host` on its shared connection, key auth only, with the host already the last
+/// argument: the caller adds the remote command. Every non-interactive cross-machine call goes
+/// through here, which is what makes `BN_SSH_TRACE` a complete count.
+pub(crate) fn shared_ssh(host: &str, connect_timeout_secs: u32) -> std::process::Command {
+    trace_ssh(host);
+    let mut cmd = std::process::Command::new("ssh");
+    cmd.args(["-o", "BatchMode=yes", "-o", &format!("ConnectTimeout={connect_timeout_secs}")])
         .args(SSH_SHARED_CONNECTION)
-        .args([host, remote_cmd.as_str()])
+        .arg(host);
+    cmd
+}
+
+fn ssh_tmux_output(host: &str, args: &[&str]) -> Option<std::process::Output> {
+    shared_ssh(host, 10)
+        .arg(ssh_tmux_command(args))
+        .stdin(std::process::Stdio::null())
         .output()
         .ok()
 }
 
 fn ssh_tmux_ok(host: &str, args: &[&str]) -> bool {
     ssh_tmux_output(host, args).is_some_and(|out| out.status.success())
+}
+
+/// Run a tmux command sequence on `host` with `input` on its stdin, in one ssh.
+fn ssh_tmux_with_input(host: &str, args: &[&str], input: &str) -> bool {
+    use std::io::Write;
+    let Ok(mut child) = shared_ssh(host, 10)
+        .arg(ssh_tmux_command(args))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    // Dropped after the write, so the remote `load-buffer -` sees end of input.
+    let wrote = child.stdin.take().is_some_and(|mut stdin| stdin.write_all(input.as_bytes()).is_ok());
+    child.wait().is_ok_and(|status| status.success()) && wrote
+}
+
+/// Load `text` from stdin into a named buffer and paste it into `target`: one tmux sequence, so
+/// one ssh, and the text never passes through a shell command line. A failed load leaves no
+/// buffer, so the paste fails too and nothing is typed.
+fn paste_args<'a>(buf: &'a str, target: &'a str) -> [&'a str; 11] {
+    ["load-buffer", "-b", buf, "-", ";", "paste-buffer", "-d", "-b", buf, "-t", target]
 }
 
 /// A tmux transport that reaches a remote host over SSH first, then speaks to the remote tmux
@@ -73,13 +118,7 @@ impl bn_core::agent::AgentTransport for SshTmuxTransport {
         keys.iter().all(|key| match key {
                 bn_core::agent::Key::Text(text) => {
                     let buf = self.buffer_name();
-                    ssh_tmux_ok(
-                        &self.host,
-                        &["set-buffer", "-b", &buf, "--", text],
-                    ) && ssh_tmux_ok(
-                        &self.host,
-                        &["paste-buffer", "-d", "-b", &buf, "-t", &self.target],
-                    )
+                    ssh_tmux_with_input(&self.host, &paste_args(&buf, &self.target), text)
                 }
                 bn_core::agent::Key::Submit => {
                     ssh_tmux_ok(&self.host, &["send-keys", "-t", &self.target, "-H", "0d"])
@@ -106,10 +145,8 @@ impl bn_core::agent::AgentTransport for SshTmuxTransport {
             "tmux list-panes -t {} -F '#{{pane_pid}}' && echo --- && ps -eo pid=,ppid=,args=",
             wt::shq(&self.target)
         );
-        let Some(out) = std::process::Command::new("ssh")
-            .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
-            .args(SSH_SHARED_CONNECTION)
-            .args([self.host.as_str(), &format!("{} sh -c {}", mesh::REMOTE_PATH, wt::shq(&remote))])
+        let Some(out) = shared_ssh(&self.host, 10)
+            .arg(format!("{} sh -c {}", mesh::REMOTE_PATH, wt::shq(&remote)))
             .stdin(std::process::Stdio::null())
             .output()
             .ok()
@@ -144,4 +181,15 @@ pub(crate) fn resolve_agent_transport(cfg: &Config, target: &str) -> Box<dyn bn_
         }
     }
     Box::new(bn_core::agent::TmuxTransport::new(&resolve_tmux_target(cfg, target)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_paste_is_one_tmux_sequence_with_the_text_kept_off_the_command_line() {
+        let cmd = ssh_tmux_command(&paste_args("bn-buf", "%3"));
+        assert!(cmd.ends_with("tmux 'load-buffer' '-b' 'bn-buf' '-' ';' 'paste-buffer' '-d' '-b' 'bn-buf' '-t' '%3'"), "{cmd}");
+    }
 }
