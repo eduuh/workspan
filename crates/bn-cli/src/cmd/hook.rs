@@ -4,6 +4,7 @@
 mod autopush;
 pub(crate) mod guard;
 mod merge_cleanup;
+mod statusline;
 
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -139,6 +140,7 @@ pub(crate) fn run(action: crate::cli::HookCmd) {
         HookCmd::Autopush { push: None } => autopush::run(&read_payload()),
         HookCmd::Autopush { push: Some(dir) } => autopush::push(&dir),
         HookCmd::MergeCleanup => merge_cleanup::run(&read_payload()),
+        HookCmd::Statusline => statusline::run(&read_payload()),
         HookCmd::DraftPrNudge => {
             let dir = std::env::var_os("CLAUDE_PROJECT_DIR")
                 .map(PathBuf::from)
