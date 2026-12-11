@@ -97,6 +97,57 @@ pub(crate) fn mark_seen(id: &str) {
     append_line(SEEN, id, 2000);
 }
 
+const SENT: &str = "msg-sent";
+const RECEIVED: &str = "msg-received";
+/// How far back a sender's recipients count toward the fan-out cap.
+const FANOUT_WINDOW_SECS: u64 = 600;
+/// Distinct agents one sender may start talking to inside the window. A third is refused: an agent
+/// announcing something to every live session is how unrelated sessions got interrupted.
+const FANOUT_MAX: usize = 2;
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// `sender` messaged `target`, sent from this machine.
+pub(crate) fn record_sent(sender: &str, target: &str) {
+    let line = format!("{}\t{}\t{}", now_secs(), super::normalize_target(sender), super::normalize_target(target));
+    append_line(SENT, &line, 2000);
+}
+
+/// A message from `from` was typed into `to`'s pane on this machine.
+pub(crate) fn record_received(from: &str, to: &str) {
+    let line = format!("{}\t{}", super::normalize_target(from), super::normalize_target(to));
+    append_line(RECEIVED, &line, 2000);
+}
+
+/// `sender` messaging `target` now would be its third new recipient in the window, and `target`
+/// never wrote to it first.
+pub(crate) fn over_fanout(sender: &str, target: &str) -> bool {
+    over_fanout_in(&read_lines(SENT), &read_lines(RECEIVED), sender, target, now_secs())
+}
+
+fn over_fanout_in(sent: &[String], received: &[String], sender: &str, target: &str, now: u64) -> bool {
+    let (sender, target) = (super::normalize_target(sender), super::normalize_target(target));
+    if received.iter().any(|l| l.split_once('\t') == Some((target.as_str(), sender.as_str()))) {
+        return false;
+    }
+    let mut recent: Vec<&str> = sent
+        .iter()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            let at: u64 = f.next()?.parse().ok()?;
+            (f.next()? == sender && now.saturating_sub(at) <= FANOUT_WINDOW_SECS).then_some(f.next()?)
+        })
+        .collect();
+    recent.sort_unstable();
+    recent.dedup();
+    !recent.contains(&target.as_str()) && recent.len() >= FANOUT_MAX
+}
+
 /// Remember who sent the ask `id`, for `workspan agent reply`.
 pub(crate) fn record_ask(id: &str, from: &str) {
     let line = serde_json::json!({ "id": id, "from": from }).to_string();
@@ -241,12 +292,26 @@ pub(crate) fn emit_reply(cfg: &crate::Config, id: &str, text: &str, as_json: boo
         ask: false,
         reply_to: Some(id.to_string()),
     };
-    super::emit_agent_msg(cfg, &asker, text, None, wire, as_json);
+    super::emit_agent_msg(cfg, &asker, text, None, wire, false, as_json);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fanout_caps_new_recipients_but_not_replies_or_repeats() {
+        let sent: Vec<String> = ["1000\tws:a\tws:b", "1000\tws:a\tws:c", "1\tws:a\tws:old"]
+            .iter()
+            .map(|l| l.to_string())
+            .collect();
+        let received = vec!["ws:d\tws:a".to_string()];
+        let over = |target| over_fanout_in(&sent, &received, "ws:a", target, 1100);
+        assert!(over("ws:e"), "a third new recipient in the window is refused");
+        assert!(!over("ws:b"), "an agent already in the conversation is not new");
+        assert!(!over("ws:d"), "an agent that wrote first can be answered");
+        assert!(!over_fanout_in(&sent, &received, "ws:a", "ws:e", 5000), "the window expires");
+    }
 
     #[test]
     fn the_wire_rides_as_hidden_flags() {
