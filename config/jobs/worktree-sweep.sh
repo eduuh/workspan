@@ -11,7 +11,7 @@
 # config/agents/worktree-sweep.md for why this is allowed to run unattended at all.
 set -u
 
-BN="${BN:-bn}"
+BN="${BN:-workspan}"
 BN_SWEEP_REPO="${BN_SWEEP_REPO:-all}"
 BN_SWEEP_DRYRUN="${BN_SWEEP_DRYRUN:-0}"
 
@@ -46,7 +46,7 @@ Then report: what was rescued (branch and SHA), what was reclaimed and the evide
 safe, how many pool slots went back to warm, and what is left for a human to decide. If a leak
 class keeps recurring, file it with 'workspan task add' instead of sweeping it by hand every other day."
 
-set -- --repo bn --skill worktree-sweep --branch "$branch" \
+set -- --repo workspan --skill worktree-sweep --branch "$branch" \
        --name "worktree sweep" --fresh --agent
 
 if [ "$BN_SWEEP_DRYRUN" = "1" ]; then
