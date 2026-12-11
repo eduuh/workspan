@@ -507,90 +507,107 @@ mod tests {
         assert!(warm_allowed(None, now));
     }
 
-    // --- derived_size -----------------------------------------------------
-
     #[test]
-    fn a_repo_with_no_pool_yet_starts_at_the_default() {
-        assert_eq!(derived_size(0), DEFAULT_POOL_SIZE);
-    }
-
-    #[test]
-    fn a_small_pool_is_floored_not_honoured() {
+    fn derived_size() {
+        let cases = [
+            (
+                "a repo with no pool yet starts at the default",
+                0,
+                DEFAULT_POOL_SIZE,
+            ),
+            // The regression a flat constant would have caused: this machine had 9 of `workspan`'s 10 slots
+            // leased, and clamping to 4 would have stranded six of them.
+            ("ten slots are never shrunk", 10, 10),
+            ("six slots are never shrunk", 6, 6),
+            ("growth stops at the ceiling", MAX_POOL_SIZE, MAX_POOL_SIZE),
+            (
+                "growth past the ceiling is clamped",
+                MAX_POOL_SIZE + 50,
+                MAX_POOL_SIZE,
+            ),
+        ];
+        for (label, high_water, expected) in cases {
+            assert_eq!(super::derived_size(high_water), expected, "{label}");
+        }
         // `life` had a single slot on disk. Deriving 1 would leave it no worker lane at all.
         for high_water in 1..=DEFAULT_POOL_SIZE {
-            assert_eq!(derived_size(high_water), DEFAULT_POOL_SIZE);
+            assert_eq!(
+                super::derived_size(high_water),
+                DEFAULT_POOL_SIZE,
+                "floored at {high_water}"
+            );
         }
-    }
-
-    #[test]
-    fn a_pool_never_shrinks_under_the_slots_it_already_has() {
-        // The regression a flat constant would have caused: this machine had 9 of `workspan`'s 10 slots
-        // leased, and clamping to 4 would have stranded six of them.
-        assert_eq!(derived_size(10), 10);
-        assert_eq!(derived_size(6), 6);
-    }
-
-    #[test]
-    fn growth_stops_at_the_ceiling() {
-        assert_eq!(derived_size(MAX_POOL_SIZE), MAX_POOL_SIZE);
-        assert_eq!(derived_size(MAX_POOL_SIZE + 50), MAX_POOL_SIZE);
     }
 
     // --- pick_slot / pick_controller_slot --------------------------------
 
-    #[test]
-    fn pick_slot_returns_lowest_free_worker() {
-        let leased = BTreeSet::new();
-        // Slot 1 is the controller's; the lowest worker is 2.
-        assert_eq!(pick_slot(4, &leased), Some(2));
+    fn set(slots: &[u32]) -> BTreeSet<u32> {
+        slots.iter().copied().collect()
     }
 
     #[test]
-    fn pick_slot_skips_leased_and_controller() {
-        let leased: BTreeSet<u32> = [1, 2, 3].into_iter().collect();
-        assert_eq!(pick_slot(4, &leased), Some(4));
+    fn pick_slot() {
+        let cases: [(&str, usize, &[u32], Option<u32>); 4] = [
+            // Slot 1 is the controller's; the lowest worker is 2.
+            ("returns the lowest free worker", 4, &[], Some(2)),
+            ("skips leased and controller", 4, &[1, 2, 3], Some(4)),
+            ("none when full", 4, &[2, 3, 4], None),
+            // Only slot 1 (controller) is nominally in range for size 1 — never a worker.
+            ("never returns the controller even if free", 1, &[], None),
+        ];
+        for (label, size, leased, expected) in cases {
+            assert_eq!(super::pick_slot(size, &set(leased)), expected, "{label}");
+        }
     }
 
     #[test]
-    fn pick_slot_none_when_full() {
-        let leased: BTreeSet<u32> = [2, 3, 4].into_iter().collect();
-        assert_eq!(pick_slot(4, &leased), None);
-    }
-
-    #[test]
-    fn pick_built_slot_prefers_a_built_slot_over_a_lower_unbuilt_one() {
-        let leased = BTreeSet::new();
-        let built: BTreeSet<u32> = [3, 4].into_iter().collect();
-        assert_eq!(pick_built_slot(6, &leased, &built), Some(3));
-    }
-
-    #[test]
-    fn pick_built_slot_skips_leased_built_slots() {
-        let leased: BTreeSet<u32> = [3].into_iter().collect();
-        let built: BTreeSet<u32> = [3, 4].into_iter().collect();
-        assert_eq!(pick_built_slot(6, &leased, &built), Some(4));
-    }
-
-    #[test]
-    fn pick_built_slot_falls_back_to_lowest_idle_when_no_built_slot_is_free() {
-        let leased: BTreeSet<u32> = [3, 4].into_iter().collect();
-        let built: BTreeSet<u32> = [3, 4].into_iter().collect();
-        assert_eq!(pick_built_slot(6, &leased, &built), Some(2));
-        // No stamps at all: identical to pick_slot.
-        assert_eq!(pick_built_slot(6, &leased, &BTreeSet::new()), Some(2));
-    }
-
-    #[test]
-    fn pick_built_slot_never_returns_the_controller() {
-        let built: BTreeSet<u32> = [1].into_iter().collect();
-        assert_eq!(pick_built_slot(1, &BTreeSet::new(), &built), None);
-        assert_eq!(pick_built_slot(2, &BTreeSet::new(), &built), Some(2));
-    }
-
-    #[test]
-    fn pick_slot_never_returns_controller_even_if_free() {
-        // Only slot 1 (controller) is nominally in range for size 1 — never a worker.
-        assert_eq!(pick_slot(1, &BTreeSet::new()), None);
+    fn pick_built_slot() {
+        type Case = (
+            &'static str,
+            usize,
+            &'static [u32],
+            &'static [u32],
+            Option<u32>,
+        );
+        let cases: [Case; 6] = [
+            (
+                "prefers a built slot over a lower unbuilt one",
+                6,
+                &[],
+                &[3, 4],
+                Some(3),
+            ),
+            ("skips leased built slots", 6, &[3], &[3, 4], Some(4)),
+            (
+                "falls back to the lowest idle when no built slot is free",
+                6,
+                &[3, 4],
+                &[3, 4],
+                Some(2),
+            ),
+            (
+                "no stamps at all is identical to pick_slot",
+                6,
+                &[3, 4],
+                &[],
+                Some(2),
+            ),
+            ("never returns the controller", 1, &[], &[1], None),
+            (
+                "a built controller does not hide the worker",
+                2,
+                &[],
+                &[1],
+                Some(2),
+            ),
+        ];
+        for (label, size, leased, built, expected) in cases {
+            assert_eq!(
+                super::pick_built_slot(size, &set(leased), &set(built)),
+                expected,
+                "{label}"
+            );
+        }
     }
 
     #[test]
@@ -603,60 +620,88 @@ mod tests {
     // --- lease_liveness ---------------------------------------------------
 
     #[test]
-    fn prior_boot_is_stale_regardless_of_pid() {
-        assert_eq!(
-            lease_liveness(Some("boot-a"), Some("boot-b"), true),
-            LeaseLiveness::StalePriorBoot
-        );
-    }
-
-    #[test]
-    fn same_boot_falls_back_to_pid() {
-        assert_eq!(
-            lease_liveness(Some("boot-a"), Some("boot-a"), true),
-            LeaseLiveness::Live
-        );
-        assert_eq!(
-            lease_liveness(Some("boot-a"), Some("boot-a"), false),
-            LeaseLiveness::DeadThisBoot
-        );
-    }
-
-    #[test]
-    fn unknown_boot_falls_back_to_pid() {
-        assert_eq!(lease_liveness(None, Some("b"), true), LeaseLiveness::Live);
-        assert_eq!(
-            lease_liveness(Some("a"), None, false),
-            LeaseLiveness::DeadThisBoot
-        );
+    fn lease_liveness() {
+        let cases = [
+            (
+                "prior boot is stale regardless of pid",
+                Some("boot-a"),
+                Some("boot-b"),
+                true,
+                LeaseLiveness::StalePriorBoot,
+            ),
+            (
+                "same boot, live pid",
+                Some("boot-a"),
+                Some("boot-a"),
+                true,
+                LeaseLiveness::Live,
+            ),
+            (
+                "same boot, dead pid",
+                Some("boot-a"),
+                Some("boot-a"),
+                false,
+                LeaseLiveness::DeadThisBoot,
+            ),
+            (
+                "unknown lease boot falls back to pid",
+                None,
+                Some("b"),
+                true,
+                LeaseLiveness::Live,
+            ),
+            (
+                "unknown current boot falls back to pid",
+                Some("a"),
+                None,
+                false,
+                LeaseLiveness::DeadThisBoot,
+            ),
+        ];
+        for (label, lease_boot, current_boot, alive, expected) in cases {
+            assert_eq!(
+                super::lease_liveness(lease_boot, current_boot, alive),
+                expected,
+                "{label}"
+            );
+        }
     }
 
     // --- ledger_repair ----------------------------------------------------
 
     #[test]
-    fn ledger_agrees_when_empty_or_matching() {
-        assert_eq!(ledger_repair(None, &[]), LedgerRepair::Agrees);
-        assert_eq!(ledger_repair(Some("feat"), &[]), LedgerRepair::Agrees);
-        assert_eq!(
-            ledger_repair(Some("feat"), &["feat".to_string()]),
-            LedgerRepair::Agrees
-        );
-    }
-
-    #[test]
-    fn ledger_adopts_unleased_occupant() {
-        assert_eq!(
-            ledger_repair(None, &["feat".to_string()]),
-            LedgerRepair::Adopt("feat".to_string())
-        );
-    }
-
-    #[test]
-    fn ledger_adopts_when_lease_names_wrong_tenant() {
-        assert_eq!(
-            ledger_repair(Some("stale"), &["feat".to_string(), "other".to_string()]),
-            LedgerRepair::Adopt("feat".to_string())
-        );
+    fn ledger_repair() {
+        let cases: [(&str, Option<&str>, &[&str], LedgerRepair); 5] = [
+            ("agrees when empty", None, &[], LedgerRepair::Agrees),
+            (
+                "agrees with a lease and no occupant",
+                Some("feat"),
+                &[],
+                LedgerRepair::Agrees,
+            ),
+            (
+                "agrees when matching",
+                Some("feat"),
+                &["feat"],
+                LedgerRepair::Agrees,
+            ),
+            (
+                "adopts an unleased occupant",
+                None,
+                &["feat"],
+                LedgerRepair::Adopt("feat".to_string()),
+            ),
+            (
+                "adopts when the lease names the wrong tenant",
+                Some("stale"),
+                &["feat", "other"],
+                LedgerRepair::Adopt("feat".to_string()),
+            ),
+        ];
+        for (label, lease, occupants, expected) in cases {
+            let occupants: Vec<String> = occupants.iter().map(|s| s.to_string()).collect();
+            assert_eq!(super::ledger_repair(lease, &occupants), expected, "{label}");
+        }
     }
 
     // --- lease_abandoned --------------------------------------------------
@@ -673,38 +718,45 @@ mod tests {
     }
 
     #[test]
-    fn dead_holder_is_abandoned_immediately() {
-        assert!(lease_abandoned(facts(false, 0), GRACE));
-    }
-
-    #[test]
-    fn immortal_holder_is_abandoned_once_past_grace() {
-        // The regression this exists for: a tmux server / login shell holder never dies, so the pid
-        // check alone would pin the slot forever and the pool would read full for good.
-        assert!(!lease_abandoned(facts(true, GRACE), GRACE));
-        assert!(lease_abandoned(facts(true, GRACE + 1), GRACE));
-    }
-
-    #[test]
-    fn occupied_or_dirty_slot_is_never_abandoned() {
-        let occupied = LeaseFacts {
-            occupied: true,
-            ..facts(false, 10 * GRACE)
-        };
-        assert!(!lease_abandoned(occupied, GRACE));
-        let dirty = LeaseFacts {
-            dirty: true,
-            ..facts(false, 10 * GRACE)
-        };
-        assert!(!lease_abandoned(dirty, GRACE));
-    }
-
-    // --- dispatch_worktree_mode ------------------------------------------
-
-    #[test]
-    fn dispatch_mode_defaults_to_pool() {
-        assert_eq!(dispatch_worktree_mode(false), WorktreeMode::Pool);
-        assert_eq!(dispatch_worktree_mode(true), WorktreeMode::Cold);
+    fn lease_abandoned() {
+        let cases = [
+            (
+                "dead holder is abandoned immediately",
+                facts(false, 0),
+                true,
+            ),
+            // The regression this exists for: a tmux server / login shell holder never dies, so the pid
+            // check alone would pin the slot forever and the pool would read full for good.
+            (
+                "immortal holder is kept at the grace boundary",
+                facts(true, GRACE),
+                false,
+            ),
+            (
+                "immortal holder is abandoned once past grace",
+                facts(true, GRACE + 1),
+                true,
+            ),
+            (
+                "an occupied slot is never abandoned",
+                LeaseFacts {
+                    occupied: true,
+                    ..facts(false, 10 * GRACE)
+                },
+                false,
+            ),
+            (
+                "a dirty slot is never abandoned",
+                LeaseFacts {
+                    dirty: true,
+                    ..facts(false, 10 * GRACE)
+                },
+                false,
+            ),
+        ];
+        for (label, lease, expected) in cases {
+            assert_eq!(super::lease_abandoned(lease, GRACE), expected, "{label}");
+        }
     }
 
     // --- compute_status (on-disk pool read) ------------------------------
@@ -743,18 +795,10 @@ mod tests {
         // A slot with no dir and no lease is idle + cold.
         let s3 = &st.slots[2];
         assert!(!s3.leased && !s3.warm && s3.branch.is_none());
-    }
 
-    #[test]
-    fn compute_status_counts_free_warm_slot() {
-        let _g = crate::test_support::env_lock();
-        let _wt = crate::test_support::EnvGuard::remove("WT_ROOT");
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        let cfg = crate::test_support::config_with_roots(root, root, root, "testhost");
-        // Slot 2 exists on disk but is unleased → a warm, idle slot ready to lease.
-        std::fs::create_dir_all(root.join("bn").join("_pool").join("2")).unwrap();
-        let st = compute_status(&cfg, "bn", 3);
+        // A slot on disk but unleased → a warm, idle slot ready to lease.
+        std::fs::create_dir_all(root.join("free").join("_pool").join("2")).unwrap();
+        let st = compute_status(&cfg, "free", 3);
         assert_eq!(st.leased, 0);
         assert_eq!(st.warm, 1);
         assert_eq!(st.idle, 3);

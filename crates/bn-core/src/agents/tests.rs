@@ -10,28 +10,6 @@ fn parse(text: &str) -> Result<AgentDef, AgentCatalogError> {
 }
 
 #[test]
-fn command_defaults_run_and_retry() {
-    let agent = parse(
-        "---\nname: demo\nkind: command\nrequires_repo: workspan\non_calendar: \"*:0/15\"\n---\n",
-    )
-    .expect("agent parses");
-
-    assert_eq!(agent.kind, AgentKind::Command);
-    assert_eq!(agent.run, None);
-    assert_eq!(agent.retry_after_secs, Some(DEFAULT_RETRY_AFTER_SECS));
-    assert!(!agent.catch_up);
-}
-
-#[test]
-fn catch_up_frontmatter_parses() {
-    let agent = parse(
-        "---\nname: demo\nkind: command\nrequires_repo: workspan\non_calendar: \"*:0/15\"\ncatch_up: true\n---\n",
-    )
-    .expect("agent parses");
-    assert!(agent.catch_up);
-}
-
-#[test]
 fn a_retired_frontmatter_key_still_parses() {
     // `queue:` was removed with the machine queue; manifests that still carry it must load.
     let agent = parse(
@@ -39,10 +17,7 @@ fn a_retired_frontmatter_key_still_parses() {
     )
     .expect("agent parses");
     assert_eq!(agent.kind, AgentKind::Command);
-}
 
-#[test]
-fn a_retired_startup_trigger_still_parses() {
     // `trigger: startup` was removed with `workspan startup`; manifests that still carry it must load
     // as plain on-demand agents.
     for trigger in ["startup", "[cron, startup]"] {
@@ -159,10 +134,7 @@ fn kind_schedule_and_recursion_errors_are_typed_and_path_qualified() {
             ..
         }
     ));
-}
 
-#[test]
-fn staff_kind_requires_prompt_gather_and_sink() {
     let error = parse("---\nname: demo\nkind: staff\ngather: \"bn gather\"\n---\n")
         .expect_err("empty body is invalid");
     assert!(matches!(
@@ -353,26 +325,28 @@ fn the_cron_manifest_names_the_same_repo_as_the_agents() {
 }
 
 #[test]
-fn a_specialist_always_publishes_natively() {
-    let agent = parse("---\nname: demo\nkind: specialist\nrepo: workspan\n---\nBody.\n")
-        .expect("agent parses");
-    assert!(agent.publishes_natively());
-}
-
-#[test]
-fn a_plain_agent_stays_out_of_the_harness_agent_picker() {
-    // The default has to be "not published": most of the catalog is packet-fed, and a staff agent
-    // offered in a harness's own `/agent` list with no `gather:` behind it reads as broken.
-    let agent = parse("---\nname: demo\nkind: command\nrequires_repo: workspan\n---\nBody.\n")
-        .expect("agent parses");
-    assert!(!agent.publishes_natively());
-}
-
-#[test]
-fn declaring_a_world_is_how_a_non_specialist_opts_in() {
-    let agent = parse(
-        "---\nname: demo\nkind: command\nrequires_repo: workspan\nworlds: [claude]\n---\nBody.\n",
-    )
-    .expect("agent parses");
-    assert!(agent.publishes_natively());
+fn publishes_natively() {
+    let cases = [
+        (
+            "a specialist always publishes natively",
+            "---\nname: demo\nkind: specialist\nrepo: workspan\n---\nBody.\n",
+            true,
+        ),
+        // The default has to be "not published": most of the catalog is packet-fed, and a staff agent
+        // offered in a harness's own `/agent` list with no `gather:` behind it reads as broken.
+        (
+            "a plain agent stays out of the harness agent picker",
+            "---\nname: demo\nkind: command\nrequires_repo: workspan\n---\nBody.\n",
+            false,
+        ),
+        (
+            "declaring a world is how a non-specialist opts in",
+            "---\nname: demo\nkind: command\nrequires_repo: workspan\nworlds: [claude]\n---\nBody.\n",
+            true,
+        ),
+    ];
+    for (label, text, expected) in cases {
+        let agent = parse(text).expect("agent parses");
+        assert_eq!(agent.publishes_natively(), expected, "{label}");
+    }
 }

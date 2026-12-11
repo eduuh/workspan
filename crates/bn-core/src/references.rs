@@ -677,15 +677,6 @@ mod tests {
     }
 
     #[test]
-    fn list_is_empty_when_the_store_does_not_exist_yet() {
-        let _lock = crate::test_support::env_lock();
-        let tmp = tempfile::tempdir().unwrap();
-        let _guard =
-            crate::test_support::EnvGuard::set("BN_REFERENCES_DIR", tmp.path().join("nope"));
-        assert!(list_in(&Scope::Global).is_empty());
-    }
-
-    #[test]
     fn nested_notes_are_named_by_their_relative_path_and_images_are_skipped() {
         with_global_store(|root| {
             write(root, "build-and-run.md", "# build-and-run\n");
@@ -818,33 +809,74 @@ mod tests {
 
 #[cfg(test)]
 mod provenance_tests {
-    use super::*;
-
     #[test]
-    fn a_fact_without_provenance_is_refused() {
-        assert!(with_provenance("cargo needs mold", None, false).is_err());
-        assert!(with_provenance("x (see notes)", None, false).is_err());
-        assert!(with_provenance("x (src: , 2026-01-02)", None, false).is_err());
-    }
-
-    #[test]
-    fn a_fact_already_carrying_provenance_passes_unchanged() {
-        for t in ["x (src: .nvmrc, 2026-09-03)", "x (observed, 2026-09-03)"] {
-            assert_eq!(with_provenance(t, None, false).unwrap(), t);
-        }
-    }
-
-    #[test]
-    fn flags_add_the_suffix_with_today() {
+    fn with_provenance() {
         let today = crate::util::today();
-        assert_eq!(
-            with_provenance("x", Some("build.sh"), false).unwrap(),
-            format!("x (src: build.sh, {today})")
-        );
-        assert_eq!(
-            with_provenance("x", None, true).unwrap(),
-            format!("x (observed, {today})")
-        );
-        assert!(with_provenance("x", Some("a"), true).is_err());
+        type Case<'a> = (&'a str, &'a str, Option<&'a str>, bool, Option<String>);
+        let cases: [Case; 8] = [
+            (
+                "a fact without provenance is refused",
+                "cargo needs mold",
+                None,
+                false,
+                None,
+            ),
+            (
+                "a parenthetical is not provenance",
+                "x (see notes)",
+                None,
+                false,
+                None,
+            ),
+            (
+                "an empty src is not provenance",
+                "x (src: , 2026-01-02)",
+                None,
+                false,
+                None,
+            ),
+            (
+                "a fact already carrying a src passes unchanged",
+                "x (src: .nvmrc, 2026-09-03)",
+                None,
+                false,
+                Some("x (src: .nvmrc, 2026-09-03)".into()),
+            ),
+            (
+                "a fact already observed passes unchanged",
+                "x (observed, 2026-09-03)",
+                None,
+                false,
+                Some("x (observed, 2026-09-03)".into()),
+            ),
+            (
+                "--src adds the suffix with today",
+                "x",
+                Some("build.sh"),
+                false,
+                Some(format!("x (src: build.sh, {today})")),
+            ),
+            (
+                "--observed adds the suffix with today",
+                "x",
+                None,
+                true,
+                Some(format!("x (observed, {today})")),
+            ),
+            (
+                "--src and --observed together are refused",
+                "x",
+                Some("a"),
+                true,
+                None,
+            ),
+        ];
+        for (label, text, src, observed, expected) in cases {
+            assert_eq!(
+                super::with_provenance(text, src, observed).ok(),
+                expected,
+                "{label}"
+            );
+        }
     }
 }

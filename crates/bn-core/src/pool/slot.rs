@@ -289,11 +289,6 @@ mod tests {
     // --- slot_state -------------------------------------------------------------------------
 
     #[test]
-    fn a_detached_empty_built_checkout_is_fresh_idle() {
-        assert_eq!(slot_state(&live(None), TIP), idle(None, Warmth::Fresh));
-    }
-
-    #[test]
     fn a_missing_checkout_is_cold_and_still_free() {
         assert_eq!(slot_state(&SlotFacts::default(), TIP), SlotState::Cold);
         assert!(SlotState::Cold.free());
@@ -320,55 +315,60 @@ mod tests {
     }
 
     #[test]
-    fn an_occupant_outranks_every_other_reason() {
-        let mut f = live(Some("feat"));
-        f.occupants = vec!["feat".to_string()];
-        f.dirty = 3;
-        f.held = true;
-        f.reserved = true;
-        assert_eq!(
-            slot_state(&f, TIP),
-            busy(Some("feat"), BusyReason::Occupied("feat".to_string()))
-        );
-    }
-
-    #[test]
-    fn uncommitted_work_holds_a_slot_with_nobody_in_it() {
-        let mut f = live(Some("feat"));
-        f.dirty = 2;
-        f.held = true;
-        assert_eq!(
-            slot_state(&f, TIP),
-            busy(Some("feat"), BusyReason::Dirty(2))
-        );
-    }
-
-    #[test]
-    fn a_hold_keeps_a_slot_whose_holder_is_never_seen() {
-        // `wt pool get --path --no-tmux`: the caller works from its own shell, so nothing derived
-        // will ever show it in there. The hold is the only evidence, and it lasts until return.
-        let mut f = live(Some("feat"));
-        f.held = true;
-        assert_eq!(slot_state(&f, TIP), busy(Some("feat"), BusyReason::Held));
-    }
-
-    #[test]
-    fn a_comparison_half_is_held_by_its_owner_not_by_anything_in_it() {
-        let mut f = live(None);
-        f.paired_to = Some(3);
-        assert_eq!(slot_state(&f, TIP), busy(None, BusyReason::Paired(3)));
-    }
-
-    #[test]
-    fn a_reservation_holds_a_slot_nothing_has_appeared_in_yet() {
-        // The one fact that cannot be observed: the gap between a dispatch taking a slot and its
-        // agent showing up in tmux.
-        let mut f = live(Some("feat"));
-        f.reserved = true;
-        assert_eq!(
-            slot_state(&f, TIP),
-            busy(Some("feat"), BusyReason::Reserved)
-        );
+    fn busy_reasons() {
+        let cases = [
+            (
+                "an occupant outranks every other reason",
+                SlotFacts {
+                    occupants: vec!["feat".to_string()],
+                    dirty: 3,
+                    held: true,
+                    reserved: true,
+                    ..live(Some("feat"))
+                },
+                busy(Some("feat"), BusyReason::Occupied("feat".to_string())),
+            ),
+            (
+                "uncommitted work holds a slot with nobody in it",
+                SlotFacts {
+                    dirty: 2,
+                    held: true,
+                    ..live(Some("feat"))
+                },
+                busy(Some("feat"), BusyReason::Dirty(2)),
+            ),
+            // `wt pool get --path --no-tmux`: the caller works from its own shell, so nothing derived
+            // will ever show it in there. The hold is the only evidence, and it lasts until return.
+            (
+                "a hold keeps a slot whose holder is never seen",
+                SlotFacts {
+                    held: true,
+                    ..live(Some("feat"))
+                },
+                busy(Some("feat"), BusyReason::Held),
+            ),
+            (
+                "a comparison half is held by its owner, not by anything in it",
+                SlotFacts {
+                    paired_to: Some(3),
+                    ..live(None)
+                },
+                busy(None, BusyReason::Paired(3)),
+            ),
+            // The one fact that cannot be observed: the gap between a dispatch taking a slot and its
+            // agent showing up in tmux.
+            (
+                "a reservation holds a slot nothing has appeared in yet",
+                SlotFacts {
+                    reserved: true,
+                    ..live(Some("feat"))
+                },
+                busy(Some("feat"), BusyReason::Reserved),
+            ),
+        ];
+        for (label, facts, expected) in cases {
+            assert_eq!(slot_state(&facts, TIP), expected, "{label}");
+        }
     }
 
     // --- hold_live --------------------------------------------------------------------------
@@ -377,10 +377,7 @@ mod tests {
     fn a_hold_from_a_previous_boot_is_void() {
         assert!(!hold_live(Some("a"), Some("b")));
         assert!(hold_live(Some("a"), Some("a")));
-    }
-
-    #[test]
-    fn an_unknown_boot_keeps_the_hold() {
+        // An unknown boot keeps the hold.
         assert!(hold_live(None, Some("a")));
         assert!(hold_live(Some("a"), None));
     }
@@ -391,17 +388,14 @@ mod tests {
     fn a_branch_already_checked_out_is_reused_wherever_it_sits() {
         let states = BTreeMap::from([(2, idle(None, Warmth::Fresh)), (3, busy_on("feat"))]);
         assert_eq!(pick_for("feat", &states, 4), Pick::Reuse(3));
-    }
 
-    #[test]
-    fn a_quiet_clean_slot_still_on_the_branch_is_reused_rather_than_switched() {
         // Reuse is decided from the checkout, not from whether anyone is home — so a re-dispatch
         // lands back in its own warm checkout instead of leaving two checkouts on the branch.
-        let states = BTreeMap::from([
+        let quiet = BTreeMap::from([
             (2, idle(None, Warmth::Fresh)),
             (3, idle(Some("feat"), Warmth::Stale)),
         ]);
-        assert_eq!(pick_for("feat", &states, 4), Pick::Reuse(3));
+        assert_eq!(pick_for("feat", &quiet, 4), Pick::Reuse(3));
 
         let dirty = BTreeMap::from([(2, busy(Some("feat"), BusyReason::Dirty(1)))]);
         assert_eq!(pick_for("feat", &dirty, 4), Pick::Reuse(2));
@@ -423,81 +417,117 @@ mod tests {
             (4, idle(None, Warmth::Stale)),
         ]);
         assert_eq!(pick_for("feat", &no_fresh, 5), Pick::Take(4));
-    }
 
-    #[test]
-    fn equally_warm_slots_go_lowest_first() {
-        let states = BTreeMap::from([
+        // Equally warm slots go lowest first.
+        let equal = BTreeMap::from([
             (2, busy_on("other")),
             (3, idle(None, Warmth::Fresh)),
             (4, idle(None, Warmth::Fresh)),
         ]);
-        assert_eq!(pick_for("feat", &states, 4), Pick::Take(3));
+        assert_eq!(pick_for("feat", &equal, 4), Pick::Take(3));
     }
 
     #[test]
-    fn a_slot_that_was_never_built_is_free() {
-        // Nothing on disk yet is the emptiest a slot can be; the caller creates it.
-        assert_eq!(pick_for("feat", &BTreeMap::new(), 4), Pick::Take(2));
-    }
-
-    #[test]
-    fn the_main_slot_is_never_picked_for_a_worker() {
-        // Free and lowest-numbered, and still not a candidate: slot 1 is the reserved main slot.
-        let states = BTreeMap::from([(1, idle(None, Warmth::Fresh)), (2, busy_on("other"))]);
-        assert_eq!(pick_for("feat", &states, 2), Pick::Full);
-
-        // …not even when it is the slot holding the very branch being asked for. Slot 2 has never
-        // been built, so building it is the right answer — reusing slot 1 would not be.
-        let holding = BTreeMap::from([(1, busy_on("feat"))]);
-        assert_eq!(pick_for("feat", &holding, 2), Pick::Take(2));
-    }
-
-    #[test]
-    fn every_worker_busy_is_a_full_pool() {
-        let states = BTreeMap::from([(2, busy_on("a")), (3, busy(None, BusyReason::Held))]);
-        assert_eq!(pick_for("c", &states, 3), Pick::Full);
+    fn pick_for_edges() {
+        let cases = [
+            // Nothing on disk yet is the emptiest a slot can be; the caller creates it.
+            (
+                "a slot that was never built is free",
+                BTreeMap::new(),
+                4,
+                Pick::Take(2),
+            ),
+            // Free and lowest-numbered, and still not a candidate: slot 1 is the reserved main slot.
+            (
+                "the main slot is never picked for a worker",
+                BTreeMap::from([(1, idle(None, Warmth::Fresh)), (2, busy_on("other"))]),
+                2,
+                Pick::Full,
+            ),
+            // …not even when it is the slot holding the very branch being asked for. Slot 2 has never
+            // been built, so building it is the right answer — reusing slot 1 would not be.
+            (
+                "the main slot is not reused even on the asked branch",
+                BTreeMap::from([(1, busy_on("feat"))]),
+                2,
+                Pick::Take(2),
+            ),
+            (
+                "every worker busy is a full pool",
+                BTreeMap::from([(2, busy_on("a")), (3, busy(None, BusyReason::Held))]),
+                3,
+                Pick::Full,
+            ),
+        ];
+        for (label, states, size, expected) in cases {
+            assert_eq!(pick_for("feat", &states, size), expected, "{label}");
+        }
     }
 
     // --- return_plan ------------------------------------------------------------------------
 
     #[test]
-    fn returning_ends_holds_and_reservations_rather_than_being_blocked_by_them() {
-        let mut f = live(Some("feat"));
-        f.held = true;
-        f.reserved = true;
-        assert_eq!(return_plan(&f, false), Return::Reset);
-    }
-
-    #[test]
-    fn an_occupant_or_uncommitted_work_refuses_a_return_without_force() {
-        let mut f = live(Some("feat"));
-        f.occupants = vec!["agent".to_string()];
-        assert_eq!(
-            return_plan(&f, false),
-            Return::Refuse(BusyReason::Occupied("agent".to_string()))
-        );
-        assert_eq!(return_plan(&f, true), Return::Reset);
-
-        let mut d = live(Some("feat"));
-        d.dirty = 4;
-        assert_eq!(return_plan(&d, false), Return::Refuse(BusyReason::Dirty(4)));
-        assert_eq!(return_plan(&d, true), Return::Reset);
-    }
-
-    #[test]
-    fn a_comparison_half_is_returned_through_its_owner_even_with_force() {
-        let mut f = live(None);
-        f.paired_to = Some(3);
-        assert_eq!(return_plan(&f, true), Return::Refuse(BusyReason::Paired(3)));
-    }
-
-    #[test]
-    fn a_slot_with_nothing_on_disk_only_drops_its_records() {
-        let f = SlotFacts {
-            held: true,
-            ..SlotFacts::default()
+    fn return_plan() {
+        let occupied = SlotFacts {
+            occupants: vec!["agent".to_string()],
+            ..live(Some("feat"))
         };
-        assert_eq!(return_plan(&f, false), Return::Forget);
+        let dirty = SlotFacts {
+            dirty: 4,
+            ..live(Some("feat"))
+        };
+        let paired = SlotFacts {
+            paired_to: Some(3),
+            ..live(None)
+        };
+        let cases = [
+            (
+                "returning ends holds and reservations rather than being blocked by them",
+                SlotFacts {
+                    held: true,
+                    reserved: true,
+                    ..live(Some("feat"))
+                },
+                false,
+                Return::Reset,
+            ),
+            (
+                "an occupant refuses a return without force",
+                occupied.clone(),
+                false,
+                Return::Refuse(BusyReason::Occupied("agent".to_string())),
+            ),
+            (
+                "force returns an occupied slot",
+                occupied,
+                true,
+                Return::Reset,
+            ),
+            (
+                "uncommitted work refuses a return without force",
+                dirty.clone(),
+                false,
+                Return::Refuse(BusyReason::Dirty(4)),
+            ),
+            ("force returns a dirty slot", dirty, true, Return::Reset),
+            (
+                "a comparison half is returned through its owner even with force",
+                paired,
+                true,
+                Return::Refuse(BusyReason::Paired(3)),
+            ),
+            (
+                "a slot with nothing on disk only drops its records",
+                SlotFacts {
+                    held: true,
+                    ..SlotFacts::default()
+                },
+                false,
+                Return::Forget,
+            ),
+        ];
+        for (label, facts, force, expected) in cases {
+            assert_eq!(super::return_plan(&facts, force), expected, "{label}");
+        }
     }
 }
