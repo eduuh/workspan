@@ -522,7 +522,7 @@ mod tests {
 
     fn timed_options() -> VerifyOptions {
         VerifyOptions {
-            timeout: Some(std::time::Duration::from_millis(300)),
+            timeout: Some(std::time::Duration::from_secs(1)),
             identity: VerificationIdentity::new().unwrap(),
         }
     }
@@ -535,10 +535,10 @@ mod tests {
             bn_core::test_support::EnvGuard::set("BN_STATE_DIR", temp.path().join("state"));
         let gate = VerifyGate {
             targets: vec![
-                VerifyTarget::Command { label: "first".into(), cmd: "sleep 0.15".into() },
+                VerifyTarget::Command { label: "first".into(), cmd: "sleep 0.3".into() },
                 VerifyTarget::Command {
                     label: "second".into(),
-                    cmd: "trap 'exit 0' TERM; echo partial-out; echo partial-err >&2; sleep 0.2; echo must-not-finish".into(),
+                    cmd: "trap 'exit 0' TERM; echo partial-out; echo partial-err >&2; sleep 0.9; echo must-not-finish".into(),
                 },
                 VerifyTarget::Command { label: "never".into(), cmd: "echo must-not-run".into() },
             ],
