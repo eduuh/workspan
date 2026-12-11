@@ -15,6 +15,8 @@ pub(crate) enum HookCmd {
     /// After a `gh pr merge` (PostToolUse) whose own PR is now merged, run `wt cleanup` detached.
     /// Off: BN_MERGE_CLEANUP_OFF=1.
     MergeCleanup,
+    /// SessionStart: say when this branch has no remote yet, so the agent opens its draft PR.
+    DraftPrNudge,
     /// A hook this binary does not know yet: do nothing and exit 64. Not 2, which a PreToolUse
     /// hook reads as "block"; non-zero, so a shim can tell and fall back to its shell version.
     #[command(external_subcommand)]

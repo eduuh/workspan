@@ -42,6 +42,7 @@ pub(super) fn route(cfg: &Config, action: CmdGitPr, json: bool) {
             Ok(target) => emit_diff(cfg, &target, base.as_deref(), three_dot, json),
             Err(e) => fail_json(json, "diff", "no_target", &format!("workspan diff: {e}")),
         },
+        CmdGitPr::PrDraft { title } => std::process::exit(crate::cmd::pr_draft::run(title)),
         CmdGitPr::Open { url } => {
             if !cmd::gitio::open_url(&url) {
                 println!("{url}");

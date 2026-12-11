@@ -139,6 +139,14 @@ pub(crate) fn run(action: crate::cli::HookCmd) {
         HookCmd::Autopush { push: None } => autopush::run(&read_payload()),
         HookCmd::Autopush { push: Some(dir) } => autopush::push(&dir),
         HookCmd::MergeCleanup => merge_cleanup::run(&read_payload()),
+        HookCmd::DraftPrNudge => {
+            let dir = std::env::var_os("CLAUDE_PROJECT_DIR")
+                .map(PathBuf::from)
+                .or_else(|| std::env::current_dir().ok());
+            if let Some(line) = dir.and_then(|d| crate::cmd::pr_draft::nudge_line(&d)) {
+                println!("{line}");
+            }
+        }
         HookCmd::Unknown(_) => std::process::exit(64),
     }
 }

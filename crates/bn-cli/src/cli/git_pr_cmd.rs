@@ -56,4 +56,10 @@ pub(crate) enum CmdGitPr {
     /// URL as a fallback when no opener works, so it's safe as a `$BROWSER` command. Replaces the
     /// `workflow/bin/wf-open` helper.
     Open { url: String },
+    /// `workspan pr draft [title]`: give this branch a draft PR now — an empty start commit if it
+    /// has none, a push with upstream, `gh pr create --draft` — and record it. GitHub only.
+    PrDraft {
+        /// PR title (a conventional-commit line). Default: the branch name.
+        title: Option<String>,
+    },
 }
