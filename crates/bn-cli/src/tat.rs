@@ -754,9 +754,7 @@ fn goto_session(target: &str) {
     warn_unreachable("tat", tmux_run_try(&[verb, "-t", &target]));
 }
 
-/// Create `ref`'s session (detached, its first window `window` at `start`) if missing; record
-/// frecency. The first window is the one being opened, so a bare repo's session never starts with
-/// a `main` window nobody asked for.
+/// Create `ref`'s session (detached, first window `window` at `start`) if missing; record frecency.
 fn ensure_session(r: &str, window: &str, start: &Path) {
     if has_session(r) {
         return;
@@ -1006,8 +1004,7 @@ fn open_project_step(cfg: &Config, roots: &Roots, name: &str) -> Step {
     let sess = ref_session(name);
     let repo = ref_repo(name);
     let bare = is_bare_repo(roots, name);
-    // A bare repo's session is created by whatever gets picked, so landing on a new repo never
-    // opens a window on the main checkout. A flat clone has only the one checkout to open.
+    // A bare repo's session starts on whatever gets picked, never on the main checkout.
     if !bare {
         ensure_session(name, "main", &resolve_project_path(roots, name));
     }
@@ -1044,9 +1041,7 @@ fn open_project_step(cfg: &Config, roots: &Roots, name: &str) -> Step {
         return Step::Done;
     }
     let Some(row) = picked.row else {
-        if has_session(name) {
-            goto_session(&sess);
-        }
+        has_session(name).then(|| goto_session(&sess));
         return Step::Done;
     };
     let payload = row.payload();
