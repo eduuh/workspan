@@ -97,7 +97,12 @@ fn on_host(host: &str, args: &[String], stdin: Option<&str>) -> Result<Value, Fa
     match envelope {
         Some(env) if env["ok"] == true => Ok(env["data"].clone()),
         Some(env) => Err((
-            "remote_failed",
+            // Keep the one code a caller acts on; the rest read as a remote failure.
+            if env["error"]["code"] == "missing_repo" {
+                "missing_repo"
+            } else {
+                "remote_failed"
+            },
             format!(
                 "{host}: {}",
                 env["error"]["message"].as_str().unwrap_or("failed")
