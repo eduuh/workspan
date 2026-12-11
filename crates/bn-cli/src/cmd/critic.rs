@@ -12,7 +12,8 @@
 
 use crate::*;
 use bn_core::pipeline::critic::{
-    critic_packet_with_evidence, critique_title, next_after_verdict, parse_iteration, CriticNext, Verdict,
+    critic_packet_with_evidence, critique_title, next_after_verdict, parse_iteration, CriticNext,
+    Verdict,
 };
 
 /// The attention-item key for a branch's critique findings — one live record per lane, refreshed
@@ -62,7 +63,12 @@ pub(crate) fn run_critic_dispatch(
                 "workspan critic: not in a repo — pass --repo <name>",
             ),
         },
-        Err(e) => fail_json(json, "critic", "unknown-repo", &format!("workspan critic: {e}")),
+        Err(e) => fail_json(
+            json,
+            "critic",
+            "unknown-repo",
+            &format!("workspan critic: {e}"),
+        ),
     };
     if !bare.is_dir() {
         fail_json(
@@ -89,7 +95,9 @@ pub(crate) fn run_critic_dispatch(
         crate::cmd::launch_flags::preflight(
             cfg,
             profile,
-            agent.map(str::trim).filter(|a| !a.eq_ignore_ascii_case("auto")),
+            agent
+                .map(str::trim)
+                .filter(|a| !a.eq_ignore_ascii_case("auto")),
             allow_unverified_model,
         )
         .unwrap_or_else(|error| fail_json(json, "critic", "model-preflight", &error))
@@ -134,8 +142,7 @@ pub(crate) fn run_critic_dispatch(
     let workflow = bn_core::skills::render_required(cfg, &wt_path, "critique-fresh", None)
         .unwrap_or_else(|error| fail(&format!("workspan critic: {error}")));
     let evidence = evidence_lines(cfg, &exec_ctx);
-    let packet =
-        critic_packet_with_evidence(&diff, &done_when, pr, &evidence);
+    let packet = critic_packet_with_evidence(&diff, &done_when, pr, &evidence);
     let verdict_commands = format!(
         "PASS: `workspan critic verdict --repo {repo} --branch {branch} --pass`\n\
          FAIL: `workspan critic verdict --repo {repo} --branch {branch} --fail --findings-file <path>`\n\
@@ -143,10 +150,7 @@ pub(crate) fn run_critic_dispatch(
          `workspan proof judge <p> accept|reject --reason \"…\" --repo {repo} --branch {branch}`"
     );
     let mut envelope_args = serde_json::Map::new();
-    envelope_args.insert(
-        "workflow_body".into(),
-        serde_json::Value::String(workflow),
-    );
+    envelope_args.insert("workflow_body".into(), serde_json::Value::String(workflow));
     envelope_args.insert("packet".into(), serde_json::Value::String(packet));
     envelope_args.insert(
         "verdict_commands".into(),
@@ -247,14 +251,26 @@ fn verify_green_at(proofs: &[bn_core::proof::Proof], sha: Option<&str>) -> Resul
         .filter(|p| p.kind == bn_core::proof::Kind::Verify && p.sha.as_deref() == Some(sha))
         .collect();
     if runs.is_empty() {
-        return Err(format!("no `workspan verify` run recorded at {}", &sha[..sha.len().min(10)]));
+        return Err(format!(
+            "no `workspan verify` run recorded at {}",
+            &sha[..sha.len().min(10)]
+        ));
     }
-    if runs.iter().any(|p| p.exit == Some(0) && !p.dirty && !p.failed()
-        && p.verification.as_ref().and_then(|run| run.workspace.as_ref())
-            .is_none_or(|binding| binding.stable().is_some())) {
+    if runs.iter().any(|p| {
+        p.exit == Some(0)
+            && !p.dirty
+            && !p.failed()
+            && p.verification
+                .as_ref()
+                .and_then(|run| run.workspace.as_ref())
+                .is_none_or(|binding| binding.stable().is_some())
+    }) {
         Ok(())
     } else {
-        Err(format!("`workspan verify` at {} did not pass on a clean tree", &sha[..sha.len().min(10)]))
+        Err(format!(
+            "`workspan verify` at {} did not pass on a clean tree",
+            &sha[..sha.len().min(10)]
+        ))
     }
 }
 
@@ -319,7 +335,12 @@ pub(crate) fn run_critic_verdict(
             .flat_map(|c| bn_core::proof::list(cfg, c).proofs)
             .collect();
         if let Err(why) = verify_green_at(&proofs, sha.as_deref()) {
-            fail_json(json, "critic", "verify-not-green", &format!("refusing --pass: {why}"));
+            fail_json(
+                json,
+                "critic",
+                "verify-not-green",
+                &format!("refusing --pass: {why}"),
+            );
         }
     }
 
@@ -331,9 +352,13 @@ pub(crate) fn run_critic_verdict(
 
     match next {
         CriticNext::Shippable => {
-            bn_core::task_doc::append_context(cfg, &exec_ctx, "Validation",
-                "critique: PASS — fresh-context critic verified every done-when criterion")
-                .unwrap_or_else(|error| fail(&format!("cannot record critic verdict: {error}")));
+            bn_core::task_doc::append_context(
+                cfg,
+                &exec_ctx,
+                "Validation",
+                "critique: PASS — fresh-context critic verified every done-when criterion",
+            )
+            .unwrap_or_else(|error| fail(&format!("cannot record critic verdict: {error}")));
             // Close any open critique item — the loop is resolved.
             if let Some(item) = bn_core::attention::open_items(&today())
                 .into_iter()
@@ -369,9 +394,13 @@ pub(crate) fn run_critic_verdict(
                 &today(),
             );
             // Durable copy in the execution note so the re-dispatched implementer sees it on `--cat`.
-            bn_core::task_doc::append_context(cfg, &exec_ctx, "Open questions",
-                &format!("critic FAIL (iteration {iteration}/{max_iterations}): {detail}"))
-                .unwrap_or_else(|error| fail(&format!("cannot record critic findings: {error}")));
+            bn_core::task_doc::append_context(
+                cfg,
+                &exec_ctx,
+                "Open questions",
+                &format!("critic FAIL (iteration {iteration}/{max_iterations}): {detail}"),
+            )
+            .unwrap_or_else(|error| fail(&format!("cannot record critic findings: {error}")));
             // Re-enter execution: re-dispatch the implementer lane FRESH (#383 path), seeded with
             // the findings so it fixes them rather than resuming an empty prompt.
             let raw = format!(
@@ -522,7 +551,11 @@ fn evidence_lines(cfg: &Config, ctx: &Resolved) -> Vec<String> {
             "{} ({}{exit}) for {} by {}: {}{file}",
             p.id,
             p.kind,
-            if p.for_.is_empty() { "-".to_string() } else { p.for_.join(",") },
+            if p.for_.is_empty() {
+                "-".to_string()
+            } else {
+                p.for_.join(",")
+            },
             p.author,
             p.title
         ));
@@ -560,8 +593,12 @@ mod verify_gate_tests {
             exit_code: Some(0),
             cleanup_complete: true,
             workspace: Some(bn_core::proof::fingerprint::WorkspaceBinding {
-                before: bn_core::proof::fingerprint::WorkspaceObservation::Incomplete { reason: "time_limit".into() },
-                after: bn_core::proof::fingerprint::WorkspaceObservation::Incomplete { reason: "time_limit".into() },
+                before: bn_core::proof::fingerprint::WorkspaceObservation::Incomplete {
+                    reason: "time_limit".into(),
+                },
+                after: bn_core::proof::fingerprint::WorkspaceObservation::Incomplete {
+                    reason: "time_limit".into(),
+                },
             }),
             ..bn_core::proof::VerificationOutcome::default()
         });

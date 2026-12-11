@@ -118,7 +118,6 @@ pub(crate) fn is_executable(p: &std::path::Path) -> bool {
 
 pub(crate) use bn_wt::branch_fork::create_worktree;
 
-
 /// Run the post-create lifecycle hook: `~/.config/bn/hooks/post-create`
 /// then `<wt>/.bn/hooks/post-create`, both if present, with cwd = the worktree and BN_WORKTREE_PATH
 /// / BN_BRANCH / BN_REPO / BN_MAIN_PATH set. A non-zero hook is reported but never fails dispatch.
@@ -155,7 +154,6 @@ pub(crate) fn run_post_create_hook(
         }
     }
 }
-
 
 /// Longest inline `--seed` we'll risk on the tmux launch command. A long multi-paragraph seed
 /// (backticks, quotes, `#`, newlines) has been observed truncating in transit and leaving an
@@ -286,11 +284,7 @@ fn enter_dispatched_investigate_stage(
     cfg: &Config,
     target: &Resolved,
 ) -> Result<bn_core::pipeline::gate::GateDecision, std::io::Error> {
-    bn_core::pipeline::stage::transition(
-        cfg,
-        target,
-        bn_core::pipeline::stage::Stage::Investigate,
-    )
+    bn_core::pipeline::stage::transition(cfg, target, bn_core::pipeline::stage::Stage::Investigate)
 }
 
 /// Run the fully-seeded harness command `cmd` in `dir` in the foreground, inheriting this process's
@@ -480,10 +474,8 @@ pub(crate) fn run_dispatch(
         .unwrap_or(false);
     let pipeline_investigate =
         routes_to_pipeline_investigate(pipeline_opt_in, agent_kind.is_some(), skill);
-    let ship_solo_lane =
-        !pipeline_investigate && matches!(skill, None | Some("ship-solo"));
-    let plan_gate =
-        plan_gate_enabled(plan, cfg.dispatch_plan_review, yolo) && !ship_solo_lane;
+    let ship_solo_lane = !pipeline_investigate && matches!(skill, None | Some("ship-solo"));
+    let plan_gate = plan_gate_enabled(plan, cfg.dispatch_plan_review, yolo) && !ship_solo_lane;
 
     let branch = match branch {
         Some(branch) => branch,
@@ -564,39 +556,34 @@ pub(crate) fn run_dispatch(
     };
     // Last field: should the lease below evict the slot's holder? `--fresh`, or occupants `done`.
     let (wt_path, comparison_path, created, used_pool, replace_prior) = match mode {
-        bn_core::pool::WorktreeMode::Pool => match wt_pool::lease_for_dispatch_mode(
-            cfg,
-            &repo,
-            &branch,
-            Some(&base),
-            with_main,
-        ) {
-            Some((slot, comparison, true)) => (slot, comparison, true, true, fresh),
-            // A same-branch slot that is already leased: reusable for `--fresh`, or when its only
-            // occupants have finished — see `slot_reuse`. Either way the lease below evicts them.
-            Some((slot, comparison, false)) => {
-                match slot_reuse::verdict(fresh, agent_kind.is_some(), &slot, &branch) {
-                    Some(replace) => (slot, comparison, false, true, replace),
-                    None => fail_json(
-                        json,
-                        "dispatch",
-                        "worktree-occupied",
-                        &slot_reuse::refusal(&slot, &branch),
-                    ),
+        bn_core::pool::WorktreeMode::Pool => {
+            match wt_pool::lease_for_dispatch_mode(cfg, &repo, &branch, Some(&base), with_main) {
+                Some((slot, comparison, true)) => (slot, comparison, true, true, fresh),
+                // A same-branch slot that is already leased: reusable for `--fresh`, or when its only
+                // occupants have finished — see `slot_reuse`. Either way the lease below evicts them.
+                Some((slot, comparison, false)) => {
+                    match slot_reuse::verdict(fresh, agent_kind.is_some(), &slot, &branch) {
+                        Some(replace) => (slot, comparison, false, true, replace),
+                        None => fail_json(
+                            json,
+                            "dispatch",
+                            "worktree-occupied",
+                            &slot_reuse::refusal(&slot, &branch),
+                        ),
+                    }
                 }
-            }
-            // Every worker slot is leased. Cutting a cold worktree here is what the code used to
-            // do unconditionally, and it is unbounded — nothing ever reclaims those directories,
-            // so a busy day left dozens behind. Capacity is finite; the honest answer is to
-            // schedule the work and let it start when a slot frees.
-            None => match on_pool_full {
-                crate::cli::OnPoolFull::Queue => {
-                    // An orchestrate run stores only the item text, so handing a paired request to
-                    // it would silently drop --with-main. Normal captured dispatches already live
-                    // in the typed backlog and will retry there; a forced direct dispatch must fail
-                    // intact rather than queue different work.
-                    if with_main {
-                        fail_json(
+                // Every worker slot is leased. Cutting a cold worktree here is what the code used to
+                // do unconditionally, and it is unbounded — nothing ever reclaims those directories,
+                // so a busy day left dozens behind. Capacity is finite; the honest answer is to
+                // schedule the work and let it start when a slot frees.
+                None => match on_pool_full {
+                    crate::cli::OnPoolFull::Queue => {
+                        // An orchestrate run stores only the item text, so handing a paired request to
+                        // it would silently drop --with-main. Normal captured dispatches already live
+                        // in the typed backlog and will retry there; a forced direct dispatch must fail
+                        // intact rather than queue different work.
+                        if with_main {
+                            fail_json(
                             json,
                             "dispatch",
                             "paired_pool_unavailable",
@@ -605,45 +592,46 @@ pub(crate) fn run_dispatch(
                                  the paired request was not downgraded or queued without its flag"
                             ),
                         );
-                    }
-                    schedule_on_pool_full(&repo, raw, json);
-                    // `schedule_on_pool_full` returns only when there was no run to queue onto.
-                    eprintln!(
+                        }
+                        schedule_on_pool_full(&repo, raw, json);
+                        // `schedule_on_pool_full` returns only when there was no run to queue onto.
+                        eprintln!(
                         "workspan dispatch: pool full for '{repo}' and no orchestrate run to queue onto \
                          — falling back to a cold worktree."
                     );
-                    let (p, c) = cold_worktree();
-                    (p, None, c, false, fresh)
-                }
-                crate::cli::OnPoolFull::Fail => fail_json(
-                    json,
-                    "dispatch",
-                    "pool_full",
-                    &format!(
+                        let (p, c) = cold_worktree();
+                        (p, None, c, false, fresh)
+                    }
+                    crate::cli::OnPoolFull::Fail => fail_json(
+                        json,
+                        "dispatch",
+                        "pool_full",
+                        &format!(
                         "workspan dispatch: every warm slot for '{repo}' is leased. Free one with \
                          `workspan agent kill <repo:branch>` or `wt pool return`, or pass \
                          --on-pool-full cold to cut a throwaway worktree."
                     ),
-                ),
-                crate::cli::OnPoolFull::Cold => {
-                    if with_main {
-                        fail_json(
+                    ),
+                    crate::cli::OnPoolFull::Cold => {
+                        if with_main {
+                            fail_json(
                             json,
                             "dispatch",
                             "paired_pool_unavailable",
                             "workspan dispatch: --with-main requires two pool slots and cannot fall back \
                              to one cold worktree",
                         );
-                    }
-                    eprintln!(
+                        }
+                        eprintln!(
                         "workspan dispatch: couldn't lease a warm slot for '{repo}' (pool full? run \
                          `workspan wt pool warm`, or pass --no-pool) — falling back to a cold worktree."
                     );
-                    let (p, c) = cold_worktree();
-                    (p, None, c, false, fresh)
-                }
-            },
-        },
+                        let (p, c) = cold_worktree();
+                        (p, None, c, false, fresh)
+                    }
+                },
+            }
+        }
         bn_core::pool::WorktreeMode::Cold => {
             let (p, c) = cold_worktree();
             (p, None, c, false, fresh)
@@ -762,9 +750,13 @@ pub(crate) fn run_dispatch(
             bn_core::task_store::capture(
                 cfg,
                 &title,
-                Some(bn_core::resolver::RepoBranch { repo: &repo, branch: &sanitized }),
+                Some(bn_core::resolver::RepoBranch {
+                    repo: &repo,
+                    branch: &sanitized,
+                }),
                 url.as_deref().unwrap_or("dispatch"),
-            ).unwrap_or_else(|error| {
+            )
+            .unwrap_or_else(|error| {
                 fail_json(json, "dispatch", "task-capture", &error.to_string())
             });
         }
@@ -779,7 +771,8 @@ pub(crate) fn run_dispatch(
                 verify,
                 plan_review: plan_gate,
             },
-        ).unwrap_or_else(|error| {
+        )
+        .unwrap_or_else(|error| {
             fail_json(json, "dispatch", "execution-policy", &error.to_string())
         });
         if let Some(main) = &comparison_path {
@@ -788,7 +781,8 @@ pub(crate) fn run_dispatch(
                 &target,
                 "Context",
                 &format!("Comparison worktree: {}", main.display()),
-            ).unwrap_or_else(|error| {
+            )
+            .unwrap_or_else(|error| {
                 fail_json(json, "dispatch", "task-context", &error.to_string())
             });
         }
@@ -1023,8 +1017,8 @@ pub(crate) fn run_dispatch(
                     worker_memory_wrapped_command(&cmd, memory_ceiling_mb, systemd_run_available());
             }
             if let Ok(request_id) = std::env::var("BN_WORKER_REQUEST_ID") {
-                let executable =
-                    std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("workspan"));
+                let executable = std::env::current_exe()
+                    .unwrap_or_else(|_| std::path::PathBuf::from("workspan"));
                 cmd = worker_completion_wrapped_command(&cmd, &request_id, &executable);
             }
             // Outermost, so the completion report above runs before the window goes.

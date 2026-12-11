@@ -17,7 +17,11 @@ pub(crate) fn agent_launcher_bin() -> String {
         .unwrap_or_else(|_| "workspan agent launch".to_string())
 }
 
-pub(super) fn worker_memory_wrapped_command(cmd: &str, memory_ceiling_mb: u64, systemd_run: bool) -> String {
+pub(super) fn worker_memory_wrapped_command(
+    cmd: &str,
+    memory_ceiling_mb: u64,
+    systemd_run: bool,
+) -> String {
     let inner = vec!["sh".to_string(), "-lc".to_string(), cmd.to_string()];
     bn_core::worker::spawn::wrap(
         bn_core::worker::spawn::MemoryCap::from_estimate_mb(memory_ceiling_mb),
@@ -143,11 +147,24 @@ mod tests {
             .unwrap();
         assert!(output.status.success());
         assert_eq!(
-            String::from_utf8(output.stdout).unwrap().lines().collect::<Vec<_>>(),
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
             [
-                "/worker executable", "worker", "execute", "--attempt-id", "attempt-one",
-                "--generation", "generation-one", "--registry", "/tmp/worker database",
-                "--", "sh", "-lc", "systemd-run --scope sh -c 'exit 3'",
+                "/worker executable",
+                "worker",
+                "execute",
+                "--attempt-id",
+                "attempt-one",
+                "--generation",
+                "generation-one",
+                "--registry",
+                "/tmp/worker database",
+                "--",
+                "sh",
+                "-lc",
+                "systemd-run --scope sh -c 'exit 3'",
             ],
         );
     }
@@ -175,7 +192,10 @@ mod tests {
     fn one_shot_wrapper_closes_the_window_only_on_success() {
         let wrapped = one_shot_wrapped_command("x");
         assert!(wrapped.contains(r#"[ "$code" -eq 0 ]"#), "{wrapped}");
-        assert!(wrapped.contains(r#"tmux kill-window -t "$TMUX_PANE""#), "{wrapped}");
+        assert!(
+            wrapped.contains(r#"tmux kill-window -t "$TMUX_PANE""#),
+            "{wrapped}"
+        );
     }
 
     /// A launch command carrying quotes and env assignments survives the extra shell layer.

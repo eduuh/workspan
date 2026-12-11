@@ -189,8 +189,11 @@ pub(crate) fn launch_plan_agent(
     let sid = gen_uuid();
     let window = plan_window_name(&ctx.branch, &sid);
     let tmux_target = format!("{}:{window}", ctx.repo);
-    let plan_path = bn_core::plan::init_agent(cfg, ctx, &sid)
-        .unwrap_or_else(|error| fail(&format!("workspan pipeline plan: cannot create plan draft: {error}")));
+    let plan_path = bn_core::plan::init_agent(cfg, ctx, &sid).unwrap_or_else(|error| {
+        fail(&format!(
+            "workspan pipeline plan: cannot create plan draft: {error}"
+        ))
+    });
     let mut plan_args = serde_json::Map::new();
     plan_args.insert("topic".into(), serde_json::Value::String(goal.to_string()));
     let workflow = bn_core::skills::render_required(cfg, &wt_path, "plan", Some(&plan_args))
@@ -198,10 +201,7 @@ pub(crate) fn launch_plan_agent(
     let packet = plan_packet(goal, findings);
     let plan_path_s = plan_path.display().to_string();
     let mut envelope_args = serde_json::Map::new();
-    envelope_args.insert(
-        "workflow_body".into(),
-        serde_json::Value::String(workflow),
-    );
+    envelope_args.insert("workflow_body".into(), serde_json::Value::String(workflow));
     envelope_args.insert("packet".into(), serde_json::Value::String(packet));
     envelope_args.insert(
         "plan_file".into(),

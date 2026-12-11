@@ -58,7 +58,14 @@ pub(crate) fn emit_pipeline(
             "workspan pipeline",
             "workspan pipeline: not in a worktree — pass --repo and --branch, or use --all",
         );
-        vec![pipeline_view(cfg, &ctx.repo, &ctx.branch, &reviews, &attn, &live)]
+        vec![pipeline_view(
+            cfg,
+            &ctx.repo,
+            &ctx.branch,
+            &reviews,
+            &attn,
+            &live,
+        )]
     };
 
     if json {
@@ -89,7 +96,9 @@ fn pipeline_view(
     live: &[agent_live::LiveView],
 ) -> PipelineView {
     let task = bn_core::pipeline::gate::governing_task(cfg, repo, branch);
-    let doc = task.as_ref().and_then(|task| bn_core::task_doc::read(cfg, task));
+    let doc = task
+        .as_ref()
+        .and_then(|task| bn_core::task_doc::read(cfg, task));
     let normalized_branch = bn_core::plan_review::sanitize_branch(branch);
     let matching_attn = attn.iter().filter(|item| {
         item.repo
@@ -119,7 +128,9 @@ fn pipeline_view(
             && !matches!(row.state.as_str(), "done" | "failed")
     });
     let open = task.as_ref().is_some_and(|task| task.is_open(&today()));
-    let next_todo = task.as_ref().filter(|_| open)
+    let next_todo = task
+        .as_ref()
+        .filter(|_| open)
         .map(|task| format!("{} {}", task.id().unwrap_or_default(), task.summary()));
 
     infer(&TaskSignals {
@@ -132,13 +143,22 @@ fn pipeline_view(
         open_todos: usize::from(open),
         next_todo,
         blocker: matching_attn.clone().next().map(|item| item.title.clone()),
-        pr_url: task.as_ref().and_then(|task| task.meta("pr").map(str::to_string)),
-        verify_passed: doc.as_ref().is_some_and(|doc| latest_verify_passed(&doc.text)),
+        pr_url: task
+            .as_ref()
+            .and_then(|task| task.meta("pr").map(str::to_string)),
+        verify_passed: doc
+            .as_ref()
+            .is_some_and(|doc| latest_verify_passed(&doc.text)),
         plan_review: latest_plan_review(reviews, repo, branch),
         critic_active,
         critic_failed,
-        critic_passed: doc.as_ref().is_some_and(|doc| doc.text.lines().any(|line|
-            line.trim_start_matches("- ").to_ascii_lowercase().starts_with("critique: pass"))),
+        critic_passed: doc.as_ref().is_some_and(|doc| {
+            doc.text.lines().any(|line| {
+                line.trim_start_matches("- ")
+                    .to_ascii_lowercase()
+                    .starts_with("critique: pass")
+            })
+        }),
         agent_state,
     })
 }
@@ -264,13 +284,20 @@ pub(crate) fn emit_pipeline_advance(
 fn transition(cfg: &Config, ctx: &Resolved, stage: Stage, as_json: bool) {
     let decision = match stage::transition(cfg, ctx, stage) {
         Ok(decision) => decision,
-        Err(e) => fail(&format!("workspan pipeline: failed to transition stage: {e}")),
+        Err(e) => fail(&format!(
+            "workspan pipeline: failed to transition stage: {e}"
+        )),
     };
     // The SMART gate (#998) refused: nothing was written, so reporting the stage as recorded
     // would be a plain lie. The task has been stamped and an attention item raised.
     if !decision.admits() {
         let why = decision.refusal_line().unwrap_or_default();
-        fail_json(as_json, "pipeline", "smart-gate", &format!("workspan pipeline: {why}"));
+        fail_json(
+            as_json,
+            "pipeline",
+            "smart-gate",
+            &format!("workspan pipeline: {why}"),
+        );
     }
     if as_json {
         println!(
@@ -516,7 +543,9 @@ pub(crate) fn emit_pipeline_investigate_finish(
 
 fn pending_fanout_tokens(ctx: &Resolved) -> Vec<String> {
     bn_core::pipeline::execution::fanouts(&ctx.repo, &ctx.branch)
-        .into_iter().filter(|(_, status)| status == "pending").map(|(token, _)| token)
+        .into_iter()
+        .filter(|(_, status)| status == "pending")
+        .map(|(token, _)| token)
         .collect()
 }
 
@@ -530,7 +559,8 @@ fn investigation_context(cfg: &Config, ctx: &Resolved) -> (String, Vec<String>) 
         .unwrap_or_else(|| fail("pipeline investigation requires a governing task"));
     let findings = bn_core::task_doc::read(cfg, &task)
         .and_then(|doc| doc.section("Investigation"))
-        .map(|text| vec![text]).unwrap_or_default();
+        .map(|text| vec![text])
+        .unwrap_or_default();
     (task.summary(), findings)
 }
 

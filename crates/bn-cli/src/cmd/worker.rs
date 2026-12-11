@@ -38,14 +38,18 @@ pub(crate) fn emit_worker(cfg: &Config, action: WorkerCmd, json: bool) -> i32 {
             repo,
             harness,
             memory_ceiling_mb,
-        } => start(cfg, StartRequest {
-            request_id: &request_id,
-            attempt_id: &attempt_id,
-            task: &task,
-            repo: &repo,
-            harness: &harness,
-            memory_ceiling_mb,
-        }, json),
+        } => start(
+            cfg,
+            StartRequest {
+                request_id: &request_id,
+                attempt_id: &attempt_id,
+                task: &task,
+                repo: &repo,
+                harness: &harness,
+                memory_ceiling_mb,
+            },
+            json,
+        ),
         WorkerCmd::Run {
             attempt_id,
             request_id,
@@ -53,8 +57,21 @@ pub(crate) fn emit_worker(cfg: &Config, action: WorkerCmd, json: bool) -> i32 {
             registry,
             memory_ceiling_mb,
             command,
-        } => run(&attempt_id, &request_id, &generation, &registry, memory_ceiling_mb, &command, json),
-        WorkerCmd::Execute { attempt_id, generation, registry, command } => {
+        } => run(
+            &attempt_id,
+            &request_id,
+            &generation,
+            &registry,
+            memory_ceiling_mb,
+            &command,
+            json,
+        ),
+        WorkerCmd::Execute {
+            attempt_id,
+            generation,
+            registry,
+            command,
+        } => {
             let mut reg = match registry::Registry::open(&registry) {
                 Ok(reg) => reg,
                 Err(e) => return internal_error(json, "registry_open_failed", &e.to_string()),
@@ -69,14 +86,24 @@ pub(crate) fn emit_worker(cfg: &Config, action: WorkerCmd, json: bool) -> i32 {
                 Err(e) => internal_error(json, "payload_failed", &e),
             }
         }
-        WorkerCmd::Stop { attempt_id, generation } => {
+        WorkerCmd::Stop {
+            attempt_id,
+            generation,
+        } => {
             let mut reg = open_registry(json);
             match reg.request_stop(&attempt_id, &generation) {
                 Ok(changed) => {
                     if json {
-                        println!("{}", Envelope::success("worker", serde_json::json!({
-                            "attempt_id": attempt_id, "stop_requested": changed,
-                        })).to_json());
+                        println!(
+                            "{}",
+                            Envelope::success(
+                                "worker",
+                                serde_json::json!({
+                                    "attempt_id": attempt_id, "stop_requested": changed,
+                                })
+                            )
+                            .to_json()
+                        );
                     }
                     0
                 }
@@ -97,18 +124,31 @@ fn finish_attempt(
     let mut reg = open_registry(json);
     match reg.get(attempt_id) {
         Ok(Some(attempt)) if attempt.request_id == request_id => {}
-        _ => return internal_error(json, "attempt_mismatch", "attempt does not belong to request"),
+        _ => {
+            return internal_error(
+                json,
+                "attempt_mismatch",
+                "attempt does not belong to request",
+            )
+        }
     }
     let released = match reg.complete(attempt_id, generation, completion) {
         Ok(released) => released,
         Err(e) => return internal_error(json, "finish_failed", &e.to_string()),
     };
     if json {
-        println!("{}", Envelope::success("worker", serde_json::json!({
-            "attempt_id": attempt_id,
-            "request_id": request_id,
-            "released": released,
-        })).to_json());
+        println!(
+            "{}",
+            Envelope::success(
+                "worker",
+                serde_json::json!({
+                    "attempt_id": attempt_id,
+                    "request_id": request_id,
+                    "released": released,
+                })
+            )
+            .to_json()
+        );
     }
     0
 }
@@ -237,10 +277,13 @@ fn report_failure(cfg: &Config, exit_code: Option<i64>, json: bool) {
             |code| format!("worker process failed with exit code {code}"),
         );
         append_inherited_worker_event(
-            cfg, &ctx, bn_core::controller::ControllerWorkerEventType::Failed, &summary, None,
-        ).unwrap_or_else(|e| {
-            fail_json(json, "worker", "controller_event_failed", &e.to_string())
-        });
+            cfg,
+            &ctx,
+            bn_core::controller::ControllerWorkerEventType::Failed,
+            &summary,
+            None,
+        )
+        .unwrap_or_else(|e| fail_json(json, "worker", "controller_event_failed", &e.to_string()));
     }
 }
 
@@ -398,7 +441,8 @@ fn admit_and_launch(
         .admit_with_recovery(req, slots, read_memory, alive, &reservation_liveness)
         .map_err(|e| e.to_string())?;
     if outcome == registry::AdmissionOutcome::Accepted {
-        let reservation = reg.reservation(&req.attempt_id)
+        let reservation = reg
+            .reservation(&req.attempt_id)
             .map_err(|e| e.to_string())?
             .ok_or("admitted reservation missing")?;
         if let Err(e) = launch(&reservation) {
@@ -437,7 +481,14 @@ struct StartRequest<'a> {
 }
 
 fn start(cfg: &Config, request: StartRequest<'_>, json: bool) -> i32 {
-    let StartRequest { request_id, attempt_id, task, repo, harness, memory_ceiling_mb } = request;
+    let StartRequest {
+        request_id,
+        attempt_id,
+        task,
+        repo,
+        harness,
+        memory_ceiling_mb,
+    } = request;
     let slots = match cfg.worker_slots() {
         Ok(slots) => slots,
         Err(e) => return internal_error(json, "invalid_worker_slots", e),
@@ -553,7 +604,9 @@ fn run(
     }
     match reg.monitor_started(attempt_id, generation) {
         Ok(true) => {}
-        Ok(false) => return internal_error(json, "launch_fenced", "reservation is no longer pending"),
+        Ok(false) => {
+            return internal_error(json, "launch_fenced", "reservation is no longer pending")
+        }
         Err(e) => return internal_error(json, "launch_claim_failed", &e.to_string()),
     }
     let output = std::process::Command::new(program)
@@ -636,7 +689,10 @@ fn execute_reserved(
     generation: &str,
     command: &[String],
 ) -> Result<i32, String> {
-    if !reg.claim_launch(attempt_id, generation).map_err(|e| e.to_string())? {
+    if !reg
+        .claim_launch(attempt_id, generation)
+        .map_err(|e| e.to_string())?
+    {
         return Err("launch fenced: reservation is no longer pending".into());
     }
     let mut previous_foreground = None;
@@ -653,12 +709,17 @@ fn execute_reserved(
         Ok(child) => child,
         Err(e) => {
             let restored = restore_payload_terminal(previous_foreground);
-            reg.complete(attempt_id, generation, &registry::Completion {
-                success: false,
-                exit_code: None,
-                result: Some(&format!("payload did not spawn: {e}")),
-                cleanup_complete: true,
-            }).map_err(|e| e.to_string())?;
+            reg.complete(
+                attempt_id,
+                generation,
+                &registry::Completion {
+                    success: false,
+                    exit_code: None,
+                    result: Some(&format!("payload did not spawn: {e}")),
+                    cleanup_complete: true,
+                },
+            )
+            .map_err(|e| e.to_string())?;
             restored.map_err(|e| e.to_string())?;
             return Err(e);
         }
@@ -669,12 +730,21 @@ fn execute_reserved(
     let restored = restore_payload_terminal(previous_foreground);
     let cleanup_complete = process_liveness(-group) == registry::Liveness::Stopped;
     let code = status.as_ref().ok().and_then(|s| s.code()).unwrap_or(1);
-    reg.complete(attempt_id, generation, &registry::Completion {
-        success: status.as_ref().is_ok_and(|s| s.success()),
-        exit_code: Some(i64::from(code)),
-        result: Some(if cleanup_complete { "worker payload exited" } else { "payload cleanup unconfirmed" }),
-        cleanup_complete,
-    }).map_err(|e| e.to_string())?;
+    reg.complete(
+        attempt_id,
+        generation,
+        &registry::Completion {
+            success: status.as_ref().is_ok_and(|s| s.success()),
+            exit_code: Some(i64::from(code)),
+            result: Some(if cleanup_complete {
+                "worker payload exited"
+            } else {
+                "payload cleanup unconfirmed"
+            }),
+            cleanup_complete,
+        },
+    )
+    .map_err(|e| e.to_string())?;
     recorded.map_err(|e| e.to_string())?;
     status.map_err(|e| e.to_string())?;
     restored.map_err(|e| e.to_string())?;
@@ -750,7 +820,9 @@ fn restore_payload_terminal(previous: Option<i32>) -> std::io::Result<()> {
 fn process_liveness(pid: i64) -> registry::Liveness {
     #[cfg(unix)]
     {
-        let Ok(pid) = i32::try_from(pid) else { return registry::Liveness::Unknown; };
+        let Ok(pid) = i32::try_from(pid) else {
+            return registry::Liveness::Unknown;
+        };
         if pid == 0 || pid == -1 {
             return registry::Liveness::Unknown;
         }
@@ -785,21 +857,32 @@ fn reservation_liveness(reservation: &registry::Reservation) -> registry::Livene
             .env("LC_ALL", "C")
             .output()
         {
-            Ok(output) => session_liveness(output.status.code(), &String::from_utf8_lossy(&output.stderr)),
+            Ok(output) => session_liveness(
+                output.status.code(),
+                &String::from_utf8_lossy(&output.stderr),
+            ),
             Err(_) => Liveness::Unknown,
         };
     }
-    reservation.process_group_id.map_or(Liveness::Unknown, |group| {
-        group.checked_neg().map_or(Liveness::Unknown, process_liveness)
-    })
+    reservation
+        .process_group_id
+        .map_or(Liveness::Unknown, |group| {
+            group
+                .checked_neg()
+                .map_or(Liveness::Unknown, process_liveness)
+        })
 }
 
 fn session_liveness(code: Option<i32>, stderr: &str) -> registry::Liveness {
     match code {
         Some(0) => registry::Liveness::Alive,
-        Some(1) if stderr.contains("can't find session:")
-            || stderr.contains("no server running on")
-            || stderr.contains("No such file or directory") => registry::Liveness::Stopped,
+        Some(1)
+            if stderr.contains("can't find session:")
+                || stderr.contains("no server running on")
+                || stderr.contains("No such file or directory") =>
+        {
+            registry::Liveness::Stopped
+        }
         _ => registry::Liveness::Unknown,
     }
 }
@@ -870,7 +953,10 @@ mod tests {
         let first = request("first");
         let seen = std::cell::RefCell::new(Vec::new());
         let launch = |reservation: &registry::Reservation| {
-            seen.borrow_mut().push((reservation.attempt_id.clone(), reservation.memory_estimate_mb));
+            seen.borrow_mut().push((
+                reservation.attempt_id.clone(),
+                reservation.memory_estimate_mb,
+            ));
             Ok(())
         };
         assert_eq!(
@@ -878,23 +964,47 @@ mod tests {
             registry::AdmissionOutcome::Accepted
         );
         assert!(matches!(
-            admit_and_launch(&mut reg, &request("second"), 2, &|| Some(4096), &|_, _| false, &launch).unwrap(),
+            admit_and_launch(
+                &mut reg,
+                &request("second"),
+                2,
+                &|| Some(4096),
+                &|_, _| false,
+                &launch
+            )
+            .unwrap(),
             registry::AdmissionOutcome::RejectedCapacity { .. }
         ));
         assert_eq!(*seen.borrow(), [("first".into(), Some(2000))]);
         let reservation = reg.reservation("first").unwrap().unwrap();
         let argv = worker_monitor_argv(
-            std::path::Path::new("/worker"), "first", "request-first", 2000,
-            &["dispatch".into()], &reservation, std::path::Path::new("/isolated registry"),
+            std::path::Path::new("/worker"),
+            "first",
+            "request-first",
+            2000,
+            &["dispatch".into()],
+            &reservation,
+            std::path::Path::new("/isolated registry"),
         );
-        assert!(argv.windows(2).any(|p| p == ["--memory-ceiling-mb", "2000"]));
-        assert!(argv.windows(2).any(|p| p == ["--generation", &reservation.generation]));
-        assert!(argv.windows(2).any(|p| p == ["--registry", "/isolated registry"]));
+        assert!(argv
+            .windows(2)
+            .any(|p| p == ["--memory-ceiling-mb", "2000"]));
+        assert!(argv
+            .windows(2)
+            .any(|p| p == ["--generation", &reservation.generation]));
+        assert!(argv
+            .windows(2)
+            .any(|p| p == ["--registry", "/isolated registry"]));
         reg.request_stop("first", &reservation.generation).unwrap();
         assert!(admit_and_launch(
-            &mut reg, &request("failed"), 1, &|| Some(4096), &|_, _| false,
+            &mut reg,
+            &request("failed"),
+            1,
+            &|| Some(4096),
+            &|_, _| false,
             &|_| Err(std::io::Error::other("no session created")),
-        ).is_err());
+        )
+        .is_err());
         let failed = reg.reservation("failed").unwrap().unwrap();
         assert!(!reg.claim_launch("failed", &failed.generation).unwrap());
         assert_eq!(failed.phase, registry::ReservationPhase::Released);
@@ -908,20 +1018,35 @@ mod tests {
         let req = request("payload");
         reg.admit(&req, &|| Some(8000), &|_, _| false).unwrap();
         let reservation = reg.reservation("payload").unwrap().unwrap();
-        reg.request_stop("payload", &reservation.generation).unwrap();
+        reg.request_stop("payload", &reservation.generation)
+            .unwrap();
         let output = temp.path().join("must-not-exist");
-        let command = vec!["sh".into(), "-c".into(), format!("touch '{}'", output.display())];
+        let command = vec![
+            "sh".into(),
+            "-c".into(),
+            format!("touch '{}'", output.display()),
+        ];
         assert!(execute_reserved(&mut reg, "payload", &reservation.generation, &command).is_err());
         assert!(!output.exists());
 
-        reg.admit(&request("next"), &|| Some(8000), &|_, _| false).unwrap();
+        reg.admit(&request("next"), &|| Some(8000), &|_, _| false)
+            .unwrap();
         let next = reg.reservation("next").unwrap().unwrap();
         assert_eq!(
-            execute_reserved(&mut reg, "next", &next.generation, &["sh".into(), "-c".into(), "exit 3".into()]).unwrap(),
+            execute_reserved(
+                &mut reg,
+                "next",
+                &next.generation,
+                &["sh".into(), "-c".into(), "exit 3".into()]
+            )
+            .unwrap(),
             3,
         );
         assert_eq!(reg.get("next").unwrap().unwrap().exit_code, Some(3));
-        assert_eq!(reg.reservation("next").unwrap().unwrap().phase, registry::ReservationPhase::Released);
+        assert_eq!(
+            reg.reservation("next").unwrap().unwrap().phase,
+            registry::ReservationPhase::Released
+        );
         assert!(execute_reserved(&mut reg, "next", &next.generation, &command).is_err());
         assert!(!output.exists());
     }
@@ -931,26 +1056,42 @@ mod tests {
     fn preparation_failure_releases_its_claim_without_releasing_another_owner() {
         let temp = tempfile::tempdir().unwrap();
         let mut reg = registry::Registry::open_in_memory().unwrap();
-        reg.admit(&request("unprepared"), &|| Some(8000), &|_, _| false).unwrap();
+        reg.admit(&request("unprepared"), &|| Some(8000), &|_, _| false)
+            .unwrap();
         let first = reg.reservation("unprepared").unwrap().unwrap();
         assert!(execute_reserved(&mut reg, "unprepared", &first.generation, &[]).is_err());
-        assert_eq!(reg.get("unprepared").unwrap().unwrap().state, registry::AttemptState::Failed);
         assert_eq!(
-            reg.admit(&request("next"), &|| Some(8000), &|_, _| false).unwrap(),
+            reg.get("unprepared").unwrap().unwrap().state,
+            registry::AttemptState::Failed
+        );
+        assert_eq!(
+            reg.admit(&request("next"), &|| Some(8000), &|_, _| false)
+                .unwrap(),
             registry::AdmissionOutcome::Accepted,
         );
         let next = reg.reservation("next").unwrap().unwrap();
         assert!(execute_reserved(&mut reg, "next", &first.generation, &[]).is_err());
-        assert_eq!(reg.reservation("next").unwrap().unwrap().phase, registry::ReservationPhase::Pending);
+        assert_eq!(
+            reg.reservation("next").unwrap().unwrap().phase,
+            registry::ReservationPhase::Pending
+        );
         assert!(reg.claim_launch("next", &next.generation).unwrap());
         assert!(execute_reserved(&mut reg, "next", &next.generation, &[]).is_err());
-        assert_eq!(reg.reservation("next").unwrap().unwrap().phase, registry::ReservationPhase::Active);
+        assert_eq!(
+            reg.reservation("next").unwrap().unwrap().phase,
+            registry::ReservationPhase::Active
+        );
         let output = temp.path().join("must-not-exist");
-        let command = vec!["sh".into(), "-c".into(), format!("touch '{}'", output.display())];
+        let command = vec![
+            "sh".into(),
+            "-c".into(),
+            format!("touch '{}'", output.display()),
+        ];
         assert!(execute_reserved(&mut reg, "next", &next.generation, &command).is_err());
         assert!(!output.exists());
         assert!(matches!(
-            reg.admit(&request("blocked"), &|| Some(8000), &|_, _| false).unwrap(),
+            reg.admit(&request("blocked"), &|| Some(8000), &|_, _| false)
+                .unwrap(),
             registry::AdmissionOutcome::RejectedCapacity { .. },
         ));
     }
@@ -963,18 +1104,36 @@ mod tests {
         let req = request("monitor");
         reg.admit(&req, &|| Some(8000), &|_, _| false).unwrap();
         let reservation = reg.reservation("monitor").unwrap().unwrap();
-        assert_eq!(run(
-            "monitor", &req.request_id, &reservation.generation, &path, 2000,
-            &["sh".into(), "-c".into(), "printf '{}'".into()], false,
-        ), 1);
-        assert!(!reg.claim_launch("monitor", &reservation.generation).unwrap());
-        assert_eq!(reg.get("monitor").unwrap().unwrap().state, registry::AttemptState::Failed);
+        assert_eq!(
+            run(
+                "monitor",
+                &req.request_id,
+                &reservation.generation,
+                &path,
+                2000,
+                &["sh".into(), "-c".into(), "printf '{}'".into()],
+                false,
+            ),
+            1
+        );
+        assert!(!reg
+            .claim_launch("monitor", &reservation.generation)
+            .unwrap());
+        assert_eq!(
+            reg.get("monitor").unwrap().unwrap().state,
+            registry::AttemptState::Failed
+        );
     }
 
     #[test]
     fn pending_recovery_distinguishes_session_absence_from_probe_failure() {
-        assert_eq!(session_liveness(Some(1), "can't find session: old"), registry::Liveness::Stopped);
-        assert_eq!(session_liveness(Some(1), "error connecting to socket (Permission denied)"), registry::Liveness::Unknown);
+        assert_eq!(
+            session_liveness(Some(1), "can't find session: old"),
+            registry::Liveness::Stopped
+        );
+        assert_eq!(
+            session_liveness(Some(1), "error connecting to socket (Permission denied)"),
+            registry::Liveness::Unknown
+        );
     }
 }
-

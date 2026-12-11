@@ -32,7 +32,12 @@ pub(crate) fn emit_proof(cfg: &Config, action: Option<ProofCmd>, json: bool) {
         } => {
             let (ctx, who) = resolve(cfg, &target, json);
             let kind = Kind::parse(&kind).unwrap_or_else(|| {
-                fail_json(json, CMD, "invalid_kind", &format!("unknown proof kind '{kind}'"))
+                fail_json(
+                    json,
+                    CMD,
+                    "invalid_kind",
+                    &format!("unknown proof kind '{kind}'"),
+                )
             });
             let head = proof::head(cfg, &ctx);
             let new = NewProof {
@@ -71,7 +76,12 @@ pub(crate) fn emit_proof(cfg: &Config, action: Option<ProofCmd>, json: bool) {
         } => {
             let (ctx, who) = resolve(cfg, &target, json);
             let verdict = Judgement::parse(&verdict).unwrap_or_else(|| {
-                fail_json(json, CMD, "invalid_verdict", "verdict is accept, reject or withdraw")
+                fail_json(
+                    json,
+                    CMD,
+                    "invalid_verdict",
+                    "verdict is accept, reject or withdraw",
+                )
             });
             let head = proof::head(cfg, &ctx);
             let v = proof::judge(
@@ -112,16 +122,21 @@ pub(crate) fn emit_proof(cfg: &Config, action: Option<ProofCmd>, json: bool) {
         } => {
             let (ctx, _) = resolve(cfg, &target, json);
             let freshness = Freshness::parse(&freshness).unwrap_or_else(|| {
-                fail_json(json, CMD, "invalid_freshness", "freshness is exact, ancestor or any")
+                fail_json(
+                    json,
+                    CMD,
+                    "invalid_freshness",
+                    "freshness is exact, ancestor or any",
+                )
             });
             let listing = proof::list(cfg, &ctx);
             let (verdicts, bad) = proof::verdicts(cfg, &ctx);
             let (r, head) = proof::readiness_now(cfg, &ctx, Some(freshness));
             match id.as_deref() {
                 Some(one) if one.starts_with('p') => {
-                    let p = listing.get(one).unwrap_or_else(|| {
-                        die(json, &ProofError::NotFound(one.to_string()))
-                    });
+                    let p = listing
+                        .get(one)
+                        .unwrap_or_else(|| die(json, &ProofError::NotFound(one.to_string())));
                     if json {
                         let mine: Vec<_> = verdicts.iter().filter(|v| v.proof == p.id).collect();
                         let data = json!({"proof": p, "verdicts": mine});
@@ -154,7 +169,12 @@ pub(crate) fn emit_proof(cfg: &Config, action: Option<ProofCmd>, json: bool) {
                             "unregistered": listing.unregistered, "unreadable_verdicts": bad});
                         println!("{}", Envelope::success(CMD, data).to_json());
                     } else {
-                        render::print_readiness(&r, head.sha.as_deref(), &listing.unregistered, bad);
+                        render::print_readiness(
+                            &r,
+                            head.sha.as_deref(),
+                            &listing.unregistered,
+                            bad,
+                        );
                     }
                 }
             }
@@ -177,7 +197,12 @@ pub(crate) fn emit_proof(cfg: &Config, action: Option<ProofCmd>, json: bool) {
 /// The note this acts on, and who is acting.
 pub(crate) fn resolve(cfg: &Config, t: &ProofTarget, json: bool) -> (Resolved, String) {
     let ctx = target_ctx(cfg, t.repo.clone(), t.branch.clone()).unwrap_or_else(|| {
-        fail_json(json, CMD, "no_target", "not in a git repo — pass --repo/--branch")
+        fail_json(
+            json,
+            CMD,
+            "no_target",
+            "not in a git repo — pass --repo/--branch",
+        )
     });
     (ctx, identity(cfg, t.as_who.as_deref(), json))
 }
@@ -241,9 +266,7 @@ pub(crate) fn record_run_outcome(
     run: Run<'_>,
     verification: Option<proof::VerificationOutcome>,
 ) -> Option<String> {
-    if !cfg.proof_capture
-        || std::env::var("BN_PROOF_CAPTURE").is_ok_and(|v| v == "0")
-    {
+    if !cfg.proof_capture || std::env::var("BN_PROOF_CAPTURE").is_ok_and(|v| v == "0") {
         return None;
     }
     let (bytes, truncated) = run.log.lock().unwrap_or_else(|e| e.into_inner()).finish();
@@ -251,7 +274,9 @@ pub(crate) fn record_run_outcome(
     let verdict = if pass { "PASS" } else { "FAIL" };
     let (sha, dirty) = match verification.as_ref().and_then(|run| run.workspace.as_ref()) {
         Some(binding) => match &binding.before {
-            proof::fingerprint::WorkspaceObservation::Complete { fingerprint } => (Some(fingerprint.head.clone()), fingerprint.dirty),
+            proof::fingerprint::WorkspaceObservation::Complete { fingerprint } => {
+                (Some(fingerprint.head.clone()), fingerprint.dirty)
+            }
             _ => (None, true),
         },
         None => (run.sha, run.dirty),

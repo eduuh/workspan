@@ -197,11 +197,17 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let (cfg, guard) = seed_manifest(temp.path(), &["alpha"], None);
         let one = crate::cmd::cron::reconcile::timers_fingerprint(&cfg, None);
-        assert_eq!(one, crate::cmd::cron::reconcile::timers_fingerprint(&cfg, None));
+        assert_eq!(
+            one,
+            crate::cmd::cron::reconcile::timers_fingerprint(&cfg, None)
+        );
         drop(guard);
 
         let (cfg, _guard) = seed_manifest(temp.path(), &["alpha", "beta"], None);
-        assert_ne!(one, crate::cmd::cron::reconcile::timers_fingerprint(&cfg, None));
+        assert_ne!(
+            one,
+            crate::cmd::cron::reconcile::timers_fingerprint(&cfg, None)
+        );
     }
 
     /// Point `config_dir()` at a scratch `crons.toml` declaring `jobs`, and return a Config whose
@@ -217,9 +223,7 @@ mod tests {
         std::fs::create_dir_all(&cfg_dir).expect("config dir");
         let manifest: String = jobs
             .iter()
-            .map(|job| {
-                format!("[[cron]]\njob = \"{job}\"\non_calendar = \"*-*-* 03:00:00\"\n\n")
-            })
+            .map(|job| format!("[[cron]]\njob = \"{job}\"\non_calendar = \"*-*-* 03:00:00\"\n\n"))
             .collect();
         std::fs::write(cfg_dir.join("crons.toml"), manifest).expect("crons.toml");
         let guard = bn_core::test_support::EnvGuard::set("BN_CONFIG_DIR", &cfg_dir);
@@ -250,6 +254,9 @@ mod tests {
             .map(|agent| agent.job)
             .collect();
 
-        assert_eq!(unregistered_jobs(&declared, &registered), vec!["missing-job"]);
+        assert_eq!(
+            unregistered_jobs(&declared, &registered),
+            vec!["missing-job"]
+        );
     }
 }
