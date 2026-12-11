@@ -231,6 +231,7 @@ pub fn add(cfg: &Config, ctx: &Resolved, new: &NewProof, now: &str) -> Result<Pr
         }
         (None, None) => None,
     };
+    let truncated = new.truncated || new.verification.as_ref().is_some_and(|run| run.truncated);
     let proof = Proof {
         id: pid(n),
         kind: new.kind,
@@ -246,12 +247,12 @@ pub fn add(cfg: &Config, ctx: &Resolved, new: &NewProof, now: &str) -> Result<Pr
         exit: new.exit,
         verification: new.verification.clone().map(|mut run| {
             run.log_ref = attachment.clone();
-            run.truncated = new.truncated;
+            run.truncated = truncated;
             run
         }),
         attachment,
         bytes,
-        truncated: new.truncated,
+        truncated,
         body: new.body.clone(),
         file: format!("{stem}.md"),
     };

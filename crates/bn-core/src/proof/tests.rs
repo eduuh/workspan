@@ -651,7 +651,10 @@ fn bound_freshness_never_downgrades_and_legacy_policy_is_opt_in() {
         evaluate(&bound, false, None, Freshness::Any),
         ItemState::Rejected { .. }
     ));
+    run.verification.as_mut().unwrap().truncated = true;
     let stored = add(&cfg, &ctx, &run, "t").unwrap();
+    assert!(stored.truncated);
+    assert!(stored.verification.as_ref().unwrap().truncated);
     assert_eq!(
         list(&cfg, &ctx).get(&stored.id).unwrap().verification,
         stored.verification
