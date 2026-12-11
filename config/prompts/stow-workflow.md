@@ -24,15 +24,12 @@ keywords: [wrap, close out, stow, reset, compact, handoff, unfinished, knowledge
    failure honestly; a configured capture agent alone is not proof this session was saved. Do not
    enable capture, change its private destination, or upload history as a close-out side effect.
 5. **Hand back the outcome.** State what changed, where unfinished work is recorded, and any
-   capture gap. Link a PR through the task's existing context/provider, not a bookmark store.
+   capture gap. Record the PR on the task's existing context/provider as well as in working links.
    Do not create a second session transcript or serialized handoff packet.
 
-## Curate links
+## Keep working links populated
 
-The link store holds repeatedly useful entry points, not session history. Routine PRs, work items,
-review comments, and one-off pages do not belong.
-
-Before adding an important link, select a category from `workspan links tags` and search
-`workspan links list <purpose> --tag <category>`. Improve an existing entry when it already serves
-the need. Otherwise use
-`workspan links add <url> --category <category> --name "<what it is>"`.
+Ensure relevant URLs encountered or created during work are saved, including PRs, issues, work
+items, useful review comments, documentation and dashboards. Use `workspan_links_add` through MCP
+or `workspan links add`; repeated saves update one entry without duplicates. Reuse an existing
+name and category when useful. Never save credentials, secret-bearing URLs or unrelated browsing.

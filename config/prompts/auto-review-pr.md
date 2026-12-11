@@ -94,10 +94,9 @@ Repaint the tracker at the **top of each step** so the window shows live progres
    write-up on stdin via `--notes -`). For a review (`mine = no`) this is the **only** write you
    make — never to the PR itself.
 
-7. **curate only durable links.** Do not store the reviewed PR, its work item, or every URL opened
-   during review. If a repeatedly useful dashboard, query or canonical doc fills a real gap,
-   search its category first, then add it with
-   `workspan links add <url> --category <category> --name "<what it is>"`.
+7. **save relevant review links.** Ensure the reviewed PR, its work item and useful supporting
+   URLs are saved through `workspan_links_add` or `workspan links add`. Repeated saves update one
+   entry without duplicates. Never save credentials, secret-bearing URLs or unrelated browsing.
 
 8. **report.** One line: *lint PASS/FAIL · N findings · test PASS/FAIL/SKIP · verdict
    APPROVE/REJECT/NEEDS-WORK*. Then the single most important finding and the next action (for your
