@@ -18,6 +18,7 @@ from runs import RunRecord
 
 TERM_GRACE = 5
 DRAIN_GRACE = 1
+OBSERVATION_LIMIT = 1024 * 1024
 
 
 class Output:
@@ -59,6 +60,67 @@ class Output:
         self.thread.join(DRAIN_GRACE if bounded else None)
 
 
+def parse_groups(data, pgid):
+    if not data or not data.isascii() or len(data) > OBSERVATION_LIMIT:
+        return None
+    alive = False
+    for line in data.splitlines():
+        fields = line.split()
+        if (len(fields) != 2 or len(fields[0]) > 10 or not fields[0].isascii() or not fields[0].isdecimal()
+                or not fields[1] or fields[1][0] not in "RSDTtIZXUWPK"
+                or any(c not in "<>+NLslXEVW" for c in fields[1][1:])):
+            return None
+        if int(fields[0]) > 2147483647:
+            return None
+        if int(fields[0]) == pgid and fields[1][0] not in "ZX":
+            alive = True
+    return alive
+
+
+def observe_group(pgid, command=("/bin/ps", "-axo", "pgid=,stat=")):
+    child = None
+    try:
+        child = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, start_new_session=True,
+        )
+        os.set_blocking(child.stdout.fileno(), False)
+        os.set_blocking(child.stderr.fileno(), False)
+        data = bytearray()
+        until = time.monotonic() + 1
+        with selectors.DefaultSelector() as selector:
+            selector.register(child.stdout, selectors.EVENT_READ)
+            selector.register(child.stderr, selectors.EVENT_READ)
+            while time.monotonic() < until:
+                for key, _mask in selector.select(0.01):
+                    chunk = os.read(key.fd, min(8192, OBSERVATION_LIMIT + 1 - len(data)))
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        continue
+                    if key.fileobj is child.stderr:
+                        return None
+                    data.extend(chunk)
+                    if len(data) > OBSERVATION_LIMIT:
+                        return None
+                if not selector.get_map():
+                    if child.wait(timeout=max(0.001, until - time.monotonic())) != 0:
+                        return None
+                    return parse_groups(data.decode("ascii"), pgid)
+        return None
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return None
+    finally:
+        if child is not None:
+            if child.poll() is None:
+                try:
+                    child.kill()
+                except OSError:
+                    pass
+            child.wait()
+            child.stdout.close()
+            child.stderr.close()
+
+
 def group_alive(pgid):
     if sys.platform.startswith("linux"):
         try:
@@ -75,23 +137,15 @@ def group_alive(pgid):
         except (OSError, ValueError, IndexError):
             pass
     else:
-        try:
-            result = subprocess.run(
-                ["/bin/ps", "-axo", "pgid=,stat="], capture_output=True, text=True, timeout=1,
-            )
-            if result.returncode == 0:
-                for line in result.stdout.splitlines():
-                    group, state = line.split()
-                    if int(group) == pgid and not state.startswith(("Z", "X")):
-                        return True
-                return False
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass
+        observed = observe_group(pgid)
+        return True if observed is None else observed
     try:
         os.killpg(pgid, 0)
         return True
     except ProcessLookupError:
         return False
+    except OSError:
+        return True
 
 
 def signal_group(pgid, signum):
@@ -99,6 +153,9 @@ def signal_group(pgid, signum):
         os.killpg(pgid, signum)
     except ProcessLookupError:
         pass
+    except OSError:
+        return False
+    return True
 
 
 def child_exited(child):
@@ -175,6 +232,11 @@ def run(args, log, log_path):
         except (OSError, subprocess.SubprocessError) as error:
             print(f"run: could not record status: {error}", file=sys.stderr, flush=True)
         report("Starting")
+        if args.timeout is not None and not sys.platform.startswith("linux") and observe_group(0) is None:
+            output.emit(sys.stderr.buffer, b"run: execution deadlines require a reliable owned-group observer\n")
+            cleanup_complete = True
+            report("Finished", 126)
+            return 126
         if interrupted is not None:
             code = 128 + interrupted
             cleanup_complete = True
@@ -211,12 +273,14 @@ def run(args, log, log_path):
                     timed_out = interrupted is None
                     stopping_at = now
                     if alive:
-                        signal_group(child.pid, interrupted or signal.SIGTERM)
+                        if not signal_group(child.pid, interrupted or signal.SIGTERM):
+                            report("Could not signal owned group; supervising cleanup")
                     if timed_out:
                         report("Timed out")
                 if stopping_at is not None and killed_at is None and now >= stopping_at + TERM_GRACE:
                     if alive:
-                        signal_group(child.pid, signal.SIGKILL)
+                        if not signal_group(child.pid, signal.SIGKILL):
+                            report("Could not kill owned group; capacity retained")
                     killed_at = now
                 if killed_at is not None and alive and now >= killed_at + DRAIN_GRACE and not blocked:
                     report("Blocked waiting for owned process cleanup")
@@ -264,10 +328,10 @@ def run(args, log, log_path):
     finally:
         if child is not None:
             if not cleanup_complete:
-                if not child_exited(child) or group_alive(child.pid):
+                if group_alive(child.pid):
                     signal_group(child.pid, signal.SIGTERM)
                 until = time.monotonic() + TERM_GRACE
-                while not child_exited(child) or group_alive(child.pid):
+                while group_alive(child.pid):
                     if time.monotonic() >= until:
                         signal_group(child.pid, signal.SIGKILL)
                     time.sleep(0.05)

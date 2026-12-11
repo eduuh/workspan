@@ -87,14 +87,115 @@ fn nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
+const OBSERVATION_LIMIT: usize = 1024 * 1024;
+
+#[cfg(any(not(target_os = "linux"), test))]
+fn parse_groups(bytes: &[u8], pgid: i32) -> Option<bool> {
+    if bytes.is_empty() || !bytes.is_ascii() || bytes.len() > OBSERVATION_LIMIT {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut alive = false;
+    for line in text.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        if fields.len() != 2 || !fields[0].bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let group = fields[0].parse::<i32>().ok()?;
+        let state = fields[1].as_bytes();
+        if !matches!(
+            state.first().copied()?,
+            b'R' | b'S' | b'D' | b'T' | b't' | b'I' | b'Z' | b'X' | b'U' | b'W' | b'P' | b'K'
+        ) || !state[1..].iter().all(|b| b"<>+NLslXEVW".contains(b))
+        {
+            return None;
+        }
+        alive |= group == pgid && !matches!(state[0], b'Z' | b'X');
+    }
+    Some(alive)
+}
+
+#[cfg(any(not(target_os = "linux"), test))]
+fn observe_command(command: &mut Command, pgid: i32) -> Option<bool> {
+    struct Observer(Child);
+    impl Drop for Observer {
+        fn drop(&mut self) {
+            if self.0.try_wait().ok().flatten().is_none() {
+                let _ = self.0.kill();
+            }
+            let _ = self.0.wait();
+        }
+    }
+    use std::os::unix::process::CommandExt;
+    let mut child = Observer(
+        command
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .ok()?,
+    );
+    let mut stdout = child.0.stdout.take()?;
+    let mut stderr = child.0.stderr.take()?;
+    nonblocking(stdout.as_fd()).ok()?;
+    nonblocking(stderr.as_fd()).ok()?;
+    let until = Instant::now() + Duration::from_secs(1);
+    let mut bytes = Vec::new();
+    let mut eof = false;
+    let mut error_eof = false;
+    while Instant::now() < until {
+        let mut buffer = [0; 8192];
+        let room = buffer.len().min(OBSERVATION_LIMIT + 1 - bytes.len());
+        match stdout.read(&mut buffer[..room]) {
+            Ok(0) => eof = true,
+            Ok(n) => {
+                bytes.extend_from_slice(&buffer[..n]);
+                if bytes.len() > OBSERVATION_LIMIT {
+                    return None;
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                ) => {}
+            Err(_) => return None,
+        }
+        match stderr.read(&mut buffer) {
+            Ok(0) => error_eof = true,
+            Ok(_) => return None,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                ) => {}
+            Err(_) => return None,
+        }
+        if eof && error_eof {
+            if let Some(status) = child.0.try_wait().ok()? {
+                return if status.success() {
+                    parse_groups(&bytes, pgid)
+                } else {
+                    None
+                };
+            }
+        }
+        std::thread::sleep(POLL);
+    }
+    None
+}
+
 struct OwnedChild {
     child: Child,
     pgid: i32,
     clean: bool,
+    log: GateLog,
 }
 
 impl OwnedChild {
-    fn spawn(command: &mut Command) -> io::Result<Self> {
+    fn spawn(command: &mut Command, log: &GateLog) -> io::Result<Self> {
         use std::os::unix::process::CommandExt;
         command
             .process_group(0)
@@ -113,6 +214,7 @@ impl OwnedChild {
             child,
             pgid,
             clean: false,
+            log: log.clone(),
         })
     }
 
@@ -120,6 +222,17 @@ impl OwnedChild {
         match bn_core::signal::send_signal(-self.pgid, signal) {
             Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Ok(()),
             result => result,
+        }
+    }
+
+    fn stop_signal(&self, signal: i32) {
+        if let Err(error) = self.signal(signal) {
+            let message =
+                format!("verify: could not signal owned group: {error}; capacity retained\n");
+            self.log
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(message.as_bytes());
         }
     }
 
@@ -189,34 +302,13 @@ impl OwnedChild {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            use bn_core::runner::CommandRunner;
-            let result = bn_core::runner::RealRunner.run_with_timeout(
-                "/bin/ps",
-                &["-axo", "pgid=,stat="],
-                Duration::from_secs(1),
-            );
-            if result.success {
-                let mut uncertain = false;
-                for line in result.stdout.lines() {
-                    let mut fields = line.split_whitespace();
-                    match (
-                        fields.next().and_then(|s| s.parse::<i32>().ok()),
-                        fields.next(),
-                    ) {
-                        (Some(pgid), Some(state)) if pgid == self.pgid => {
-                            if !state.starts_with('Z') && !state.starts_with('X') {
-                                return true;
-                            }
-                        }
-                        (Some(_), Some(_)) => {}
-                        _ => uncertain = true,
-                    }
-                }
-                if !uncertain {
-                    return false;
-                }
-            }
+            observe_command(
+                Command::new("/bin/ps").args(["-axo", "pgid=,stat="]),
+                self.pgid,
+            )
+            .unwrap_or(true)
         }
+        #[cfg(target_os = "linux")]
         !matches!(
             bn_core::signal::send_signal(-self.pgid, 0),
             Err(error) if error.raw_os_error() == Some(libc::ESRCH)
@@ -230,7 +322,7 @@ impl Drop for OwnedChild {
             return;
         }
         if self.alive() {
-            let _ = self.signal(libc::SIGKILL);
+            self.stop_signal(libc::SIGKILL);
         }
         while self.alive() {
             std::thread::sleep(POLL);
@@ -304,7 +396,16 @@ pub(super) fn run(
     deadline: Option<Instant>,
     signals: &Signals,
 ) -> Result<ProcessResult, ProcessError> {
-    let mut owned = OwnedChild::spawn(command).map_err(|error| ProcessError {
+    #[cfg(not(target_os = "linux"))]
+    if deadline.is_some()
+        && observe_command(Command::new("/bin/ps").args(["-axo", "pgid=,stat="]), 0).is_none()
+    {
+        return Err(ProcessError {
+            error: io::Error::other("execution deadlines require a reliable owned-group observer"),
+            spawn_failed: true,
+        });
+    }
+    let mut owned = OwnedChild::spawn(command, log).map_err(|error| ProcessError {
         error,
         spawn_failed: true,
     })?;
@@ -340,7 +441,7 @@ pub(super) fn run(
             timed_out = cancelled.is_none() && deadline.is_some_and(|end| now >= end);
             if cancelled.is_some() || timed_out {
                 if alive {
-                    owned.signal(cancelled.unwrap_or(libc::SIGTERM))?;
+                    owned.stop_signal(cancelled.unwrap_or(libc::SIGTERM));
                 }
                 stopping = Some(now);
                 pending = None;
@@ -348,7 +449,7 @@ pub(super) fn run(
         }
         if stopping.is_some_and(|start| now.duration_since(start) >= TERM_GRACE) && !killed {
             if alive {
-                owned.signal(libc::SIGKILL)?;
+                owned.stop_signal(libc::SIGKILL);
             }
             killed = true;
         }
@@ -417,4 +518,41 @@ pub(super) fn run(
         cancelled,
         truncated,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn observation_rejects_malformed_failed_oversized_and_timed_out_metadata() {
+        assert_eq!(parse_groups(b"12 Ss\n123 Z+\n", 123), Some(false));
+        assert_eq!(parse_groups(b"12 Ss\n123 R+\n", 123), Some(true));
+        for bytes in [
+            b"".as_slice(),
+            b"123 ?\n",
+            b"123 Z extra\n",
+            b"123 Zbad\n",
+            b"denied\n",
+        ] {
+            assert_eq!(parse_groups(bytes, 123), None);
+        }
+        let oversized = b"123 Z\n".repeat(OBSERVATION_LIMIT / 6 + 1);
+        assert_eq!(parse_groups(&oversized, 123), None);
+        assert_eq!(
+            observe_command(
+                Command::new("/bin/sh").args(["-c", "printf '123 R\\n'; exit 1"]),
+                123
+            ),
+            None
+        );
+        assert_eq!(
+            observe_command(
+                Command::new("/bin/sh").args(["-c", "printf '123 Z\\n'; echo denied >&2"]),
+                123
+            ),
+            None
+        );
+        assert_eq!(observe_command(Command::new("sleep").arg("2"), 123), None);
+    }
 }

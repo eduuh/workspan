@@ -197,6 +197,50 @@ class HeartbeatTests(unittest.TestCase):
                     except ProcessLookupError:
                         pass
 
+    def test_denied_termination_keeps_supervising_until_the_child_exits(self):
+        wrapper = (
+            "import os,runpy,sys\n"
+            "original = os.killpg\n"
+            "def deny(pgid, signum):\n"
+            " if signum: raise PermissionError('denied by fixture')\n"
+            " return original(pgid, signum)\n"
+            "os.killpg = deny\n"
+            f"sys.path.insert(0, {str(ROOT / 'config/cmds')!r})\n"
+            f"sys.argv = ['run.py', '--timeout', '0.2', '--log', {str(self.log)!r}, "
+            "'--', sys.executable, '-c', "
+            "\"import time; print('retained', flush=True); time.sleep(0.5); "
+            "print('exited naturally', flush=True)\"]\n"
+            f"runpy.run_path({str(ROOT / 'config/cmds/run.py')!r}, run_name='__main__')\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", wrapper], capture_output=True, env=self.env, timeout=8,
+        )
+        self.assertEqual(result.returncode, 124, result.stderr)
+        self.assertIn(b"Could not signal owned group", result.stderr)
+        self.assertIn(b"retained", self.log.read_bytes())
+        self.assertIn(b"exited naturally", self.log.read_bytes())
+
+    def test_group_observation_fails_closed_on_bad_or_unbounded_metadata(self):
+        wrapper = (
+            "import runpy,sys\n"
+            f"sys.path.insert(0, {str(ROOT / 'config/cmds')!r})\n"
+            f"runner = runpy.run_path({str(ROOT / 'config/cmds/run.py')!r})\n"
+            "parse = runner['parse_groups']\n"
+            "assert parse('12 Ss\\n123 Z+\\n', 123) is False\n"
+            "assert parse('12 Ss\\n123 R+\\n', 123) is True\n"
+            "for data in ('', '123 ?\\n', '123 Z extra\\n', '123 Zbad\\n', 'denied\\n', '9'*5000+' Z\\n'):\n"
+            " assert parse(data, 123) is None\n"
+            "assert parse('123 Z\\n'*200000, 123) is None\n"
+            "observe = runner['observe_group']\n"
+            "assert observe(123, (sys.executable, '-c', \"print('123 R'); raise SystemExit(1)\")) is None\n"
+            "assert observe(123, (sys.executable, '-c', \"import sys; print('123 Z'); print('denied', file=sys.stderr)\")) is None\n"
+            "assert observe(123, (sys.executable, '-c', 'import time; time.sleep(2)')) is None\n"
+        )
+        subprocess.run(
+            [sys.executable, "-c", wrapper], capture_output=True, check=True,
+            env=self.env, timeout=8,
+        )
+
     def test_missing_command_is_rejected(self):
         result = subprocess.run(
             ["/bin/sh", str(RUNNER)],
