@@ -21,7 +21,12 @@ if [ -n "$(ls /etc/systemd/system/actions.runner.*."$name".service 2>/dev/null)"
   echo "$name: runner already configured in $dir"
   exit 0
 fi
-mkdir -p "$dir"
+# Never install as root into a directory a past CI job could have written: fail closed.
+if [ -e "$dir" ] || [ -L "$dir" ]; then
+  echo "$name: $dir exists without a runner unit; remove it by hand, then rerun" >&2
+  exit 1
+fi
+mkdir "$dir"
 curl -fsSL "https://github.com/actions/runner/releases/download/v$version/actions-runner-linux-x64-$version.tar.gz" |
   tar -xz -C "$dir"
 chown -R "$user:" "$dir"
