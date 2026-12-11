@@ -12,18 +12,21 @@
 //!   into `proof/` without frontmatter stays unregistered forever;
 //! * a clean readiness says what was accepted, not that the work is good.
 
+pub mod fingerprint;
 mod gate;
 mod model;
 mod readiness;
 mod render;
 mod store;
 pub mod tee;
+pub mod verification;
 
 pub use gate::{check_done, head, readiness_now, DoneCheck, Head};
 pub use model::{Judgement, Kind, NewProof, Proof, Verdict};
 pub use readiness::{derive, Criterion, Freshness, ItemReadiness, ItemState, Readiness};
 pub use render::render_proof_md;
 pub use store::{add, dir, judge, link, list, verdicts, Listing, ProofError};
+pub use verification::{TerminalOutcome, VerificationIdentity, VerificationOutcome};
 
 /// Who is acting on proof: an explicit `--as`, then `$BN_SEAT`, then — when an agent harness is
 /// driving — this worktree's `repo:branch`, else the person at the keyboard (`human:$USER`).
