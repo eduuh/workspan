@@ -17,6 +17,7 @@ mod codespaces;
 mod commands;
 pub(crate) mod discovery;
 mod keys;
+mod mesh;
 mod paths;
 mod pick;
 mod preview;
@@ -859,6 +860,14 @@ fn resolve_and_open(cfg: &Config, roots: &Roots, sel: String, typed: bool) {
     // A codespace ref — must precede the `repo/branch` case, which would hijack its slashes.
     if is_cs_ref(&sel) {
         open_codespace(&sel);
+        return;
+    }
+    if let Some(host) = sel.strip_prefix("mesh:") {
+        if mesh::connected_hosts().iter().any(|h| h == host) {
+            crate::connect::run(cfg, Some(host), true, false);
+        } else {
+            eprintln!("Mesh machine is no longer connected: {host}");
+        }
         return;
     }
     if let Some((repo, branch)) = sel.split_once('/') {

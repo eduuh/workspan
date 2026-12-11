@@ -433,6 +433,9 @@ pub(super) fn list_rows(roots: &Roots, refresh: bool) -> Vec<ListRow> {
         });
     }
     for sess in tmux.orphans(&known_sessions) {
+        if sess.starts_with("host:") {
+            continue;
+        }
         let count = tmux.count(&sess).unwrap_or(0);
         rows.push(ListRow {
             display: format!("[*{count}w] {sess} (session)"),
@@ -459,6 +462,14 @@ pub(super) fn list_rows(roots: &Roots, refresh: bool) -> Vec<ListRow> {
             r: "cs-auth".to_string(),
         });
     }
+    rows.extend(
+        super::mesh::connected_hosts()
+            .into_iter()
+            .map(|host| ListRow {
+                display: format!("      {host} (mesh)"),
+                r: format!("mesh:{host}"),
+            }),
+    );
     rows
 }
 

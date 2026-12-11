@@ -190,6 +190,119 @@ fn assert_says(run: &Run, what: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "e2e: needs a built workspan binary"]
+fn root_picker_lists_only_fresh_connected_mesh_machines() -> anyhow::Result<()> {
+    require_tmux!();
+    let sb = Sandbox::new()?;
+    std::fs::create_dir_all(sb.path("home/.ssh"))?;
+    std::fs::create_dir_all(sb.path("home/.cache/bn"))?;
+    std::fs::write(
+        sb.path("home/.ssh/config"),
+        "# >>> bn tailnet online >>>\nHost online\nHostName online.example\n\
+         # >>> bn mesh offline >>>\nHost offline\nHostName offline.example\n",
+    )?;
+    let status = sb.path("home/.cache/bn/tunnels.status");
+    std::fs::write(&status, "online ok\nonline ok\noffline down\nunknown ok\n")?;
+    sb.tmux(&["new-session", "-d", "-s", "host:offline"])?;
+    let list = sb.workspan(["tat", "--pick-stage", "list"])?;
+    assert_says(&list, "online (mesh)")?;
+    assert_eq!(list.stdout.matches("\tmesh:online").count(), 1);
+    assert!(!list.stdout.contains("offline"), "{}", list.stdout);
+    assert!(!list.stdout.contains("unknown"), "{}", list.stdout);
+    assert_says(
+        &sb.workspan(["tat", "mesh:online", "--pick-stage", "preview"])?,
+        "F12",
+    )?;
+    sb.fake_agent(
+        "tmux",
+        &bn_e2e::shims::Behavior::Script(
+            "if [ \"$1\" = list-sessions ]; then printf 'host:online\\t$99\\n'; fi\nexit 0\n"
+                .to_string(),
+        ),
+    )?;
+    sb.workspan(["tat", "mesh:online"])?.expect_success()?;
+    assert!(sb
+        .shim_calls()
+        .iter()
+        .any(|(binary, _, args)| { binary == "tmux" && args == "attach-session -t $99" }));
+    std::fs::remove_file(sb.path("shims/tmux"))?;
+
+    std::fs::File::open(&status)?.set_times(
+        std::fs::FileTimes::new()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(601)),
+    )?;
+    let stale = sb.workspan(["tat", "--pick-stage", "list"])?;
+    assert!(!stale.stdout.contains("mesh:"), "{}", stale.stdout);
+    sb.assert_host_untouched()
+}
+
+#[test]
+#[ignore = "e2e: needs tmux and a built workspan binary"]
+fn mesh_sessions_disable_outer_prefix_without_changing_other_sessions() -> anyhow::Result<()> {
+    require_tmux!();
+    let sb = Sandbox::new()?;
+    let host = sb.tmux(&[
+        "new-session",
+        "-d",
+        "-P",
+        "-F",
+        "#{session_id}",
+        "-s",
+        "host:online",
+    ])?;
+    assert!(host.status.success());
+    let host = String::from_utf8(host.stdout)?.trim().to_string();
+    let local = sb.tmux(&[
+        "new-session",
+        "-d",
+        "-P",
+        "-F",
+        "#{session_id}",
+        "-s",
+        "local",
+    ])?;
+    assert!(local.status.success());
+    let local = String::from_utf8(local.stdout)?.trim().to_string();
+    let config = include_str!("../../../config/workflow/tmux.conf");
+    let nested = config
+        .split("# Nested tmux (remote hosts / codespaces / devcontainers)")
+        .nth(1)
+        .context("nested tmux config")?
+        .split("# Copy Mode")
+        .next()
+        .context("end of nested tmux config")?;
+    let path = sb.path("nested.conf");
+    std::fs::write(&path, nested)?;
+    sb.tmux(&["set", "-g", "prefix", "C-Space"])?;
+    sb.tmux(&["set", "-g", "prefix2", "C-b"])?;
+    sb.tmux(&["set", "-t", &local, "prefix", "C-a"])?;
+    sb.tmux(&["set", "-t", &local, "status", "2"])?;
+    let source = sb.tmux(&["source-file", &path.to_string_lossy()])?;
+    assert!(source.status.success(), "{source:?}");
+    for (session, prefix, prefix2, table, status) in [
+        (host.as_str(), "None", "None", "off", "off"),
+        (local.as_str(), "C-a", "C-b", "root", "2"),
+    ] {
+        let hook = sb.tmux(&["set-hook", "-R", "-t", session, "client-session-changed"])?;
+        assert!(hook.status.success(), "{hook:?}");
+        for (option, expected) in [
+            ("prefix", prefix),
+            ("prefix2", prefix2),
+            ("key-table", table),
+            ("status", status),
+        ] {
+            let value = sb.tmux(&["show-options", "-A", "-v", "-t", session, option])?;
+            assert_eq!(
+                String::from_utf8_lossy(&value.stdout).trim(),
+                expected,
+                "{option}"
+            );
+        }
+    }
+    sb.assert_host_untouched()
+}
+
 /// Every read-only and guarded stage answers the way fzf expects, and within its time budget.
 #[test]
 #[ignore = "e2e: needs a built workspan binary (cargo build --workspace)"]
