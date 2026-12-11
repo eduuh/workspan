@@ -15,23 +15,22 @@ pub(crate) use base::{dispatch_base_bootstrap_message, ensure_dispatch_base};
 pub(crate) mod branch;
 pub(crate) mod invocation;
 mod item;
+mod launch_wrap;
 pub(crate) mod policy;
 mod slot_reuse;
-mod launch_wrap;
+use branch::dispatch_branch_occupied;
+pub(crate) use invocation::DispatchInvocation;
+pub(crate) use item::resolve_dispatch_item;
 pub(crate) use launch_wrap::agent_launcher_bin;
 use launch_wrap::{
     one_shot_wrapped_command, systemd_run_available, worker_completion_wrapped_command,
     worker_memory_wrapped_command,
 };
-use slot_reuse::may_reuse_occupied_worktree;
-use branch::dispatch_branch_occupied;
-pub(crate) use invocation::DispatchInvocation;
-pub(crate) use item::resolve_dispatch_item;
 use policy as dp;
 pub(crate) use policy::{
-    effective_launch_harness, normalize_agent, plan_gate_enabled, routes_to_pipeline_investigate,
-    PlanGate,
+    effective_launch_harness, plan_gate_enabled, routes_to_pipeline_investigate, PlanGate,
 };
+use slot_reuse::may_reuse_occupied_worktree;
 
 /// Slugify a title into a branch-safe segment: lowercase, runs of non-alphanumerics → one '-',
 /// trimmed, capped so branch/dir names stay sane.
@@ -363,6 +362,7 @@ pub(crate) fn run_dispatch(
     // `workspan agent run --worktree` passes the catalog agent's own body; everything else passes
     // `None` and gets the skill-driven seed.
     seed_override: Option<&str>,
+    allow_unverified_model: bool,
     json: bool,
 ) {
     let controller_id = std::env::var("BN_CONTROLLER_ID")
@@ -375,22 +375,21 @@ pub(crate) fn run_dispatch(
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
         });
     if raw.trim().is_empty() {
-        fail_json(json, "dispatch", "empty-item", "workspan dispatch: empty item");
+        fail_json(
+            json,
+            "dispatch",
+            "empty-item",
+            "workspan dispatch: empty item",
+        );
     }
     if agent.is_some() {
         crate::harness_dispatch::refuse_if_agents_paused(json, "dispatch");
     }
-    // #503: opportunistic fleet GC before adding load. A dispatch wave is exactly when stale
-    // stragglers from prior waves pile up (this is what drove load to 147), so reap the orphaned
-    // process trees + prune dead windows first. Safe + quiet: never touches a working / WIP /
-    // orchestrator agent, skips the per-branch PR network calls.
-    crate::reap::sweep(cfg);
     // `--agent` present (bare or valued) launches an agent; omitted opens just a worktree/shell
     // window. A bare `--agent` arrives as the "auto" sentinel — launch, but let the launch stage's
     // configured harness decide. An explicit `--agent claude|copilot` PINS the harness (a user pin
     // wins over stage config). Validate the pin up front so a typo fails before we create a
-    // worktree; the final harness (pin > stage default > copilot, then the capability gate) is
-    // resolved below once repo + launch stage are known.
+    // worktree; the final selection is validated once repo + launch stage are known.
     let launch_agent = agent.is_some();
     let pinned_harness: Option<&'static str> = agent
         .map(str::trim)
@@ -416,6 +415,22 @@ pub(crate) fn run_dispatch(
     ) {
         fail_json(json, "dispatch", "cross-repo-session", &msg);
     }
+    let (title, url, source_todo) = resolve_dispatch_item(cfg, ctx, raw);
+    let task_name = bn_core::agent::derive_task_name(name, &title);
+    let stage = dp::dispatch_pipeline_stage(stage, skill);
+    let selection = launch_agent.then(|| {
+        let tasks = bn_core::task_store::task_store(cfg)
+            .load()
+            .unwrap_or_else(|error| fail(&format!("cannot load launch task: {error}")));
+        let task = task_id
+            .or(source_todo.as_deref())
+            .and_then(|id| tasks.tasks().find(|t| t.id() == Some(id)));
+        let profile = crate::cmd::launch_flags::target_profile(cfg, &repo, stage, task);
+        crate::cmd::launch_flags::preflight(cfg, profile, pinned_harness, allow_unverified_model)
+            .unwrap_or_else(|error| fail_json(json, "dispatch", "model-preflight", &error))
+    });
+    let agent_kind = selection.as_ref().map(|s| s.harness);
+    crate::reap::sweep(cfg);
     let dispatch_base = ensure_dispatch_base(cfg, &repo, &bare, base).unwrap_or_else(|e| {
         fail_json(
             json,
@@ -428,48 +443,6 @@ pub(crate) fn run_dispatch(
         eprintln!("{message}");
     }
     let base = dispatch_base.branch;
-
-    let (title, url, source_todo) = resolve_dispatch_item(cfg, ctx, raw);
-    let task_name = bn_core::agent::derive_task_name(name, &title);
-
-    // Resolve the launch stage's model + harness. The stage (Investigate/Plan/Execute from the
-    // skill flag) selects `[pipeline.stages.<stage>]`, whose `harness` is the stage-aware
-    // default when the user didn't pin one with `--agent`. Precedence: pin > stage harness >
-    // copilot, then the machine capability gate degrades an unavailable harness to copilot
-    // (surfaced, never silent). A single dispatched run uses this one harness+model for its whole
-    // pipeline, so the override only distinguishes separate dispatches by their launch stage.
-    let stage = dp::dispatch_pipeline_stage(stage, skill);
-    let model = cfg.pipeline_model(&repo, stage);
-    let agent_kind: Option<&'static str> = launch_agent.then(|| {
-        let stage_harness: Option<&'static str> = model
-            .harness
-            .as_deref()
-            .map(str::trim)
-            .filter(|h| !h.is_empty())
-            .map(|h| {
-                dp::normalize_agent(h).unwrap_or_else(|| {
-                    fail_json(
-                        json,
-                        "dispatch",
-                        "bad-stage-harness",
-                        &format!(
-                            "workspan dispatch: unknown harness '{h}' in [pipeline.stages.{}] (use: copilot | claude)",
-                            stage.as_str()
-                        ),
-                    )
-                })
-            });
-        let resolved = dp::effective_launch_harness(cfg, pinned_harness, stage_harness);
-        if let Some((from, reason)) = &resolved.fallback_from {
-            if !json {
-                eprintln!(
-                    "workspan dispatch: {from} unavailable ({reason}); falling back to {}",
-                    resolved.harness
-                );
-            }
-        }
-        resolved.harness
-    });
 
     // Security: --yolo launches the agent with permission gating OFF. A free-text goal is the
     // user's own words — the same trust as an interactive launch, which already yolos — so that's
@@ -856,7 +829,8 @@ pub(crate) fn run_dispatch(
     // when no agent launched or the shared gh config couldn't be found to seed one.
     let mut gh_config_dir: Option<String> = None;
     if !no_tmux {
-        if let Some(kind) = agent_kind {
+        if let Some(selected) = selection.as_ref() {
+            let kind = selected.harness;
             // Pre-grant the harness's folder-trust for the new worktree — unconditionally, so NO
             // dispatched agent boots into a "trust this folder?" prompt (the yolo flags don't cover
             // it). Folder trust only silences that dialog; it never grants tool execution (per-tool
@@ -1017,11 +991,8 @@ pub(crate) fn run_dispatch(
             } else {
                 Vec::new()
             };
-            // `stage`/`model` were resolved up front (with the harness); reuse them here. The
-            // suffix builder ignores `model.harness` — it only emits `--model`/`--effort`.
             cmd.push_str(&crate::cmd::launch_flags::agent_model_suffix(
-                kind,
-                &model,
+                selected,
                 &suppressed,
             ));
             suppressed_mcps = suppressed;
@@ -1276,6 +1247,7 @@ pub(crate) fn run_dispatch(
                 "pooled": used_pool,
                 "tmux_opened": tmux_opened,
                 "agent": agent_kind,
+                "model_preflight": selection,
                 "agent_launched": agent_launched,
                 "suppressed_mcps": suppressed_mcps,
                 "gh_config_dir": gh_config_dir,

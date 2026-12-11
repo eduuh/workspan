@@ -18,20 +18,20 @@ use crate::*;
 #[path = "pipeline/launch.rs"]
 mod launch;
 mod route_view;
-use launch::{launch_plan_agent, launch_sub_investigator};
 use bn_core::pipeline::investigate::{next_after_investigation, InvestigationNext, MAX_FANOUT};
 use bn_core::pipeline::stage::{self, BoardEntry, Stage};
 use bn_core::pipeline::status::{infer, PipelineView, PlanReview, TaskSignals};
 use bn_core::plan_review::{Review, ReviewStatus};
+use launch::{launch_plan_agent, launch_sub_investigator};
 
-mod status_render;
 mod board;
 mod plan_gate;
+mod status_render;
 use status_render::{render_pipeline, render_pipeline_list, terminal_width};
 mod target;
-pub(crate) use route_view::emit_pipeline_route;
-pub(crate) use board::{emit_pipeline_badge, emit_pipeline_board};
 use board::fmt_ts;
+pub(crate) use board::{emit_pipeline_badge, emit_pipeline_board};
+pub(crate) use route_view::emit_pipeline_route;
 use target::{current_stage, resolve_target};
 
 pub(crate) fn emit_pipeline(
@@ -337,7 +337,7 @@ fn enter_plan(
     ctx: &Resolved,
     goal: &str,
     findings: &[String],
-    no_tmux: bool,
+    selection: Option<&crate::cmd::launch_flags::ValidatedLaunch>,
     as_json: bool,
 ) {
     // Entering `plan` is not a gated transition, so this only fails on real I/O trouble.
@@ -346,7 +346,8 @@ fn enter_plan(
             "workspan pipeline investigate: failed to advance to plan: {e}"
         ));
     }
-    let launched = !no_tmux && launch_plan_agent(cfg, ctx, goal, findings, as_json);
+    let launched =
+        selection.is_some_and(|s| launch_plan_agent(cfg, ctx, s, goal, findings, as_json));
     if as_json {
         println!(
             "{}",
@@ -388,6 +389,7 @@ pub(crate) fn emit_pipeline_investigate_finish(
     unknowns: &[String],
     blocked: Option<&str>,
     no_tmux: bool,
+    allow_unverified_model: bool,
     as_json: bool,
 ) {
     let ctx = resolve_target(current_ctx, repo, branch);
@@ -395,10 +397,25 @@ pub(crate) fn emit_pipeline_investigate_finish(
 
     // The cap is the pipeline's, not the investigating agent's: it lists what it wants looked at,
     // and this decides how many of those are worth a worktree each.
-    match next_after_investigation(&findings, unknowns, blocked, MAX_FANOUT) {
+    let next = next_after_investigation(&findings, unknowns, blocked, MAX_FANOUT);
+    let launch_stage = match &next {
+        InvestigationNext::Plan { .. } => Some(Stage::Plan),
+        InvestigationNext::FanOut { .. } => Some(Stage::Investigate),
+        InvestigationNext::Escalate { .. } => None,
+    };
+    let selection = launch_stage.filter(|_| !no_tmux).map(|stage| {
+        let task = bn_core::pipeline::gate::governing_task(cfg, &ctx.repo, &ctx.branch);
+        let profile =
+            crate::cmd::launch_flags::target_profile(cfg, &ctx.repo, stage, task.as_ref());
+        crate::cmd::launch_flags::preflight(cfg, profile, None, allow_unverified_model)
+            .unwrap_or_else(|error| {
+                fail_json(as_json, "pipeline_investigate", "model-preflight", &error)
+            })
+    });
+    match next {
         InvestigationNext::Plan { findings, deferred } => {
             record_deferred(cfg, &ctx, &deferred);
-            enter_plan(cfg, &ctx, &goal, &findings, no_tmux, as_json);
+            enter_plan(cfg, &ctx, &goal, &findings, selection.as_ref(), as_json);
         }
         InvestigationNext::Escalate { reason } => {
             raise_investigation_attention(cfg, &ctx, &reason);
@@ -456,10 +473,16 @@ pub(crate) fn emit_pipeline_investigate_finish(
             let mut tokens = Vec::new();
             for (index, question) in unknowns.iter().enumerate() {
                 let token = format!("{run}-{}", index + 1);
-                bn_core::pipeline::execution::record_fanout(&ctx.repo, &ctx.branch, &token, "pending")
-                    .unwrap_or_else(|error| fail(&format!("cannot record fanout: {error}")));
-                if !no_tmux && launch_sub_investigator(cfg, &ctx, &token, &goal, question, as_json)
-                {
+                bn_core::pipeline::execution::record_fanout(
+                    &ctx.repo,
+                    &ctx.branch,
+                    &token,
+                    "pending",
+                )
+                .unwrap_or_else(|error| fail(&format!("cannot record fanout: {error}")));
+                if selection.as_ref().is_some_and(|s| {
+                    launch_sub_investigator(cfg, &ctx, s, &token, &goal, question, as_json)
+                }) {
                     launched += 1;
                 }
                 tokens.push(token);
@@ -512,6 +535,7 @@ fn investigation_context(cfg: &Config, ctx: &Resolved) -> (String, Vec<String>) 
 }
 
 /// Merge one focused sub-investigator's findings and advance once the whole fan-out completes.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_pipeline_investigate_contribute(
     cfg: &Config,
     repo: &str,
@@ -519,6 +543,7 @@ pub(crate) fn emit_pipeline_investigate_contribute(
     token: &str,
     findings: &[String],
     blocked: Option<&str>,
+    allow_unverified_model: bool,
     as_json: bool,
 ) {
     let ctx = Resolved {
@@ -552,7 +577,20 @@ pub(crate) fn emit_pipeline_investigate_contribute(
     let completed = status == "done" && all_fanouts_complete(&ctx);
     if completed {
         let (goal, findings) = investigation_context(cfg, &ctx);
-        enter_plan(cfg, &ctx, &goal, &findings, false, as_json);
+        let task = bn_core::pipeline::gate::governing_task(cfg, &ctx.repo, &ctx.branch);
+        let profile =
+            crate::cmd::launch_flags::target_profile(cfg, &ctx.repo, Stage::Plan, task.as_ref());
+        let selection =
+            crate::cmd::launch_flags::preflight(cfg, profile, None, allow_unverified_model)
+                .unwrap_or_else(|error| {
+                    fail_json(
+                        as_json,
+                        "pipeline_investigate_contribute",
+                        "model-preflight",
+                        &error,
+                    )
+                });
+        enter_plan(cfg, &ctx, &goal, &findings, Some(&selection), as_json);
     } else if as_json {
         println!(
             "{}",

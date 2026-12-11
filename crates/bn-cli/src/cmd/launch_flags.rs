@@ -1,55 +1,351 @@
-//! The flags a dispatch hands through to the agent harness.
-//!
-//! Two guards live here, and both exist because the same failure happened twice: a value workspan had
-//! configured was one the harness would not accept, it reached the command line anyway, and the agent
-//! died at startup on "model does not exist" — a failure that looks like a workspan bug from every angle
-//! except the command line nobody printed.
-//!
-//! So neither model nor effort is ever passed on trust. Each goes through the harness's own predicate
-//! in [`bn_core::mcp::Harness`], and a value it rejects is **omitted** rather than sent: the agent
-//! then boots on the harness's default, which is worse than the intent and infinitely better than
-//! not booting. The predicates are shared with `workspan config set-stage` and the Planning UI, so what the
-//! launcher will accept and what the operator is allowed to configure cannot drift apart.
+use crate::cmd::harness_models::HarnessCatalog;
 use crate::*;
+use bn_core::pipeline::profile::{self, Layer, Overrides, StageProfile};
 
-/// Build the harness pass-through for a resolved pipeline model. The single leading `--` ends the
-/// launcher's own options; model/effort flags and any Copilot MCP suppressions then reach the
-/// harness directly. Every value is shell-quoted for the tmux command line.
-pub(crate) fn agent_model_suffix(
-    agent_kind: &str,
-    model: &bn_core::resolver::PipelineModel,
-    disabled_mcps: &[String],
-) -> String {
-    let mut suffix = String::from(" --");
-    // Only pin `--model` when the configured id is one this harness actually accepts; otherwise
-    // omit it and let the harness fall back to its own default. workspan stores dotted catalog ids
-    // (e.g. claude-opus-4.8) that Claude Code rejects, which parked every dispatched claude agent
-    // on "model does not exist" (workspan#963). Copilot accepts the dotted ids, so it is unaffected.
-    if let Some(model_id) =
-        bn_core::mcp::Harness::parse(agent_kind).and_then(|harness| harness.model_arg(&model.model))
-    {
-        suffix.push_str(" --model ");
-        suffix.push_str(&shq(model_id));
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct ValidatedLaunch {
+    profile: StageProfile,
+    pub(crate) harness: &'static str,
+    catalog: HarnessCatalog,
+    unverified_catalog_accepted: bool,
+    runtime_availability: &'static str,
+}
+
+pub(crate) fn target_profile(
+    cfg: &Config,
+    repo: &str,
+    stage: bn_core::pipeline::stage::Stage,
+    task: Option<&bn_core::todo::Task>,
+) -> StageProfile {
+    profile::layer(
+        cfg,
+        repo,
+        stage,
+        &Overrides {
+            task: task
+                .map(|t| profile::from_task_meta(t, stage))
+                .unwrap_or_default(),
+            ..Default::default()
+        },
+    )
+}
+
+fn validate_catalog(
+    model: &str,
+    models: &[String],
+    authoritative: bool,
+    allow_unverified: bool,
+) -> Result<(), String> {
+    if authoritative {
+        if !models.iter().any(|id| id == model) {
+            return Err(format!(
+                "model '{model}' is unsupported by the fresh CLI catalog"
+            ));
+        }
+    } else if !allow_unverified {
+        return Err("model catalog is unknown/stale; explicitly pass --allow-unverified-model to launch this unchanged selection".into());
     }
-    // Same guard for the effort level, and for the same reason: the two harnesses accept different
-    // sets (Copilot alone has `none`/`minimal`), so a level pinned for one stage could be one the
-    // other rejects — and an unguarded value went straight onto the command line and killed the
-    // launch. Omitting it leaves the harness on its own default, which always boots.
-    if let Some(effort) = bn_core::mcp::Harness::parse(agent_kind)
-        .and_then(|harness| harness.effort_arg(&model.effort))
-    {
-        suffix.push(' ');
-        suffix.push_str(if agent_kind == "claude" {
+    Ok(())
+}
+
+fn validate_selection(
+    profile: &StageProfile,
+    harness: &str,
+    catalog: &HarnessCatalog,
+    allow_unverified: bool,
+) -> Result<(), String> {
+    let native = bn_core::mcp::Harness::parse(harness)
+        .ok_or_else(|| format!("unknown harness '{harness}'"))?;
+    if native.model_arg(&profile.model).is_none() {
+        return Err(format!(
+            "model '{}' is not native syntax for {harness}",
+            profile.model
+        ));
+    }
+    let efforts = &catalog.roster.efforts;
+    let effort_valid = if catalog.fresh && catalog.roster.efforts_discovered {
+        efforts
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case(&profile.effort))
+    } else {
+        native.effort_arg(&profile.effort).is_some()
+    };
+    if !effort_valid {
+        return Err(format!(
+            "effort '{}' is unsupported by {harness}",
+            profile.effort
+        ));
+    }
+    validate_catalog(
+        &profile.model,
+        &catalog.roster.models,
+        catalog.fresh && catalog.roster.discovered,
+        allow_unverified,
+    )
+}
+
+pub(crate) fn preflight(
+    cfg: &Config,
+    mut profile: StageProfile,
+    pinned: Option<&str>,
+    allow_unverified: bool,
+) -> Result<ValidatedLaunch, String> {
+    let requested = pinned
+        .or(profile.harness.as_deref())
+        .or(cfg.default_harness.as_deref())
+        .unwrap_or("copilot");
+    let harness = bn_core::harness::resolve_relaunch(cfg, requested)?;
+    let policy = crate::cmd::dispatch::effective_launch_harness(cfg, pinned, Some(harness));
+    if let Some((from, reason)) = policy.fallback_from {
+        return Err(format!(
+            "refusing to substitute {} for {from}: {reason}",
+            policy.harness
+        ));
+    }
+    if pinned.is_some() {
+        profile.provenance.harness = Layer::Cli;
+    } else if profile.harness.is_none() && cfg.default_harness.is_some() {
+        profile.provenance.harness = Layer::Global;
+    }
+    profile.harness = Some(harness.into());
+    let catalog =
+        crate::cmd::harness_models::launch_catalog(harness, bn_core::util::now_epoch_secs());
+    if let Err(error) = validate_selection(&profile, harness, &catalog, allow_unverified) {
+        return Err(format!(
+            "{error}; selection={}, evidence={}; account/runtime availability is unverified",
+            serde_json::to_string(&profile).unwrap_or_default(),
+            serde_json::to_string(&catalog).unwrap_or_default(),
+        ));
+    }
+    let selection = ValidatedLaunch {
+        unverified_catalog_accepted: !catalog.fresh,
+        profile,
+        harness,
+        catalog,
+        runtime_availability: "unverified",
+    };
+    eprintln!(
+        "workspan model preflight: {}",
+        serde_json::to_string(&selection).unwrap_or_default()
+    );
+    Ok(selection)
+}
+
+pub(crate) fn agent_model_suffix(selection: &ValidatedLaunch, disabled_mcps: &[String]) -> String {
+    let mut suffix = format!(
+        " -- --model {} {} {}",
+        shq(&selection.profile.model),
+        if selection.harness == "claude" {
             "--effort"
         } else {
             "--reasoning-effort"
-        });
-        suffix.push(' ');
-        suffix.push_str(&shq(effort));
-    }
+        },
+        shq(&selection.profile.effort),
+    );
     for name in disabled_mcps {
         suffix.push_str(" --disable-mcp-server ");
         suffix.push_str(&shq(name));
     }
     suffix
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bn_core::pipeline::stage::Stage;
+
+    #[test]
+    fn model_preflight_rejects_unsupported_and_requires_unknown_opt_in() {
+        let models = vec!["supported".to_string()];
+        assert!(validate_catalog("retired", &models, true, true).is_err());
+        assert!(validate_catalog("chosen", &models, false, false).is_err());
+        assert!(validate_catalog("chosen", &models, false, true).is_ok());
+        assert!(validate_catalog("supported", &models, true, false).is_ok());
+    }
+
+    #[test]
+    fn model_preflight_refuses_disabled_provider_without_substitution() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = bn_core::test_support::config(dir.path());
+        cfg.disabled_harnesses = vec!["claude".into()];
+        cfg.default_harness = Some("claude".into());
+        let mut profile = target_profile(&cfg, "demo", Stage::Execute, None);
+        profile.model = "opus".into();
+        let error = preflight(&cfg, profile, Some("claude"), true).unwrap_err();
+        assert!(error.contains("disabled"), "{error}");
+        assert_eq!(cfg.default_harness.as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn model_preflight_keeps_exact_selection_and_refuses_bad_effort() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = bn_core::test_support::config(dir.path());
+        let mut profile = target_profile(&cfg, "demo", Stage::Execute, None);
+        profile.model = "chosen-model".into();
+        profile.effort = "high".into();
+        let catalog = HarnessCatalog {
+            roster: crate::cmd::harness_models::HarnessRoster {
+                harness: "copilot".into(),
+                models: vec!["chosen-model".into()],
+                efforts: vec!["high".into()],
+                discovered: true,
+                fetched_at: 100,
+                efforts_discovered: true,
+            },
+            cache_state: "cached",
+            fresh: true,
+            age_secs: Some(0),
+            model_source: "harness-completion",
+            effort_source: "harness-completion",
+            probe_error: None,
+        };
+        assert!(validate_selection(&profile, "copilot", &catalog, false).is_ok());
+        let mut selected = ValidatedLaunch {
+            profile,
+            harness: "copilot",
+            catalog,
+            unverified_catalog_accepted: false,
+            runtime_availability: "unverified",
+        };
+        assert_eq!(agent_model_suffix(&selected, &["project server".into()]),
+            " -- --model 'chosen-model' --reasoning-effort 'high' --disable-mcp-server 'project server'");
+        selected.profile.effort = "unsupported".into();
+        assert!(validate_selection(&selected.profile, "copilot", &selected.catalog, true).is_err());
+    }
+
+    #[test]
+    fn model_preflight_refusal_precedes_launch_allocations() {
+        const CHILD: &str = "BN_TEST_MODEL_PREFLIGHT_ENTRY";
+        if let Ok(entry) = std::env::var(CHILD) {
+            let root =
+                std::path::PathBuf::from(std::env::var_os("BN_TEST_MODEL_PREFLIGHT_ROOT").unwrap());
+            let mut cfg = bn_core::test_support::config(&root);
+            cfg.worktree_dir = root.join("worktree");
+            let ctx = Resolved {
+                repo: "demo".into(),
+                branch: "feature".into(),
+            };
+            for stage in [
+                Stage::Investigate,
+                Stage::Plan,
+                Stage::Critique,
+                Stage::Execute,
+            ] {
+                cfg.pipeline.stages.insert(
+                    stage,
+                    bn_core::resolver::StageConfig {
+                        model: Some("unsupported-model".into()),
+                        effort: Some("high".into()),
+                        harness: Some("copilot".into()),
+                        ..Default::default()
+                    },
+                );
+            }
+            let bare = cfg.bare_dir().join("demo.git");
+            std::fs::create_dir_all(&bare).unwrap();
+            let task =
+                bn_core::task_store::capture(&cfg, "preflight fixture", None, "test").unwrap();
+            bn_core::task_store::claim(&cfg, task.id().unwrap(), "demo", "feature").unwrap();
+            let roster = serde_json::json!([{
+                "harness": "copilot", "models": ["available-model"], "efforts": ["high"],
+                "discovered": true, "efforts_discovered": true,
+                "fetched_at": bn_core::util::now_epoch_secs()
+            }]);
+            let state = root.join("state");
+            std::fs::create_dir_all(&state).unwrap();
+            std::fs::write(state.join("harness-models.json"), roster.to_string()).unwrap();
+            match entry.as_str() {
+                "dispatch" => crate::cmd::dispatch::run_dispatch(
+                    &cfg,
+                    Some(&ctx),
+                    None,
+                    None,
+                    task.id().unwrap(),
+                    None,
+                    None,
+                    false,
+                    Some("copilot"),
+                    false,
+                    None,
+                    false,
+                    false,
+                    crate::cmd::dispatch::PlanGate::Auto,
+                    false,
+                    false,
+                    false,
+                    false,
+                    crate::cli::OnPoolFull::Fail,
+                    None,
+                    false,
+                    false,
+                    &[],
+                    None,
+                    None,
+                    true,
+                    true,
+                ),
+                "critic" => crate::cmd::critic::run_critic_dispatch(
+                    &cfg,
+                    Some(&ctx),
+                    None,
+                    "feature",
+                    None,
+                    "main",
+                    Some("copilot"),
+                    false,
+                    true,
+                    true,
+                ),
+                "pipeline" => crate::cmd::pipeline::emit_pipeline_investigate_finish(
+                    &cfg,
+                    Some(&ctx),
+                    None,
+                    None,
+                    &[],
+                    None,
+                    false,
+                    true,
+                    true,
+                ),
+                "fanout" => crate::cmd::pipeline::emit_pipeline_investigate_finish(
+                    &cfg,
+                    Some(&ctx),
+                    None,
+                    None,
+                    &["focused question".into()],
+                    None,
+                    false,
+                    true,
+                    true,
+                ),
+                _ => panic!("unknown test entry"),
+            }
+            panic!("unsupported selection reached launch allocation");
+        }
+        for entry in ["dispatch", "critic", "pipeline", "fanout"] {
+            let root = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "cmd::launch_flags::tests::model_preflight_refusal_precedes_launch_allocations",
+                    "--nocapture",
+                ])
+                .env(CHILD, entry)
+                .env("BN_TEST_MODEL_PREFLIGHT_ROOT", root.path())
+                .env("BN_STATE_DIR", root.path().join("state"))
+                .output()
+                .unwrap();
+            assert!(!output.status.success(), "{entry} unexpectedly launched");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                stdout.contains("unsupported by the fresh CLI catalog"),
+                "{entry}: stdout={stdout}, stderr={}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                !root.path().join("worktree").exists(),
+                "{entry} allocated worktree"
+            );
+        }
+    }
 }
