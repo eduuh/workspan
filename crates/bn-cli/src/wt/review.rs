@@ -597,6 +597,15 @@ pub(crate) enum Autonomy {
 }
 
 impl Autonomy {
+    /// `Full` for a self-authored unattended run, else `Supervised`.
+    pub(crate) fn full_if(trusted: bool) -> Self {
+        if trusted {
+            Autonomy::Full
+        } else {
+            Autonomy::Supervised
+        }
+    }
+
     /// The space-joined Claude permission flags for a shell command line.
     fn claude_flags(self) -> String {
         let h = bn_core::mcp::Harness::Claude;
