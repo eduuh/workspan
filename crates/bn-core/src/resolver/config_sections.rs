@@ -84,6 +84,7 @@ pub(super) struct LinksSection {
 pub(super) struct TasksSection {
     pub(super) provider: Option<String>,
     pub(super) forge_url: Option<String>,
+    pub(super) forge_goal: Option<String>,
 }
 
 /// `[log]`: the opt-in verbose/debug **action log** (structured JSONL of every high-value action

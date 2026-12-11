@@ -60,6 +60,7 @@ pub(crate) fn run(cfg: &Config, action: ForgeAppCmd, json: bool) -> i32 {
             }
         }
         ForgeAppCmd::Status => status(cfg, json),
+        ForgeAppCmd::Sync { goal } => sync(cfg, goal.as_deref(), json),
         ForgeAppCmd::Connect {
             paste,
             automate,
@@ -155,6 +156,43 @@ pub(crate) fn run(cfg: &Config, action: ForgeAppCmd, json: bool) -> i32 {
             0
         }
     }
+}
+
+fn sync(cfg: &Config, goal: Option<&str>, json: bool) -> i32 {
+    match forge_app::sync::run(cfg, goal) {
+        Ok(report) => {
+            let rc = i32::from(!report.failures.is_empty());
+            if json {
+                let envelope = if rc == 0 {
+                    Envelope::success("forge_sync", serde_json::json!(report))
+                } else {
+                    Envelope::failure(
+                        "forge_sync",
+                        "sync_partial",
+                        format!("Local edits retained; {}", report.failures.join("; ")),
+                    )
+                };
+                println!("{}", envelope.to_json());
+            } else {
+                println!(
+                    "Forge sync: {} uploaded, {} downloaded, {} conflicts (Forge won)",
+                    report.uploaded, report.downloaded, report.conflicts
+                );
+                for failure in report.failures {
+                    eprintln!("Forge sync: {failure}");
+                }
+            }
+            rc
+        }
+        Err(error) => report_error(json, "forge_sync", "sync_failed", &error.to_string()),
+    }
+}
+
+pub(crate) fn job_forge_sync(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
+    if cfg.tasks_provider != bn_core::task_store::TaskProviderKind::ForgeSync {
+        return 0;
+    }
+    sync(cfg, None, false)
 }
 
 /// `https://api.wira360.com/mcp` -> `https://api.wira360.com`: the GraphQL API shares the MCP

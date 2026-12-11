@@ -163,6 +163,10 @@ impl ConfigFile {
         self.tasks.as_ref().and_then(|t| t.forge_url.clone())
     }
 
+    pub(super) fn tasks_forge_goal(&self) -> Option<String> {
+        self.tasks.as_ref().and_then(|t| t.forge_goal.clone())
+    }
+
     pub(super) fn work_repos(&self) -> Option<Vec<String>> {
         self.work.as_ref().and_then(|w| w.work_repos.clone())
     }

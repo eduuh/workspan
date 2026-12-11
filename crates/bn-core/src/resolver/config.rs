@@ -321,6 +321,8 @@ pub struct Config {
     /// `[tasks].forge_url`: the Forge MCP endpoint the `forge` provider and `workspan forge` talk to.
     /// Default [`crate::forge_app::DEFAULT_FORGE_URL`]. A blank value is the default.
     pub tasks_forge_url: String,
+    /// Default goal for local todos without a `goal:` binding in Forge-sync mode.
+    pub tasks_forge_goal: Option<String>,
 }
 
 impl Default for Config {
@@ -386,6 +388,7 @@ impl Default for Config {
             notify: crate::notify::policy::NotifyConfig::default(),
             tasks_provider: crate::task_store::TaskProviderKind::File,
             tasks_forge_url: crate::forge_app::DEFAULT_FORGE_URL.to_string(),
+            tasks_forge_goal: None,
         }
     }
 }
@@ -665,6 +668,10 @@ impl Config {
                 .map(|u| u.trim().to_string())
                 .filter(|u| !u.is_empty())
                 .unwrap_or_else(|| crate::forge_app::DEFAULT_FORGE_URL.to_string()),
+            tasks_forge_goal: file
+                .and_then(|f| f.tasks_forge_goal())
+                .map(|g| g.trim().to_string())
+                .filter(|g| !g.is_empty()),
         }
     }
 

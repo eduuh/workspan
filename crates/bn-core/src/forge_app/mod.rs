@@ -24,6 +24,7 @@ mod mapping;
 pub mod oauth;
 pub mod session;
 pub mod store;
+pub mod sync;
 
 pub use mapping::repo_slug;
 

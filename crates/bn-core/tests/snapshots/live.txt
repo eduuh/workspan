@@ -106,6 +106,7 @@ Config {
     },
     tasks_provider: File,
     tasks_forge_url: "https://api.wira360.com/mcp",
+    tasks_forge_goal: None,
 }
 
 --- JobConfig

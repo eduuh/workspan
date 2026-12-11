@@ -139,8 +139,11 @@ Config {
         source_budget: 4,
         ntfy: None,
     },
-    tasks_provider: File,
+    tasks_provider: ForgeSync,
     tasks_forge_url: "https://api.wira360.com/mcp",
+    tasks_forge_goal: Some(
+        "ongoing-development",
+    ),
 }
 
 --- JobConfig

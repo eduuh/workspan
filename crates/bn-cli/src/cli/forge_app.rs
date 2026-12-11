@@ -44,6 +44,13 @@ pub(crate) enum ForgeAppCmd {
     /// with their repositories, how many agent tasks are open and claimed, and the agent loop's
     /// state on this machine (endpoint, claimer, held runs).
     Status,
+    /// Reconcile local todos with Forge, retaining completed history. Forge wins conflicts.
+    /// Local commands stay offline; provider = "forge-sync" also syncs every five minutes.
+    Sync {
+        /// Goal for new todos without goal: metadata; defaults to [tasks] forge_goal.
+        #[arg(long)]
+        goal: Option<String>,
+    },
     /// Experimental: connect this machine in one step. Uses a saved sign-in, Forge key or MCP
     /// entry; with none, signs in with OAuth in your default browser (as Forge's MCP connection
     /// settings describe), asking once for the client secret shown there. Then it checks the

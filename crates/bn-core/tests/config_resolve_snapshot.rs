@@ -132,6 +132,10 @@ fn the_live_config_resolves_the_same_after_migrating() {
 }
 
 const POPULATED: &str = r#"
+[tasks]
+provider = "forge-sync"
+forge_goal = "ongoing-development"
+
 [machine]
 repos = ["bn", "arena"]
 # `queue`, `web` and the `[queue]` table below are retired; an old config still resolves.

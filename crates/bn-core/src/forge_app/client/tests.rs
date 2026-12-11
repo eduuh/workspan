@@ -229,6 +229,86 @@ fn a_rejected_key_points_at_bn_forge_login() {
     assert!(!err.to_string().contains("fam_bad"));
 }
 
+#[test]
+fn sync_tools_send_versioned_full_state_and_decode_paginated_history() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for step in 0..4 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_request(&mut stream);
+            let message: Value = serde_json::from_str(&request.body).unwrap();
+            let id = message["id"].as_u64().unwrap_or_default();
+            if step == 1 {
+                respond(&mut stream, "202 Accepted", "", "");
+                continue;
+            }
+            let result = match step {
+                0 => json!({"protocolVersion": PROTOCOL_VERSION}),
+                2 => {
+                    assert_eq!(message["params"]["name"], "list_sync_tasks");
+                    assert_eq!(
+                        message["params"]["arguments"],
+                        json!({"limit": 200, "cursor": "older"})
+                    );
+                    json!({"structuredContent": {
+                        "items": [{"id": "a1", "goalId": "g1", "title": "Finished",
+                            "isCompleted": true, "completedAt": "2025-01-02", "version": 7}],
+                        "nextCursor": null,
+                    }})
+                }
+                _ => {
+                    assert_eq!(message["params"]["name"], "sync_bn_task");
+                    assert_eq!(
+                        message["params"]["arguments"],
+                        json!({
+                            "uid": "stable-uid", "goalId": "g1", "title": "Local edit",
+                            "priority": "High", "dueDate": null, "status": "started",
+                            "meta": {"repo": "workspan"}, "remove": ["branch"],
+                            "id": "a1", "expectedVersion": 6,
+                        })
+                    );
+                    json!({"structuredContent": {
+                        "activity": {"id": "a1", "title": "Forge edit", "version": 7},
+                        "applied": false, "created": false,
+                    }})
+                }
+            };
+            respond(
+                &mut stream,
+                "200 OK",
+                "Content-Type: application/json\r\n",
+                &json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string(),
+            );
+        }
+    });
+    let api = HttpForgeApi::new(url, "fam_test");
+    let page = api.list_sync_tasks(Some("older")).unwrap();
+    assert!(page.items[0].is_completed);
+    assert_eq!(page.items[0].completed_at.as_deref(), Some("2025-01-02"));
+    assert!(page.next_cursor.is_none());
+    let result = api
+        .sync_bn_task(&SyncTask {
+            uid: "stable-uid".into(),
+            goal_id: "g1".into(),
+            title: "Local edit".into(),
+            priority: "High".into(),
+            due_date: None,
+            status: ActivityStatus::Started,
+            meta: BTreeMap::from([("repo".into(), "workspan".into())]),
+            remove: vec!["branch".into()],
+            id: Some("a1".into()),
+            expected_version: Some(6),
+            created_at: None,
+            completed_at: None,
+        })
+        .unwrap();
+    assert!(!result.applied);
+    assert_eq!(result.activity.title, "Forge edit");
+    assert_eq!(result.activity.version, 7);
+    server.join().unwrap();
+}
+
 /// Two stores in one process share one MCP session: the second never re-initialises. A session
 /// the server has dropped (HTTP 404) is opened again and the call retried.
 #[test]
