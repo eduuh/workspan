@@ -80,6 +80,21 @@ class RunTestCase(unittest.TestCase):
 
 
 class RunTests(RunTestCase):
+    def test_empty_timeline_uid_never_dispatches_legacy_modes(self):
+        for extra in ([], ["--rerun", "unused"]):
+            with self.subTest(extra=extra):
+                legacy = mock.Mock(side_effect=AssertionError("legacy dispatch"))
+                with mock.patch.object(sys, "argv", ["runs.py", "--timeline", "", *extra]), \
+                        mock.patch.dict(RUNS["main"].__globals__, {
+                            "read_records": legacy, "find_record": legacy, "rerun": legacy,
+                        }), mock.patch("sys.stderr"):
+                    try:
+                        code = RUNS["main"]()
+                    except SystemExit as error:
+                        code = error.code
+                self.assertNotEqual(code, 0)
+                legacy.assert_not_called()
+
     def test_correlation_survives_updates_and_reruns_refuse_ambiguous_tasks(self):
         correlation = {
             "task_uid": "task-stable", "attempt_id": "attempt-old", "session_id": "session-old",
