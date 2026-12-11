@@ -16,6 +16,10 @@ use std::process::Stdio;
 
 type Failure = (&'static str, String);
 
+/// Set on every command one machine runs on another: that machine answers for its own part only.
+/// Without it a status would bounce between machines forever, since each holds the full manifest.
+const HERE_ONLY: &str = "BN_WORKSPACE_HERE_ONLY";
+
 /// Split `repo[:branch]@host` into the spec this machine's workspace understands and the host.
 fn split_host(spec: &str) -> (String, Option<String>) {
     match spec.rsplit_once('@') {
@@ -31,6 +35,9 @@ fn is_here(host: &str) -> bool {
 /// Whether `action` needs another machine: a create naming a host, or a status/finish of a
 /// workspace with an entry elsewhere. Everything else stays on the single-machine path.
 pub(crate) fn handles(action: &WorkspaceCmd) -> bool {
+    if std::env::var(HERE_ONLY).is_ok_and(|v| v == "1") {
+        return false;
+    }
     match action {
         WorkspaceCmd::Create { repos, .. } => repos.iter().any(|r| r.contains('@')),
         WorkspaceCmd::Status { name } | WorkspaceCmd::Finish { name, .. } => {
@@ -64,7 +71,7 @@ fn on_host(host: &str, args: &[String], stdin: Option<&str>) -> Result<Value, Fa
         return Err(("invalid", format!("'{host}' is not an ssh host alias")));
     }
     let q = crate::wt::shq;
-    let line = std::iter::once("workspan --json".to_string())
+    let line = std::iter::once(format!("{HERE_ONLY}=1 workspan --json"))
         .chain(args.iter().map(|a| q(a)))
         .collect::<Vec<_>>()
         .join(" ");
@@ -327,5 +334,23 @@ mod tests {
     fn a_host_that_could_be_an_ssh_option_never_reaches_ssh() {
         let err = on_host("-oProxyCommand=x", &["wt".into()], None).unwrap_err();
         assert_eq!(err.0, "invalid");
+    }
+
+    #[test]
+    fn a_command_from_another_machine_never_fans_out_again() {
+        let status = WorkspaceCmd::Status { name: "w".into() };
+        let create = WorkspaceCmd::Create {
+            name: "w".into(),
+            repos: vec!["a@edd".into()],
+            branch: None,
+            base: None,
+            task: None,
+            cold: false,
+            coordinator: None,
+        };
+        assert!(handles(&create));
+        let _g = bn_core::test_support::env_lock();
+        let _here = bn_core::test_support::EnvGuard::set(HERE_ONLY, "1");
+        assert!(!handles(&create) && !handles(&status));
     }
 }
