@@ -81,6 +81,8 @@ pub struct Proof {
     pub cmd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<super::VerificationOutcome>,
     /// The attached file's name, beside this one in `proof/`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment: Option<String>,
@@ -104,6 +106,10 @@ impl Proof {
     /// A failed run is still evidence (of failure); it just can't prove anything done.
     pub fn failed(&self) -> bool {
         self.exit.is_some_and(|c| c != 0)
+            || self
+                .verification
+                .as_ref()
+                .is_some_and(|run| !run.successful())
     }
 }
 
@@ -125,6 +131,7 @@ pub struct NewProof {
     pub source: String,
     pub cmd: Option<String>,
     pub exit: Option<i32>,
+    pub verification: Option<super::VerificationOutcome>,
 }
 
 /// A judge's call on a proof.

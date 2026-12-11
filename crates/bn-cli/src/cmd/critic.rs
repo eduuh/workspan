@@ -266,7 +266,9 @@ fn verify_green_at(proofs: &[bn_core::proof::Proof], sha: Option<&str>) -> Resul
     if runs.is_empty() {
         return Err(format!("no `workspan verify` run recorded at {}", &sha[..sha.len().min(10)]));
     }
-    if runs.iter().any(|p| p.exit == Some(0) && !p.dirty) {
+    if runs.iter().any(|p| p.exit == Some(0) && !p.dirty && !p.failed()
+        && p.verification.as_ref().and_then(|run| run.workspace.as_ref())
+            .is_none_or(|binding| binding.stable().is_some())) {
         Ok(())
     } else {
         Err(format!("`workspan verify` at {} did not pass on a clean tree", &sha[..sha.len().min(10)]))
@@ -566,5 +568,19 @@ mod verify_gate_tests {
         let mut other = run("abc", 0, false);
         other.kind = Kind::Test;
         assert!(verify_green_at(&[other], Some("abc")).is_err());
+        let mut incomplete = run("abc", 0, false);
+        incomplete.verification = Some(bn_core::proof::VerificationOutcome {
+            version: 1,
+            identity: bn_core::proof::VerificationIdentity::new().unwrap(),
+            terminal: bn_core::proof::TerminalOutcome::Passed,
+            exit_code: Some(0),
+            cleanup_complete: true,
+            workspace: Some(bn_core::proof::fingerprint::WorkspaceBinding {
+                before: bn_core::proof::fingerprint::WorkspaceObservation::Incomplete { reason: "time_limit".into() },
+                after: bn_core::proof::fingerprint::WorkspaceObservation::Incomplete { reason: "time_limit".into() },
+            }),
+            ..bn_core::proof::VerificationOutcome::default()
+        });
+        assert!(verify_green_at(&[incomplete], Some("abc")).is_err());
     }
 }

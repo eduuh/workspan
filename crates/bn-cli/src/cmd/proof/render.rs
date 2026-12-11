@@ -9,9 +9,9 @@ pub(super) fn print_readiness(r: &Readiness, head: Option<&str>, stray: &[String
     for i in &r.items {
         let (mark, what) = match &i.state {
             ItemState::Accepted { proof, judge } => ("✓", format!("accepted — {proof} by {judge}")),
-            ItemState::Stale { proof, sha } => (
+            ItemState::Stale { proof, sha, reason } => (
                 "~",
-                format!("stale — {proof} was at {}, head moved", short(sha)),
+                format!("stale — {proof} was at {}, {}", short(sha), reason.as_deref().unwrap_or("head moved")),
             ),
             ItemState::Attached { proofs } => ("…", format!("awaiting a verdict — {}", proofs.join(", "))),
             ItemState::Rejected { proof, judge } => ("✗", format!("rejected — {proof} by {judge}")),

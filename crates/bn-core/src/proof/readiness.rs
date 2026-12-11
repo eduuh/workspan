@@ -47,7 +47,12 @@ pub enum ItemState {
     /// Someone other than its author accepted current evidence.
     Accepted { proof: String, judge: String },
     /// Evidence was accepted, but at a commit the head has moved past.
-    Stale { proof: String, sha: String },
+    Stale {
+        proof: String,
+        sha: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// Its evidence was rejected.
     Rejected { proof: String, judge: String },
 }
@@ -84,6 +89,32 @@ pub fn derive(
     freshness: Freshness,
     is_ancestor: &dyn Fn(&str, &str) -> bool,
 ) -> Readiness {
+    derive_with_workspace(
+        done_when,
+        proofs,
+        verdicts,
+        head,
+        freshness,
+        is_ancestor,
+        WorkspaceContext::default(),
+    )
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct WorkspaceContext<'a> {
+    pub required: bool,
+    pub current: Option<&'a super::fingerprint::WorkspaceObservation>,
+}
+
+pub fn derive_with_workspace(
+    done_when: &[Criterion],
+    proofs: &[Proof],
+    verdicts: &[Verdict],
+    head: Option<&str>,
+    freshness: Freshness,
+    is_ancestor: &dyn Fn(&str, &str) -> bool,
+    workspace: WorkspaceContext<'_>,
+) -> Readiness {
     // The standing verdict per proof: the last accept/reject, unless its author withdrew it.
     let mut last: HashMap<&str, &Verdict> = HashMap::new();
     let mut withdrawn: Vec<&str> = Vec::new();
@@ -97,7 +128,7 @@ pub fn derive(
     }
     // Under `exact` and `ancestor`, evidence with no commit — or a head nobody can read — can't be
     // shown current, so it isn't: it reads as stale rather than proving anything indefinitely.
-    let fresh = |p: &Proof| match (freshness, p.sha.as_deref(), head) {
+    let sha_fresh = |p: &Proof| match (freshness, p.sha.as_deref(), head) {
         (Freshness::Any, _, _) => true,
         (_, None, _) | (_, _, None) => false,
         (Freshness::Exact, Some(s), Some(h)) => h.starts_with(s) || s.starts_with(h),
@@ -105,6 +136,53 @@ pub fn derive(
             h.starts_with(s) || s.starts_with(h) || is_ancestor(s, h)
         }
     };
+    let workspace_reason = |p: &Proof| -> Option<&str> {
+        use super::fingerprint::WorkspaceObservation;
+        if let Some(binding) = p
+            .verification
+            .as_ref()
+            .and_then(|run| run.workspace.as_ref())
+        {
+            let Some(tested) = binding.stable() else {
+                return Some("workspace_changed_or_incomplete");
+            };
+            if freshness == Freshness::Any {
+                return None;
+            }
+            let Some(WorkspaceObservation::Complete {
+                fingerprint: current,
+            }) = workspace.current
+            else {
+                return Some("capture_incomplete");
+            };
+            if current.version != 1 || tested.policy != current.policy {
+                return Some("policy_changed");
+            }
+            if tested == current {
+                return None;
+            }
+            if freshness == Freshness::Ancestor
+                && !tested.dirty
+                && !current.dirty
+                && tested.head != current.head
+                && is_ancestor(&tested.head, &current.head)
+            {
+                return None;
+            }
+            return Some("workspace_changed");
+        }
+        if workspace.required
+            && matches!(
+                p.kind,
+                super::Kind::Verify | super::Kind::Gate | super::Kind::Test
+            )
+            && freshness != Freshness::Any
+        {
+            return Some("workspace_unbound");
+        }
+        None
+    };
+    let fresh = |p: &Proof| sha_fresh(p) && workspace_reason(p).is_none();
     let items: Vec<ItemReadiness> = done_when
         .iter()
         .map(|w| {
@@ -129,6 +207,7 @@ pub fn derive(
                 ItemState::Stale {
                     proof: p.id.clone(),
                     sha: p.sha.clone().unwrap_or_default(),
+                    reason: workspace_reason(p).map(str::to_string),
                 }
             } else if mine.iter().any(|p| verdict(p).is_none()) {
                 ItemState::Attached {
