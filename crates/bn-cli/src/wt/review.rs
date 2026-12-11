@@ -227,12 +227,12 @@ fn launch_review_pane(cfg: &Config, repo: &str, branch: &str, number: i64, wt_pa
     // Autonomy is gated on ownership (the trusted signal): your *own* PR runs yolo — the
     // fix-and-push review needs no per-command approval — while another author's PR stays
     // interactive so a human approves each tool, since that PR's content is untrusted.
-    let yolo = review_autonomy(review_pr_ownership(repo, number).0);
+    let autonomy = review_autonomy(review_pr_ownership(repo, number).0);
     let prompt = review_seed_prompt(cfg, repo, number, wt_path);
     let sanitized = sanitize_branch(branch);
     let cmd = match prompt_to_file("review-pane", repo_key(repo), &sanitized, &prompt) {
-        Some(f) => harness_cmd_from_file(&harness, &f, yolo, None),
-        None => harness_cmd(&harness, &prompt, yolo, None),
+        Some(f) => harness_cmd_from_file(&harness, &f, autonomy, None),
+        None => harness_cmd(&harness, &prompt, autonomy, None),
     };
     let wt = wt_path.to_string_lossy();
     tmux(&[
@@ -343,8 +343,12 @@ fn review_seed_prompt(cfg: &Config, repo: &str, number: i64, wt_path: &std::path
 /// shapes *what* the agent does — fix-and-push on your own PR vs. a read-only comment on someone
 /// else's (see [`review_seed_prompt`]). Single source of truth for both [`launch_review_agent`] and
 /// [`launch_review_pane`].
-fn review_autonomy(mine: bool) -> bool {
-    mine
+fn review_autonomy(mine: bool) -> Autonomy {
+    if mine {
+        Autonomy::Review
+    } else {
+        Autonomy::Supervised
+    }
 }
 
 /// Launch the PR-review agent in the worktree's tmux window, seeded with the `auto-review-pr`
@@ -353,7 +357,7 @@ fn review_autonomy(mine: bool) -> bool {
 /// [`launch_agent_in_window`].
 pub(crate) fn launch_review_agent(cfg: &Config, repo: &str, win_branch: &str, number: i64) {
     let wt_path = review_worktree_path(cfg, repo, win_branch);
-    let yolo = review_autonomy(review_pr_ownership(repo, number).0);
+    let autonomy = review_autonomy(review_pr_ownership(repo, number).0);
     let prompt = review_seed_prompt(cfg, repo, number, &wt_path);
     // Autonomy is gated on ownership (the trusted signal): your *own* PR runs yolo — the agent
     // fixes + pushes without babysitting — while another author's PR stays interactive (yolo=false)
@@ -364,7 +368,7 @@ pub(crate) fn launch_review_agent(cfg: &Config, repo: &str, win_branch: &str, nu
         win_branch,
         &wt_path,
         &prompt,
-        AgentLaunchOpts::new(true, yolo),
+        AgentLaunchOpts::new(true, autonomy),
     ) {
         cprintln!("{GREEN}review agent launched in {repo}:{win_branch}{NC}");
     } else {
@@ -403,8 +407,8 @@ pub(crate) fn launch_agent_in_window(
     // TUI/shell, leaving an unbalanced quote and a stuck pane. Park the prompt in a file and paste
     // a short `"$(cat <file>)"` command instead; inline only as a fallback if the write fails.
     let cmd = match prompt_to_file("launch", repo, win_branch, prompt) {
-        Some(f) => harness_cmd_from_file(&harness, &f, opts.yolo, opts.session_id),
-        None => harness_cmd(&harness, prompt, opts.yolo, opts.session_id),
+        Some(f) => harness_cmd_from_file(&harness, &f, opts.autonomy, opts.session_id),
+        None => harness_cmd(&harness, prompt, opts.autonomy, opts.session_id),
     };
     // Past a floating pane, so the launch command is not pasted into an open diff editor.
     let target =
@@ -422,15 +426,15 @@ pub(crate) fn launch_agent_in_window(
 #[derive(Clone, Copy)]
 pub(crate) struct AgentLaunchOpts<'a> {
     submit: bool,
-    yolo: bool,
+    autonomy: Autonomy,
     session_id: Option<&'a str>,
 }
 
 impl<'a> AgentLaunchOpts<'a> {
-    pub(crate) fn new(submit: bool, yolo: bool) -> Self {
+    pub(crate) fn new(submit: bool, autonomy: Autonomy) -> Self {
         Self {
             submit,
-            yolo,
+            autonomy,
             session_id: None,
         }
     }
@@ -522,7 +526,7 @@ pub(crate) fn add_trusted_folder(cfg_path: &Path, path_str: &str) {
 pub(crate) fn harness_cmd(
     harness: &str,
     prompt: &str,
-    yolo: bool,
+    autonomy: Autonomy,
     session_id: Option<&str>,
 ) -> String {
     // The prompt can contain apostrophes ("someone else's"), so single-quote it safely — an
@@ -535,18 +539,16 @@ pub(crate) fn harness_cmd(
         // read `--allow-all-tools` as the prompt and die. Booleans first, `-i <prompt>` last. The
         // blanket bypass is gated behind `yolo`: safe for a self-authored auto task, unsafe for an
         // untrusted review.
-        "copilot" if yolo => format!("copilot {} -i {p}", copilot_yolo_flags()),
+        "copilot" if autonomy != Autonomy::Supervised => {
+            format!("copilot {} -i {p}", copilot_yolo_flags())
+        }
         "copilot" => format!("copilot -i {p}"),
         // `--strict-mcp-config` ignores the worktree's `.mcp.json`, so a fresh worktree doesn't
         // block on the first-run "N new MCP servers found" picker. The yolo bypass lets an
         // unattended auto run proceed without a human to approve each tool call.
-        _ if yolo => format!(
-            "claude --strict-mcp-config {}{} {p}",
-            claude_yolo_flags(),
-            session_id_fragment(session_id)
-        ),
         _ => format!(
-            "claude --strict-mcp-config{} {p}",
+            "claude --strict-mcp-config {}{} {p}",
+            autonomy.claude_flags(),
             session_id_fragment(session_id)
         ),
     }
@@ -559,21 +561,19 @@ pub(crate) fn harness_cmd(
 pub(crate) fn harness_cmd_from_file(
     harness: &str,
     file: &Path,
-    yolo: bool,
+    autonomy: Autonomy,
     session_id: Option<&str>,
 ) -> String {
     let p = format!("\"$(cat {})\"", shell_single_quote(&file.to_string_lossy()));
     match harness {
         // Same flag-order rule as harness_cmd: booleans first, `-i <prompt>` last.
-        "copilot" if yolo => format!("copilot {} -i {p}", copilot_yolo_flags()),
+        "copilot" if autonomy != Autonomy::Supervised => {
+            format!("copilot {} -i {p}", copilot_yolo_flags())
+        }
         "copilot" => format!("copilot -i {p}"),
-        _ if yolo => format!(
-            "claude --strict-mcp-config {}{} {p}",
-            claude_yolo_flags(),
-            session_id_fragment(session_id)
-        ),
         _ => format!(
-            "claude --strict-mcp-config{} {p}",
+            "claude --strict-mcp-config {}{} {p}",
+            autonomy.claude_flags(),
             session_id_fragment(session_id)
         ),
     }
@@ -585,9 +585,28 @@ fn copilot_yolo_flags() -> String {
     bn_core::mcp::Harness::Copilot.autonomy_args().join(" ")
 }
 
-/// The space-joined Claude yolo bypass flags for a shell command line.
-fn claude_yolo_flags() -> String {
-    bn_core::mcp::Harness::Claude.autonomy_args().join(" ")
+/// How much a launched agent may do without asking.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Autonomy {
+    /// A human approves each tool: untrusted content, or a launch staged for review.
+    Supervised,
+    /// Your own PR's review: no tool prompts, but Claude stays inside its worktree.
+    Review,
+    /// A self-authored task: full yolo.
+    Full,
+}
+
+impl Autonomy {
+    /// The space-joined Claude permission flags for a shell command line.
+    fn claude_flags(self) -> String {
+        let h = bn_core::mcp::Harness::Claude;
+        match self {
+            Autonomy::Supervised => h.supervised_args(),
+            Autonomy::Review => h.review_autonomy_args(),
+            Autonomy::Full => h.autonomy_args(),
+        }
+        .join(" ")
+    }
 }
 
 fn session_id_fragment(session_id: Option<&str>) -> String {

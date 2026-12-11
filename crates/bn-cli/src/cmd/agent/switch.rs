@@ -128,8 +128,8 @@ pub(crate) fn emit_switch(
     // approval-free rather than prompting "allow?" for every tool. Folder trust is granted above.
     let resume_prompt = prompt.unwrap_or_else(|| default_resume_prompt(ctx, from.as_deref()));
     let launch = match wt::prompt_to_file("switch", &ctx.repo, &ctx.branch, &resume_prompt) {
-        Some(f) => wt::harness_cmd_from_file(&to, &f, true, None),
-        None => wt::harness_cmd(&to, &resume_prompt, true, None),
+        Some(f) => wt::harness_cmd_from_file(&to, &f, wt::Autonomy::Full, None),
+        None => wt::harness_cmd(&to, &resume_prompt, wt::Autonomy::Full, None),
     };
 
     // --in-place: actually perform the swap. Runs before any output on purpose — when workspan is
