@@ -132,6 +132,7 @@ fn documented_shapes_match_what_the_commands_emit() -> anyhow::Result<()> {
         ("repos", vec!["repos", "list"]),
         ("findings-sources", vec!["findings", "sources"]),
         ("verify", vec!["verify", "--dry-run"]),
+        ("verify", vec!["verify"]),
     ] {
         let mut args = argv.clone();
         args.push("--json");
