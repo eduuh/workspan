@@ -239,13 +239,19 @@ workspan_install_external() {
 }
 
 workspan_install_finish() {
-  if [ -f "$ws_install_run/retained" ] || [ "${ws_install_conflicts:-0}" = 1 ]; then
-    workspan_install_state "$ws_install_run/status" partial
-    echo "Installation partial: conflicts or external effects retained; receipt $ws_install_id" >&2
-    if [ -f "$ws_install_run/retained" ]; then cat "$ws_install_run/retained" >&2; fi
-    return 2
+  local status=0
+  if [ "${ws_install_conflicts:-0}" = 1 ]; then
+    workspan_install_state "$ws_install_run/status" partial || return 1
+    echo "Installation partial: conflicts; receipt $ws_install_id" >&2
+    status=2
+  else
+    workspan_install_state "$ws_install_run/status" complete || return 1
   fi
-  workspan_install_state "$ws_install_run/status" complete
+  if [ -f "$ws_install_run/retained" ]; then
+    echo "Retained external effects (not covered by undo):" >&2
+    cat "$ws_install_run/retained" >&2 || return 1
+  fi
+  return "$status"
 }
 
 workspan_install_cleanup_staging() {

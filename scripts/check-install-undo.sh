@@ -99,6 +99,25 @@ stow_receipt=$(sed -n 's/^Installation receipt: //p' "$tmp/stow-receipt")
 bash "$repo/install.sh" --undo "$stow_receipt"
 [ "$(cat "$HOME/.tool/config")" = mine ]
 
+apply --from-build --components binaries,scheduler
+external_receipt="$receipt"
+external_dir="$XDG_STATE_HOME/workspan/installations/$external_receipt"
+[ "$(cat "$external_dir/status")" = complete ]
+[ "$(cat "$external_dir/retained")" = scheduler ]
+grep -q 'Retained external effects' "$tmp/out"
+grep -qx scheduler "$tmp/out"
+set +e
+bash "$repo/install.sh" --undo "$external_receipt" --preview > "$tmp/external-preview" 2>&1
+preview_status=$?
+bash "$repo/install.sh" --undo "$external_receipt" > "$tmp/external-undo" 2>&1
+undo_status=$?
+set -e
+[ "$preview_status" = 2 ] && [ "$undo_status" = 2 ]
+grep -q 'partial=1' "$tmp/external-preview"
+grep -q 'Retained external effects' "$tmp/external-undo"
+grep -qx scheduler "$tmp/external-undo"
+[ ! -e "$BN_BIN_DIR/workspan" ] && [ ! -e "$BN_BIN_DIR/workspan-mcp" ]
+
 # Exercise a persisted prepared operation without requiring a successful exit trap.
 (
   source "$repo/scripts/install-transaction.sh"
