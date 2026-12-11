@@ -56,13 +56,9 @@ pub(super) fn route(cfg: &Config, action: CmdInsights, json: bool) {
             stale_days,
             brief,
             pick,
-            pick_stage,
-            pick_fields,
         } => {
-            if let Some(s) = pick_stage {
-                picker::stage(cfg, s, &pick_fields)
-            } else if pick {
-                picker::run(cfg)
+            if pick {
+                jump::run(cfg)
             } else {
                 emit_doctor(cfg, stale_days, brief, json)
             }

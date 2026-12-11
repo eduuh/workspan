@@ -20,11 +20,6 @@ pub use cron_health::CronFinding;
 mod setup_drift;
 pub use setup_drift::{skill_drift, stow_drift, SetupFinding};
 
-// The precomputed snapshot, split out into its own module. Re-exported
-// flat so every `doctor::cached_or_compute(..)` / `doctor::read_cache()` call site is unchanged.
-mod cache;
-pub use cache::*;
-
 /// Default staleness threshold (days) for flagging an untouched note — the `workspan doctor --stale-days`
 /// default, shared so the `stale-branches` findings gatherer ([`crate::findings_gather`]) and the
 /// CLI can't drift apart.
@@ -57,6 +52,9 @@ pub struct AttnFinding {
     /// Rich multi-line context for the detail/second view (carried from the attention item).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Unix epoch seconds when the item was raised; 0 in snapshots written before it was carried.
+    #[serde(default)]
+    pub created: i64,
 }
 
 /// A pressing item from the current repo's `TODO.txt` (see `workspan task`) — an open todo that is
@@ -687,6 +685,7 @@ fn attn_findings(today: &str) -> Vec<Finding> {
                 branch: i.branch,
                 link: i.link,
                 detail: i.detail,
+                created: i.created,
             })
         })
         .collect()

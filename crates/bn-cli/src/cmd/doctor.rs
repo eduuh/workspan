@@ -359,13 +359,6 @@ pub(crate) fn emit_next(
         if let Err(e) = bn_core::next::refresh_cache(cfg, &today, now) {
             eprintln!("workspan: could not refresh attention cache: {e}");
         }
-        // Warm the doctor picker's snapshot on the same `attention-sync` tick, so prefix-J
-        // (`workspan doctor --pick`) opens instantly too instead of re-walking every branch note.
-        if let Err(e) =
-            bn_core::doctor::refresh_cache(cfg, &today, bn_core::doctor::DEFAULT_STALE_DAYS, now)
-        {
-            eprintln!("workspan: could not refresh doctor attention cache: {e}");
-        }
         return;
     }
 

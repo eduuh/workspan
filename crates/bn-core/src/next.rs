@@ -341,7 +341,7 @@ pub fn next_actions(cfg: &Config, today: &str, now: i64) -> Vec<Action> {
 fn all_actions(cfg: &Config, today: &str, now: i64) -> Vec<Action> {
     let mut out = Vec::new();
     out.extend(from_wip(cfg, now, today));
-    out.extend(from_doctor(cfg, today));
+    out.extend(from_doctor(cfg, today, now));
     out.extend(from_reviews(cfg, today, now));
     out.extend(from_in_flight(cfg, now));
     out.extend(from_goals(cfg, today));
@@ -566,7 +566,7 @@ fn from_wip(cfg: &Config, now: i64, today: &str) -> Vec<Action> {
 
 /// Cron failures, raised attn items, and *blocked* notes from the attention list. Stale/no-goal
 /// note hygiene stays in `workspan doctor` — it isn't a "do this next" action, so it's dropped here.
-fn from_doctor(cfg: &Config, today: &str) -> Vec<Action> {
+fn from_doctor(cfg: &Config, today: &str, now: i64) -> Vec<Action> {
     // Repo todos are surfaced by `workspan doctor`, not here — `workspan next` is the curated do-this-next
     // list and already drops pure note hygiene, so pass no repo (Finding::Todo never arises).
     doctor::doctor(cfg, today, i64::MAX, None)
@@ -611,7 +611,10 @@ fn from_doctor(cfg: &Config, today: &str) -> Vec<Action> {
                     est: None,
                     priority,
                     age: 0,
-                    age_hours: None,
+                    // An `info` item is a notice ("workspace done", "cleaned up …"), not work: let
+                    // it age off with the recency cutoff instead of sitting in the list forever.
+                    age_hours: (a.severity == "info" && a.created > 0)
+                        .then(|| now.saturating_sub(a.created) / 3600),
                 })
             }
             // Only blocked notes are actionable here; pure stale/no-goal nags are doctor's job.
@@ -894,13 +897,35 @@ pub fn read_fresh_cache(now: i64) -> Option<Vec<Action>> {
 /// Return a fresh cached list when available, otherwise compute live and warm the cache.
 pub fn cached_or_compute(cfg: &Config, today: &str, now: i64) -> Vec<Action> {
     match read_fresh_cache(now) {
-        Some(a) => a,
+        Some(a) => drop_closed_attn(a, today),
         None => {
             let a = next_actions(cfg, today, now);
             crate::util::best_effort(write_cache_at(&a, now), "next: warm attention cache");
             a
         }
     }
+}
+
+/// Drop cached attention rows whose item has since been acked, snoozed, removed or started — by
+/// the picker, `workspan attn`, or an agent — so a resolved item leaves the list at once instead of
+/// lingering until the next warm. Reads only the event log, never the expensive note walk.
+fn drop_closed_attn(actions: Vec<Action>, today: &str) -> Vec<Action> {
+    if actions.iter().all(|a| a.attn_id.is_none()) {
+        return actions;
+    }
+    let open = crate::attention::open_items(today)
+        .into_iter()
+        .map(|i| i.id)
+        .collect();
+    retain_open_attn(actions, &open)
+}
+
+fn retain_open_attn(
+    mut actions: Vec<Action>,
+    open: &std::collections::HashSet<String>,
+) -> Vec<Action> {
+    actions.retain(|a| a.attn_id.as_ref().is_none_or(|id| open.contains(id)));
+    actions
 }
 
 fn cache_is_fresh(path: &Path, cache: &AttentionCache, now: i64) -> bool {
@@ -933,4 +958,41 @@ fn stamp_at(epoch_secs: i64) -> String {
                 .to_string()
         })
         .unwrap_or_else(crate::util::now_stamp)
+}
+
+#[cfg(test)]
+mod stale_cache_tests {
+    use super::*;
+
+    fn action(kind: ActionKind, attn_id: Option<&str>) -> Action {
+        Action {
+            kind,
+            title: String::new(),
+            detail: String::new(),
+            link: None,
+            repo: None,
+            branch: None,
+            momentum: None,
+            attn_id: attn_id.map(str::to_string),
+            est: None,
+            priority: 0,
+            age: 0,
+            age_hours: None,
+        }
+    }
+
+    #[test]
+    fn a_cached_attention_row_resolved_since_the_snapshot_is_dropped() {
+        let cached = vec![
+            action(ActionKind::Attn, Some("acked")),
+            action(ActionKind::Attn, Some("still-open")),
+            action(ActionKind::Pr, None),
+        ];
+        let open = ["still-open".to_string()].into_iter().collect();
+        let ids: Vec<_> = retain_open_attn(cached, &open)
+            .into_iter()
+            .map(|a| a.attn_id)
+            .collect();
+        assert_eq!(ids, vec![Some("still-open".to_string()), None]);
+    }
 }

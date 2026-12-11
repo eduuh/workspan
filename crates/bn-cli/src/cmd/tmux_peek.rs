@@ -78,7 +78,7 @@ pub(crate) fn allowed_key(key: &str) -> bool {
 }
 
 /// The pane in `wid` to act on, per [`pick_pane`].
-fn target_pane(wid: &str) -> Option<String> {
+pub(crate) fn target_pane(wid: &str) -> Option<String> {
     let rows = crate::proc::tmux_raw(&[
         "list-panes",
         "-t",
