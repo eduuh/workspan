@@ -132,12 +132,14 @@ jobs:
       # 11 minutes of a 12-minute lane. The output now lives beside the per-runner toolchain and
       # target/ links to it, so the checkout stays clean and target/debug/workspan still resolves.
       # One runner runs one job at a time, so the directory is never shared by two builds at once.
-      # Over 20 GB it starts again from empty, so stale artifacts cannot grow without bound.
+      # Over 50 GB, or with under 15 GB free on the runner's disk, it starts again from empty, so
+      # stale artifacts cannot grow without bound and a small runner keeps room for the build.
       - name: Keep the build cache
         run: |
           cache="$HOME/ci-rust/$RUNNER_NAME/target"
-          if [ -d "$cache" ] && [ "$(du -sm "$cache" | cut -f1)" -gt 20000 ]; then
-            echo "build cache over 20 GB; starting again from empty"
+          free=$(df -Pm "$HOME" | awk 'NR == 2 { print $4 }')
+          if [ -d "$cache" ] && { [ "$(du -sm "$cache" | cut -f1)" -gt 50000 ] || [ "$free" -lt 15000 ]; }; then
+            echo "build cache over 50 GB, or ${free} MB free on the disk; starting again from empty"
             rm -rf "$cache"
           fi
           mkdir -p "$cache"
@@ -291,12 +293,14 @@ jobs:
       # 11 minutes of a 12-minute lane. The output now lives beside the per-runner toolchain and
       # target/ links to it, so the checkout stays clean and target/debug/workspan still resolves.
       # One runner runs one job at a time, so the directory is never shared by two builds at once.
-      # Over 20 GB it starts again from empty, so stale artifacts cannot grow without bound.
+      # Over 50 GB, or with under 15 GB free on the runner's disk, it starts again from empty, so
+      # stale artifacts cannot grow without bound and a small runner keeps room for the build.
       - name: Keep the build cache
         run: |
           cache="$HOME/ci-rust/$RUNNER_NAME/target"
-          if [ -d "$cache" ] && [ "$(du -sm "$cache" | cut -f1)" -gt 20000 ]; then
-            echo "build cache over 20 GB; starting again from empty"
+          free=$(df -Pm "$HOME" | awk 'NR == 2 { print $4 }')
+          if [ -d "$cache" ] && { [ "$(du -sm "$cache" | cut -f1)" -gt 50000 ] || [ "$free" -lt 15000 ]; }; then
+            echo "build cache over 50 GB, or ${free} MB free on the disk; starting again from empty"
             rm -rf "$cache"
           fi
           mkdir -p "$cache"
