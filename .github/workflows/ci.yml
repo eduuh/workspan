@@ -199,6 +199,12 @@ jobs:
       - name: Installer stow packages
         run: bash scripts/check-install-stow.sh
 
+      - name: Installer offline preview
+        run: bash scripts/check-install-preview.sh
+
+      - name: Installer scoped undo
+        run: bash scripts/check-install-undo.sh
+
       - name: Installer upstream skills
         run: bash scripts/check-install-upstream-skills.sh
 

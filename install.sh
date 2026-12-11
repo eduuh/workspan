@@ -20,6 +20,23 @@
 # every layer around them. Compiling an unmerged checkout is ./build.sh's job — it builds, then
 # re-enters this script with the internal --from-build flag so the wiring lives in one place.
 set -euo pipefail
+for arg in "$@"; do
+  if [ "$arg" = --help ] || [ "$arg" = -h ]; then
+    echo "Usage: install.sh [--core] [--agents] [--shell-clis] [--force-home]"
+    echo "       install.sh [--preview [--json]] [--components NAME,NAME]"
+    echo "       install.sh --undo RECEIPT_ID [--preview [--json]]"
+    exit 0
+  fi
+done
+# Bootstrap preview must not clone merely to discover the rest of the installer.
+if [ -z "${BASH_SOURCE[0]:-}" ]; then
+  for arg in "$@"; do
+    if [ "$arg" = --preview ] || [ "$arg" = --undo ]; then
+      echo "Preview/undo requires a local checkout for complete operation details; no changes made." >&2
+      exit 2
+    fi
+  done
+fi
 # Piped (`curl … | bash`) there is no file and so no checkout to wire config from: clone one the way
 # `workspan wt clone` lays it out, then hand over to its install.sh. stdin is still the pipe.
 if [ -z "${BASH_SOURCE[0]:-}" ]; then
@@ -39,105 +56,49 @@ if [ -z "${BASH_SOURCE[0]:-}" ]; then
   exec bash "$main/install.sh" "$@" < /dev/null
 fi
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$repo/scripts/install-workspan.sh"
+source "$repo/scripts/install-transaction.sh"
+workspan_install_parse "$@"
+if [ "$ws_install_preview" = 1 ]; then
+  workspan_install_preview_report
+  exit $?
+fi
+if [ -n "$ws_install_undo_id" ]; then
+  workspan_install_undo "$ws_install_undo_id"
+  exit $?
+fi
 # Where the machine's shipped content (prompts, agents, jobs, the cron manifest, tmux.conf) is
 # anchored: the bn/main worktree of this repo, never the checkout that happens to run this script.
 # A pool slot or feature worktree is leased to other branches, and the machine would serve whatever
 # they hold (#1291). A plain clone with no main worktree anchors at itself.
-shipped=$( { git -C "$repo" worktree list --porcelain 2>/dev/null || true; } |
-  awk '/^worktree /{wt=substr($0, 10)} /^branch refs\/heads\/main$/{print wt; exit}')
-if [ -z "$shipped" ] || [ ! -d "$shipped/config" ]; then
-  shipped="$repo"
-fi
-
-mode="full"
-agents="${BN_INSTALL_AGENT_TOOLS:-0}"
-shell_clis="${BN_INSTALL_SHELL_CLIS:-auto}"
-force_home="${BN_FORCE_HOME:-0}"
-# Internal, set by ./build.sh once it has compiled this checkout: take the binaries from its target
-# dir instead of the release. Not for hand use — on its own it finds nothing to install.
-from_build=0
-for arg in "$@"; do
-  case "$arg" in
-    --core)       mode="core" ;;
-    --agents)     agents=1 ;;
-    --shell-clis) shell_clis=1 ;;
-    --force-home) force_home=1 ;;
-    --from-build) from_build=1 ;;
-    *)
-      echo "error: unknown flag '$arg' (use --core, --agents, and/or --shell-clis)" >&2
-      exit 1
-      ;;
-  esac
-done
-
-if [ "$shell_clis" = "auto" ]; then
-  shell_clis=0
-  if [ "$mode" = "full" ]; then
-    shell_clis=1
-  fi
-fi
+workspan_install_shipped
 
 # workspan home — the single hub for tooling: source (repo/), binaries (bin/), config (config/),
 # the jobs symlink, and bn-managed repos (repos/). New + fresh installs default to ~/.bn;
 # an existing legacy install (~/.config/bn present, ~/.bn absent, BN_HOME unset) stays put so
 # a plain re-run never surprise-migrates a daily driver. Notes/metrics/state are NOT here —
 # they live in the synced notes repo. This mirrors resolver.rs::{bn_home,bin_dir,config_dir}.
-bn_home="${BN_HOME:-$HOME/.bn}"
-legacy_cfg="$HOME/.config/bn"
-if [ -n "${BN_HOME:-}" ] || [ -d "$bn_home" ] || [ ! -d "$legacy_cfg" ]; then
-  layout="home"
-  cfgdir="${BN_CONFIG_DIR:-$bn_home/config}"
-  # Bindir default mirrors resolver.rs::bin_dir() exactly: prefer <home>/bin when BN_HOME is
-  # set or it already exists, else keep an existing legacy ~/.bin (so a config-only migration
-  # doesn't yank binaries out from under a stow-managed ~/.bin that's still on PATH), else
-  # default to <home>/bin. Without this, self-update would silently relocate the binary.
-  if [ -n "${BN_HOME:-}" ] || [ -d "$bn_home/bin" ]; then
-    default_bindir="$bn_home/bin"
-  elif [ -d "$HOME/.bin" ]; then
-    default_bindir="$HOME/.bin"
-  else
-    default_bindir="$bn_home/bin"
-  fi
-else
-  layout="legacy"
-  cfgdir="${BN_CONFIG_DIR:-$legacy_cfg}"
-  default_bindir="$HOME/.bin"
-fi
-
-# Where binaries + tool symlinks land. Defaults to <home>/bin (or legacy ~/.bin).
-# A manager whose bindir is a tracked symlink (e.g. dotfiles) can set BN_BIN_DIR to
-# an unmanaged dir on PATH (e.g. ~/.local/bin) so install never clobbers tracked files.
-bindir="${BN_BIN_DIR:-$default_bindir}"
-mkdir -p "$bindir" "$cfgdir"
+workspan_install_layout
+workspan_install_validate
+printf '' | workspan_install_hash >/dev/null
+workspan_install_begin
+if workspan_install_selected binaries || workspan_install_selected links; then mkdir -p "$bindir"; fi
+if workspan_install_selected links; then mkdir -p "$cfgdir"; fi
 
 # In the ~/.bn layout, keep ~/.config/bn working as a compat alias for the real config dir:
 # every hardcoded $HOME/.config/bn/... reference (tmux.conf, shell scripts) then
 # resolves through the symlink. Only link when ~/.config/bn is absent or already a symlink —
 # never clobber a real legacy dir (that needs an explicit migration).
-if [ "$layout" = "home" ] && [ "$cfgdir" != "$legacy_cfg" ]; then
+if workspan_install_selected links && [ "$layout" = "home" ] && [ "$cfgdir" != "$legacy_cfg" ]; then
   if [ ! -e "$legacy_cfg" ] || [ -L "$legacy_cfg" ]; then
     mkdir -p "$(dirname "$legacy_cfg")"
-    ln -sfn "$cfgdir" "$legacy_cfg"
+    workspan_install_link "$cfgdir" "$legacy_cfg"
     echo "Linked $legacy_cfg -> $cfgdir (compat alias)"
   else
     echo "note: $legacy_cfg is a real dir; leaving it. Move its contents into $cfgdir and replace it with a symlink to fully migrate." >&2
   fi
 fi
 echo "workspan layout: $layout (home=$bn_home, config=$cfgdir, bin=$bindir)"
-# Canonicalize to an absolute path so the stable anchor below (~/.config/bn/workspan) never
-# records a relative or symlinked bindir. Reject a temp dir outright: workspan must be installed
-# somewhere persistent, or the anchor dangles the moment the temp dir is reaped — silently
-# bricking every tmux-bar workspan call (tmux-status, attn badge, cron). This is the failure that
-# left ~/.config/bn/workspan pointing at a deleted temporary directory.
-bindir="$(cd "$bindir" && pwd -P)"
-case "$bindir" in
-  /tmp/* | /var/tmp/* | /private/tmp/* | */tmp.??????????/*)
-    echo "error: refusing to install workspan into a temp dir ($bindir)." >&2
-    echo "       Set BN_BIN_DIR to a persistent dir on PATH, e.g. BN_BIN_DIR=\$HOME/.local/bin" >&2
-    exit 1
-    ;;
-esac
-
 # --- core: the Rust engine ------------------------------------------------------
 # Rust workspan is the only implementation: the zsh workspan it grew out of is gone, so every command
 # lives in the binary and an unknown one is a clap error rather than a pass-through.
@@ -166,7 +127,8 @@ source "$repo/scripts/install-tmux-fingers.sh"
 atomic_install() {
   local src="$1" dst="$2" tmp
   tmp="$(mktemp "$(dirname "$dst")/.$(basename "$dst").XXXXXX")" || return 1
-  cp "$src" "$tmp" && chmod 0755 "$tmp" && mv -f "$tmp" "$dst" || { rm -f "$tmp"; return 1; }
+  printf '%s' "$tmp" > "$ws_install_operation/staging" || return 1
+  cp "$src" "$tmp" && chmod 0755 "$tmp" && workspan_install_rename "$tmp" "$dst" || { rm -f "$tmp"; return 1; }
 }
 
 # Download the prebuilt workspan and workspan-mcp for this platform from the latest GitHub release.
@@ -234,7 +196,7 @@ download_release() {
   fi
   for bin in workspan workspan-mcp; do
     if [ "$bin" = "workspan" ]; then src="$workspan_src"; else src="$mcp_src"; fi
-    if ! atomic_install "$src" "$bindir/$bin"; then
+    if ! workspan_install_publish binary "$src" "$bindir/$bin"; then
       echo "error: could not place $bin into $bindir." >&2
       rm -rf "$tmp"
       return 1
@@ -244,9 +206,7 @@ download_release() {
   echo "Installed prebuilt workspan + workspan-mcp ($target) from the latest release."
 }
 
-# Place the binaries ./build.sh has just compiled. That script re-enters this one with
-# --from-build rather than wiring anything itself, so the anchors, layers, cron and MCP
-# registration below run in exactly one place however the binaries were obtained.
+# build.sh re-enters with --from-build so both acquisition paths share receipts and wiring.
 install_built_binaries() {
   # build.sh exports the profile it compiled with; its default is Cargo.toml's `local`.
   local target_dir="${BN_INSTALL_TARGET_DIR:-$repo/target/bn-install}/${BN_INSTALL_PROFILE:-local}" bin
@@ -257,15 +217,16 @@ install_built_binaries() {
       exit 1
     fi
   done
-  # Copy, don't symlink: a symlink into the target dir breaks on `cargo clean`,
-  # silently bricking the live `workspan`. Re-run ./build.sh after source changes to refresh.
+  # Never symlink into target: cargo clean would remove the live binary.
   for bin in workspan workspan-mcp; do
-    atomic_install "$target_dir/$bin" "$bindir/$bin"
+    workspan_install_publish binary "$target_dir/$bin" "$bindir/$bin"
   done
   echo "Installed workspan + workspan-mcp into $bindir from $target_dir (source build)."
 }
 
-if [ "$from_build" = "1" ]; then
+if ! workspan_install_selected binaries; then
+  :
+elif [ "$from_build" = "1" ]; then
   install_built_binaries
 else
   download_release || {
@@ -279,6 +240,8 @@ fi
 
 # Sweep the retired bash fallback: older installs symlinked $bindir/bn-bash at the repo's zsh
 # `workspan`, which no longer exists. Left alone it is a dangling symlink on every upgraded box.
+if workspan_install_selected legacy-cleanup && [ "$force_home" = 1 ]; then
+workspan_install_external legacy-cleanup
 rm -f "$bindir/bn-bash"
 
 # Remove the retired wrapper only when it is the guard installed by bn. Never touch a user's own
@@ -287,6 +250,7 @@ if [ -f "$bindir/tmux" ] && grep -q "refuse destructive kill verbs" "$bindir/tmu
   rm -f "$bindir/tmux" "$bindir/tmux.real"
   echo "Removed the retired tmux guard from $bindir"
 fi
+fi
 
 # Stable binary anchor: the tmux status bar calls workspan by absolute path because
 # the tmux server's PATH lacks $bindir. $cfgdir/workspan is bindir-independent, so the config never
@@ -294,7 +258,7 @@ fi
 # `workspan tmux-status` badges work on a core-only (no-tmux) box. workspan_install_links refuses
 # to anchor to a missing binary: a dangling anchor fails silently in every bar call.
 source "$repo/scripts/install-workspan.sh"
-workspan_install_links "$bindir" "$cfgdir"
+if workspan_install_selected links; then workspan_install_links "$bindir" "$cfgdir"; fi
 
 # --- retire the queue-dispatcher units of older installs -------------------------------------------
 # Older workspan ran a machine-wide queue dispatcher, first under these systemd/launchd units and later as
@@ -331,7 +295,7 @@ deregister_legacy_services() {
   fi
   return 0
 }
-deregister_legacy_services
+if workspan_install_selected legacy-cleanup && [ "$force_home" = 1 ]; then deregister_legacy_services; fi
 
 # Neutralize any older workspan sitting earlier on PATH than the one just installed. Installing to a
 # dir that PATH resolves *after* another dir holding a workspan means `workspan` keeps running stale even
@@ -352,6 +316,7 @@ deregister_legacy_services
 #   * never $bindir itself, resolved to its real path first — a stow-managed ~/.bin is often a
 #     symlink to the dotfiles .bin and canonicalizes to the same dir as $bindir. A string compare
 #     misses that and `ln` aborts with "are the same file" (fatal under set -e).
+if workspan_install_selected links; then
 shadow_dirs=""
 # Split on ':' only — a substitution like ${PATH//:/ } would also split a dir containing a space.
 IFS=':' read -r -a path_dirs <<< "$PATH"
@@ -365,35 +330,25 @@ for candidate in ${path_dirs[@]+"${path_dirs[@]}"} "$HOME/.bin"; do
 
   for b in workspan workspan-mcp; do
     if [ -e "$candidate/$b" ] || [ -L "$candidate/$b" ]; then
-      ln -sfn "$bindir/$b" "$candidate/$b"
+      workspan_install_link "$bindir/$b" "$candidate/$b"
       echo "Repointed $candidate/$b -> $bindir/$b (was shadowing the current binary on PATH)"
     fi
   done
 done
+fi
 
-atomic_install "$repo/config/workflow/bin/setup-entire.sh" "$bindir/workspan-setup-entire"
+if workspan_install_selected links; then
+workspan_install_publish binary "$repo/config/workflow/bin/setup-entire.sh" "$bindir/workspan-setup-entire" links
 
-# Cron job scripts live in-repo (version-controlled); `workspan run` resolves them via this path.
-ln -sfn "$shipped/config/jobs" "$cfgdir/jobs"
+workspan_install_link "$shipped/config/jobs" "$cfgdir/jobs"
 echo "Linked $cfgdir/jobs -> $shipped/config/jobs"
 
-# Strict self-describing agents (config/agents/<name>.md) live in-repo too; `workspan` resolves the
-# shipped tier through this symlink. Every manifest declares command/staff/hosted/specialist;
-# Their `on_calendar` values are not fired while scheduled agents are disabled (see crons.toml).
-ln -sfn "$shipped/config/agents" "$cfgdir/agents"
+workspan_install_link "$shipped/config/agents" "$cfgdir/agents"
 echo "Linked $cfgdir/agents -> $shipped/config/agents"
 
-# Invocable prompts (config/prompts/<name>.md) are the shipped tier the MCP prompt resolver serves
-# as slash commands. No symlink needed: `global_skill_dirs()` reaches them through the stable
-# `$cfgdir/repo` anchor (linked below) as `$cfgdir/repo/config/prompts`, so `workspan mcp serve` serves them
-# in any launch mode. `$cfgdir/skills` is left alone as the user's *personal* skill tier.
-
-# The shipped cron manifest (config/crons.toml) — resolved via config_dir()/crons.toml.
-ln -sfn "$shipped/config/crons.toml" "$cfgdir/crons.toml"
+workspan_install_link "$shipped/config/crons.toml" "$cfgdir/crons.toml"
 echo "Linked $cfgdir/crons.toml -> $shipped/config/crons.toml"
-
-# No config step: workspan runs on built-in defaults, and settings live in the notes tree
-# (docs/config.md). An old $cfgdir/config.toml moves there the first time the new workspan runs.
+fi
 
 # --- external runtime dependencies --------------------------------------------
 # The Rust core has no tmux/fzf dependency, but the full workflow intentionally keeps those
@@ -498,12 +453,15 @@ preflight_report() {
   return 0
 }
 
-install_required_cli_deps "$mode"
+if workspan_install_selected dependencies; then
+  workspan_install_external dependencies
+  install_required_cli_deps "$mode"
+fi
 # The package manager's tmux only guarantees *a* tmux. The workflow layer has a version floor
 # (scripts/install-tmux.sh says why); build the pinned release over it when the box is below.
 # Runs after the dependency install so curl/tar are present and the distro tmux stays as the
 # fallback if the build cannot happen here. Same BN_INSTALL_DEPS=0 opt-out as the deps above.
-if [ "$mode" = "full" ] && [ "${BN_INSTALL_DEPS:-1}" != "0" ]; then
+if workspan_install_selected dependencies && [ "$mode" = "full" ]; then
   bn_install_ensure_tmux
   bn_install_ensure_tmux_fingers "$HOME/.local/bin" ||
     echo "warning: tmux-fingers is unavailable; hint copying stays disabled until installed." >&2
@@ -512,7 +470,8 @@ fi
 # --- shell CLIs: terminal productivity companions ------------------------------
 # Full mode installs these by default; core mode requires --shell-clis or BN_INSTALL_SHELL_CLIS=1.
 # BN_INSTALL_SHELL_CLIS=0 skips them, as does the shared BN_INSTALL_DEPS=0 opt-out.
-if [ "$shell_clis" = "1" ] && [ "${BN_INSTALL_DEPS:-1}" != "0" ]; then
+if workspan_install_selected shell-clis; then
+  workspan_install_external shell-clis
   bn_install_ensure_shell_clis
 fi
 preflight_report "$mode"
@@ -559,13 +518,15 @@ install_agent_tools() {
     echo "Skipped Lavish hooks (set BN_SETUP_LAVISH_HOOKS=1 to opt in)."
   fi
 }
-if [ "$agents" = "1" ]; then
+if workspan_install_selected agent-tools; then
+  workspan_install_external agent-tools
   install_agent_tools
 fi
 
 # --- validate Markdown agents + register cron timers (idempotent) ----------------
 # Catalog errors are migration errors, not an optional integration failure: print the exact
 # manifest path and stop before installing a scheduler that would fail every minute.
+if workspan_install_selected scheduler; then
 if ! "$bindir/workspan" agents validate; then
   echo "error: invalid Markdown agent catalog; fix the manifest above and re-run install.sh" >&2
   # Most often the manifest is fine and the *binary* is behind it. install.sh links this
@@ -582,7 +543,9 @@ fi
 # install or update. Scheduled agents are disabled, so no timer fires manifest schedules. Diffs against what's
 # registered, so it only touches what changed; on a non-systemd host it just reports the plan.
 # Platform timer installation remains non-fatal; catalog validation above does not.
+workspan_install_external scheduler
 "$bindir/workspan" cron register || true
+fi
 
 echo "Completion: add to ~/.zshrc -> source <(workspan completion zsh)"
 echo "Wrappers:   add to ~/.zshrc -> source <(workspan shell-init zsh)   # claude|copilot start inside Workspan"
@@ -738,7 +701,10 @@ register_mcp() {
     fi
   fi
 }
-register_mcp
+if workspan_install_selected mcp; then
+  workspan_install_external mcp
+  register_mcp
+fi
 
 # --- your own user-scoped MCP servers, declared in config.toml -------------------------------
 # register_mcp above covers the two servers install.sh knows by name (workspan, nvim-mcp). Anything
@@ -756,25 +722,18 @@ register_user_mcp() {
   [ -x "$workspan_cmd" ] || return 0
   "$workspan_cmd" mcp sync-user --no-prompt || echo "warning: workspan mcp sync-user failed (continuing)" >&2
 }
-register_user_mcp
+if workspan_install_selected mcp; then register_user_mcp; fi
 
 # Stop only the retired managed web service and remove its installed artifacts.
 # shellcheck source=scripts/install-retire-web.sh
 source "$repo/scripts/install-retire-web.sh"
-bn_install_retire_web "$bindir" "$cfgdir"
+if workspan_install_selected legacy-cleanup && [ "$force_home" = 1 ]; then bn_install_retire_web "$bindir" "$cfgdir"; fi
 
-if [ "$mode" = "core" ]; then
-  echo "Core install complete (Rust CLI only; skipped the tmux workflow layer)."
-  exit 0
-fi
-
-# --- full: the tmux + worktree workflow layer -----------------------------------
-echo "Installing the workflow layer (tmux + worktrees)…"
-# Canonical, location-independent anchor for the tmux config. tmux.conf resolves every
-# popup script through $HOME/.config/bn/repo/config/workflow/bin, so the config works wherever
-# this repo is cloned without baking in an absolute checkout path.
-ln -sfn "$shipped" "$cfgdir/repo"
+# The workflow resolves popup scripts through this stable shipped-content anchor.
+if workspan_install_selected workflow; then
+workspan_install_link "$shipped" "$cfgdir/repo" workflow
 echo "Linked $cfgdir/repo -> $shipped"
+fi
 
 # Copilot CLI and Claude Code both load *native* Agent Skills (~/.copilot/skills/<name>/SKILL.md,
 # ~/.claude/skills/<name>/SKILL.md), so (re)generate both roots here from the shipped prompts
@@ -784,6 +743,8 @@ echo "Linked $cfgdir/repo -> $shipped"
 # root holds a same-named skill workspan doesn't own is skipped rather than failing the other.
 # --force-home: a same-named skill workspan does not own (no bn-managed marker) is moved aside to
 # ~/.cache/bn/skill-backups/<time>/ first, so `workspan skills install` can replace it.
+if workspan_install_selected skills; then
+workspan_install_external skills
 if [ "$force_home" = "1" ]; then
   skill_backup="$HOME/.cache/bn/skill-backups/$(date +%Y%m%d%H%M%S)"
   for prompt in "$shipped"/config/prompts/*.md; do
@@ -803,6 +764,7 @@ if "$bindir/workspan" skills install >/dev/null 2>&1; then
   echo "Regenerated ~/.copilot/skills and ~/.claude/skills from workspan skills (slash commands)"
 else
   echo "note: 'workspan skills install' skipped/failed; native slash-command skills not refreshed" >&2
+fi
 fi
 
 # Upstream open-source skills (Agent Skills format) that cover what bn's own prompts do not:
@@ -850,30 +812,40 @@ EOF_SKILLS
     echo "         re-run: npx skills add <repo-or-url> --skill <name> -g -a claude-code -a github-copilot -y" >&2
   fi
 }
-install_upstream_skills
+if workspan_install_selected upstream-skills; then
+  workspan_install_external upstream-skills
+  install_upstream_skills
+fi
 
 # graphify CLI + its upstream skill for Claude Code and Copilot CLI (scripts/install-graphify.sh).
 # After `workspan skills install`, so graphify's own skill replaces any older bn-managed copy.
 # shellcheck source=scripts/install-graphify.sh
 source "$repo/scripts/install-graphify.sh"
-bn_install_graphify
+if workspan_install_selected graphify; then
+  workspan_install_external graphify
+  bn_install_graphify
+fi
 
 # api-anything MCP server + skill for every agent found (scripts/install-api-anything.sh).
 # shellcheck source=scripts/install-api-anything.sh
 source "$repo/scripts/install-api-anything.sh"
-bn_install_api_anything
+if workspan_install_selected api-anything; then
+  workspan_install_external api-anything
+  bn_install_api_anything
+fi
 
 # One global instructions file for both harnesses: config/AGENTS.md, read through the repo anchor
 # so it follows the checkout workspan was installed from.
 # Copilot CLI reads ~/.copilot/copilot-instructions.md, so that becomes a symlink to it; Claude
 # Code reads ~/.claude/CLAUDE.md, which gets one idempotent `@` import line. A real
 # copilot-instructions.md the user wrote is never replaced.
-agents_md="$cfgdir/repo/config/AGENTS.md"
+if workspan_install_selected instructions; then
+agents_md="$shipped/config/AGENTS.md"
 if [ -f "$agents_md" ]; then
   copilot_ci="$HOME/.copilot/copilot-instructions.md"
   mkdir -p "$HOME/.copilot"
   if [ -L "$copilot_ci" ] || [ ! -e "$copilot_ci" ]; then
-    ln -sfn "$agents_md" "$copilot_ci"
+    workspan_install_link "$agents_md" "$copilot_ci" instructions
     echo "Linked $copilot_ci -> $agents_md (Copilot CLI global instructions)"
   else
     echo "note: $copilot_ci is a regular file — not replaced; reference $agents_md from it by hand" >&2
@@ -881,24 +853,24 @@ if [ -f "$agents_md" ]; then
   claude_md="$HOME/.claude/CLAUDE.md"
   import_line="@$agents_md"
   mkdir -p "$HOME/.claude"
-  [ -e "$claude_md" ] || : > "$claude_md"
   if grep -qxF "$import_line" "$claude_md"; then
     echo "Claude Code global CLAUDE.md already imports $agents_md"
   else
-    printf '\n%s\n' "$import_line" >> "$claude_md"
+    import_tmp=$(mktemp "$ws_install_run/import.XXXXXXXXXX")
+    if [ -f "$claude_md" ]; then cat "$claude_md" > "$import_tmp"; fi
+    printf '\n%s\n' "$import_line" >> "$import_tmp"
+    workspan_install_publish file "$import_tmp" "$claude_md" instructions
     echo "Added '$import_line' to $claude_md (Claude Code global instructions)"
   fi
 else
   echo "note: $agents_md missing — global agent instructions not linked" >&2
 fi
+fi
 
-# Tracked dotfiles: config/stow/<package>/ mirrors $HOME, one package per tool (copilot, claude,
-# git). GNU stow links them when installed, plain relative symlinks otherwise (see
-# scripts/install-stow.sh). Read through the repo anchor so it follows this checkout. A real file
-# you wrote is left alone unless --force-home, which keeps it as <file>.bak-<time>.
+# Link individual dotfiles; the transaction preserves replaced preimages privately.
 # shellcheck source=scripts/install-stow.sh
 source "$repo/scripts/install-stow.sh"
-bn_install_stow "$cfgdir/repo/config/stow" "$HOME" "$force_home"
+if workspan_install_selected dotfiles; then bn_install_stow "$shipped/config/stow" "$HOME" "$force_home"; fi
 
 # Review specialists (repo-scoped PR reviewers) are compiled to *native* Copilot/Claude custom
 # agents (~/.copilot/agents/<name>.agent.md + ~/.claude/agents/<name>.md), so a running
@@ -907,10 +879,13 @@ bn_install_stow "$cfgdir/repo/config/stow" "$HOME" "$force_home"
 # the notes roots, so `workspan agents new --scope global-personal` writes them into personal-notes and
 # they sync across machines. (Re)compile them here from the discovered specialist sources.
 # Idempotent, guarded, and prunes stale bn-managed agent files.
+if workspan_install_selected specialists; then
+workspan_install_external specialists
 if "$bindir/workspan" agents install >/dev/null 2>&1; then
   echo "Regenerated ~/.copilot/agents + ~/.claude/agents from workspan review specialists"
 else
   echo "note: 'workspan agents install' skipped/failed; review specialists not refreshed" >&2
+fi
 fi
 
 # The worktree/session/agent helpers are now native workspan subcommands (`workspan tat`/`workspan wt clone`/
@@ -918,14 +893,13 @@ fi
 
 # Own ~/.tmux.conf: a symlink to the in-repo config keeps it live-editable (edit the repo
 # file, reload tmux — no reinstall). Back up any pre-existing real file once.
+if workspan_install_selected tmux-config; then
 tmux_conf="$HOME/.tmux.conf"
-if [ -e "$tmux_conf" ] && [ ! -L "$tmux_conf" ]; then
-  mv "$tmux_conf" "$tmux_conf.bak"
-  echo "Backed up existing ~/.tmux.conf -> ~/.tmux.conf.bak"
-fi
-ln -sfn "$shipped/config/workflow/tmux.conf" "$tmux_conf"
+workspan_install_link "$shipped/config/workflow/tmux.conf" "$tmux_conf" tmux-config
 echo "Linked ~/.tmux.conf -> $shipped/config/workflow/tmux.conf"
+fi
 
 # Plugin runtime sources are vendored (no TPM or reload-time downloads). Fingers uses the pinned,
 # checksum-verified binary installed during full-mode dependency setup.
-echo "Full install complete."
+echo "Selected installation operations finished."
+workspan_install_finish
