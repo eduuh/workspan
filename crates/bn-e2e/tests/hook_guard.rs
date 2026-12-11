@@ -34,8 +34,8 @@ fn guard_denies_in_each_payload_shape_and_always_exits_zero() -> anyhow::Result<
     let run = sb.bn_stdin(["hook", "not-yet-invented"], "{}")?;
     assert_eq!(
         run.code,
-        Some(0),
-        "unknown hooks must not block: {}",
+        Some(64),
+        "unknown hooks exit 64, never 2 (block): {}",
         run.stderr
     );
     Ok(())
