@@ -117,22 +117,33 @@ fn discards_tree(v: &str, a: &[&str]) -> bool {
 }
 
 /// Every `git` call in one segment's words, as (subcommand, its arguments). Global options before
-/// the subcommand are skipped, with the value of those that take one as a separate word.
+/// the subcommand are skipped, with the value of those that take one as a separate word. A long
+/// option the guard does not know might take a value, so both readings are judged: one it doesn't
+/// know can never hide the real subcommand.
 fn git_calls<'a>(words: &'a [&'a str]) -> Vec<(&'a str, &'a [&'a str])> {
     let mut calls = Vec::new();
     for (i, w) in words.iter().enumerate() {
-        if *w != "git" && !w.ends_with("/git") {
-            continue;
-        }
-        let mut j = i + 1;
-        while let Some(o) = words.get(j).filter(|o| o.starts_with('-')) {
-            j += if VALUED_GLOBALS.contains(o) { 2 } else { 1 };
-        }
-        if let Some(verb) = words.get(j) {
-            calls.push((*verb, &words[j + 1..]));
+        if *w == "git" || w.ends_with("/git") {
+            verbs_from(words, i + 1, &mut calls);
         }
     }
     calls
+}
+
+fn verbs_from<'a>(words: &'a [&'a str], mut j: usize, calls: &mut Vec<(&'a str, &'a [&'a str])>) {
+    while let Some(o) = words.get(j).filter(|o| o.starts_with('-')) {
+        if VALUED_GLOBALS.contains(o) {
+            j += 2;
+            continue;
+        }
+        if o.starts_with("--") && !o.contains('=') && !FLAG_GLOBALS.contains(o) {
+            verbs_from(words, j + 2, calls);
+        }
+        j += 1;
+    }
+    if let Some(verb) = words.get(j) {
+        calls.push((*verb, &words[j + 1..]));
+    }
 }
 
 /// git's global options whose value can be the next word (`--git-dir=x` forms are one word).
@@ -144,7 +155,28 @@ const VALUED_GLOBALS: &[&str] = &[
     "--namespace",
     "--config-env",
     "--super-prefix",
+    "--attr-source",
+];
+
+/// git's long global options that never take a value.
+const FLAG_GLOBALS: &[&str] = &[
+    "--bare",
+    "--no-pager",
+    "--paginate",
+    "--no-replace-objects",
+    "--no-lazy-fetch",
+    "--no-optional-locks",
+    "--no-advice",
+    "--literal-pathspecs",
+    "--glob-pathspecs",
+    "--noglob-pathspecs",
+    "--icase-pathspecs",
     "--exec-path",
+    "--html-path",
+    "--man-path",
+    "--info-path",
+    "--version",
+    "--help",
 ];
 
 /// True when this segment starts a tmux session without `-s`: a bare `tmux` (its default command
