@@ -38,21 +38,7 @@ pub(crate) fn choose(cfg: &crate::Config, harness: Option<&str>, needs: &[String
         .and_then(|cwd| bn_core::resolver::resolve(cfg, &cwd).ok())
         .map(|ctx| ctx.repo);
 
-    let mut candidates = vec![Candidate {
-        host: None,
-        labels: bn_core::worker::advertise::advertised_labels(cfg, &cfg.worktree_dir),
-        capacity: capacity::sample(&cfg.worktree_dir),
-    }];
-    let hosts = super::tunnel_hosts();
-    let dir = directory::current(&hosts, false);
-    for entry in &dir.entries {
-        match remote_candidate(entry) {
-            Some(c) => candidates.push(c),
-            None => eprintln!("  {}: skipped (did not answer, or its workspan reports no worker status)", entry.host),
-        }
-    }
-
-    match place(&candidates, &needs, repo.as_deref()) {
+    match choose_machine(cfg, &needs, repo.as_deref()) {
         Ok(p) => {
             eprintln!("workspan agent launch: --host auto chose {}", p.why);
             for (name, why) in &p.skipped {
@@ -68,4 +54,28 @@ pub(crate) fn choose(cfg: &crate::Config, harness: Option<&str>, needs: &[String
             std::process::exit(1);
         }
     }
+}
+
+/// Place work needing every label in `needs` across this machine and the mesh, preferring a warm
+/// pool slot for `repo`. `Err` lists every machine with the reason it was passed over.
+pub(crate) fn choose_machine(
+    cfg: &crate::Config,
+    needs: &[String],
+    repo: Option<&str>,
+) -> Result<bn_core::worker::place::Placement, Vec<(String, String)>> {
+    let mut candidates = vec![Candidate {
+        host: None,
+        labels: bn_core::worker::advertise::advertised_labels(cfg, &cfg.worktree_dir),
+        capacity: capacity::sample(&cfg.worktree_dir),
+    }];
+    let hosts = super::tunnel_hosts();
+    let dir = directory::current(&hosts, false);
+    for entry in &dir.entries {
+        match remote_candidate(entry) {
+            Some(c) => candidates.push(c),
+            None => eprintln!("  {}: skipped (did not answer, or its workspan reports no worker status)", entry.host),
+        }
+    }
+
+    place(&candidates, needs, repo)
 }
