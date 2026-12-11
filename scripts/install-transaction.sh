@@ -282,8 +282,20 @@ workspan_install_undo_operation() {
   current=$(workspan_install_fingerprint "$target") || return 1
   key=$(workspan_install_owner "$target")
   owner="$ws_install_store/owners/$key"
-  [ -f "$owner" ] && [ ! -L "$owner" ] &&
-    [ "$(cat "$owner")" = "$ws_install_id/$(basename "$operation")" ] || return 1
+  # Ownership may be not yet claimed, or already restored before its journal acknowledgment.
+  if ! { [ -f "$owner" ] && [ ! -L "$owner" ] &&
+    [ "$(cat "$owner")" = "$ws_install_id/$(basename "$operation")" ]; }; then
+    [ "$current" = "$before" ] || return 1
+    if [ -e "$operation/previous-owner" ] || [ -L "$operation/previous-owner" ]; then
+      [ -f "$operation/previous-owner" ] && [ ! -L "$operation/previous-owner" ] &&
+        [ -f "$owner" ] && [ ! -L "$owner" ] &&
+        cmp -s "$operation/previous-owner" "$owner" || return 1
+    else
+      [ ! -e "$owner" ] && [ ! -L "$owner" ] || return 1
+    fi
+    workspan_install_state "$operation/status" undone
+    return
+  fi
   workspan_install_cleanup_staging "$operation" "$target" || return 1
   if [ "$current" != "$before" ]; then
     [ "$current" = "$after" ] || return 1

@@ -138,6 +138,65 @@ for phase in before after; do
   [ "$(cat "$BN_BIN_DIR/workspan")" = 'original executable' ]
   [ "$(stat -c %a "$BN_BIN_DIR/workspan")" = 700 ]
 done
+
+(
+  source "$repo/scripts/install-transaction.sh"
+  atomic_install() { cp "$1" "$2"; chmod 755 "$2"; }
+  ws_install_components=binaries
+  workspan_install_begin > "$tmp/ownership-baseline"
+  workspan_install_publish binary "$tmp/build/local/workspan" "$HOME/ownership-existing"
+  workspan_install_finish
+)
+owner_key=$(printf '%s' "$HOME/ownership-existing" | sha256sum | cut -d ' ' -f1)
+baseline_owner=$(cat "$XDG_STATE_HOME/workspan/installations/owners/$owner_key")
+ownership_interruption() (
+  local boundary="$1" target operation
+  source "$repo/scripts/install-transaction.sh"
+  atomic_install() { cp "$1" "$2"; chmod 755 "$2"; }
+  workspan_install_state() {
+    if [ "$boundary:$2" = undone:undone ]; then return 1; fi
+    printf '%s' "$2" > "$1"
+    [ "$boundary:$2" != prepared:prepared ]
+  }
+  ws_install_components=binaries
+  workspan_install_begin > "$tmp/ownership-receipt"
+  for target in "$HOME/ownership-existing" "$HOME/ownership-absent"; do
+    if [ "$boundary" = prepared ]; then
+      if workspan_install_publish binary "$tmp/build/local/workspan-mcp" "$target"; then
+        echo "expected interruption before ownership claim" >&2; exit 1
+      fi
+    else workspan_install_publish binary "$tmp/build/local/workspan-mcp" "$target"
+    fi
+  done
+  if [ "$boundary" = undone ]; then
+    for operation in "$ws_install_run/operations/"*; do
+      if workspan_install_undo_operation "$operation"; then
+        echo "expected interruption before recording undone" >&2; exit 1
+      fi
+    done
+  fi
+)
+for boundary in prepared undone; do
+  ownership_interruption "$boundary"
+  interrupted=$(sed -n 's/^Installation receipt: //p' "$tmp/ownership-receipt")
+  if [ "$boundary" = prepared ]; then
+    printf 'run.unrelated/00000001' > "$XDG_STATE_HOME/workspan/installations/owners/$owner_key"
+    set +e
+    bash "$repo/install.sh" --undo "$interrupted" > "$tmp/ownership-conflict" 2>&1
+    status=$?
+    set -e
+    [ "$status" = 2 ]
+    [ "$(cat "$XDG_STATE_HOME/workspan/installations/owners/$owner_key")" = run.unrelated/00000001 ]
+    cmp "$tmp/build/local/workspan" "$HOME/ownership-existing"
+    printf '%s' "$baseline_owner" > "$XDG_STATE_HOME/workspan/installations/owners/$owner_key"
+  fi
+  bash "$repo/install.sh" --undo "$interrupted"
+  bash "$repo/install.sh" --undo "$interrupted"
+  cmp "$tmp/build/local/workspan" "$HOME/ownership-existing"
+  [ ! -e "$HOME/ownership-absent" ]
+  [ "$baseline_owner" = "$(cat "$XDG_STATE_HOME/workspan/installations/owners/$owner_key")" ]
+done
+
 interrupted_replacement after
 interrupted=$(sed -n 's/^Installation receipt: //p' "$tmp/replacement")
 operation="$XDG_STATE_HOME/workspan/installations/$interrupted/operations/00000001"
