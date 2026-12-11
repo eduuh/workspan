@@ -491,13 +491,20 @@ pub(crate) fn emit_verify(cfg: &Config, args: VerifyCommandArgs, as_json: bool) 
     }
     let code = outcome_code(&verification);
     let pass = verification.successful();
-    let workspace_stable = verification.workspace.as_ref().map(|binding| binding.stable().is_some());
+    let workspace_stable = verification
+        .workspace
+        .as_ref()
+        .map(|binding| binding.stable().is_some());
     if workspace_stable == Some(false) {
         eprintln!("workspan verify: workspace changed or capture incomplete; this run cannot prove current workspace readiness");
     }
 
     // Keep the run as proof, then record the outcome in the note's Progress pointing at it.
-    let head = if inputs.is_none() { bn_core::proof::head(cfg, &ctx) } else { bn_core::proof::Head::default() };
+    let head = if inputs.is_none() {
+        bn_core::proof::head(cfg, &ctx)
+    } else {
+        bn_core::proof::Head::default()
+    };
     let proof = crate::cmd::proof::record_run_outcome(
         cfg,
         &ctx,

@@ -245,8 +245,13 @@ fn gate_head_with_timeout(
         behind,
         reason: if verification.terminal == bn_core::proof::TerminalOutcome::TimedOut {
             "verification timed out; partial output retained".into()
-        } else if verification.workspace.as_ref().is_some_and(|binding| binding.stable().is_none()) {
-            "workspace changed or capture incomplete; cannot prove current workspace readiness".into()
+        } else if verification
+            .workspace
+            .as_ref()
+            .is_some_and(|binding| binding.stable().is_none())
+        {
+            "workspace changed or capture incomplete; cannot prove current workspace readiness"
+                .into()
         } else {
             String::new()
         },
@@ -319,7 +324,8 @@ pub(crate) fn cmd_gate(
             }
             // Legacy runs retain branch-head semantics; bound runs record the sampled SHA.
             let dirty = if bn_core::proof::fingerprint::inputs(cfg, &ctx.repo).is_none() {
-                git_out(&["-C", &wt_s, "status", "--porcelain"]).is_some_and(|s| !s.trim().is_empty())
+                git_out(&["-C", &wt_s, "status", "--porcelain"])
+                    .is_some_and(|s| !s.trim().is_empty())
             } else {
                 true
             };
