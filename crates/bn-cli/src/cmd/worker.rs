@@ -636,16 +636,20 @@ fn execute_reserved(
     generation: &str,
     command: &[String],
 ) -> Result<i32, String> {
-    let Some((program, args)) = command.split_first() else {
-        return Err("worker execute requires a command".into());
-    };
-    let mut command = std::process::Command::new(program);
-    command.args(args);
-    let previous_foreground = prepare_payload_terminal(&mut command).map_err(|e| e.to_string())?;
     if !reg.claim_launch(attempt_id, generation).map_err(|e| e.to_string())? {
         return Err("launch fenced: reservation is no longer pending".into());
     }
-    let mut child = match command.spawn() {
+    let mut previous_foreground = None;
+    let spawned = (|| {
+        let Some((program, args)) = command.split_first() else {
+            return Err("worker execute requires a command".into());
+        };
+        let mut command = std::process::Command::new(program);
+        command.args(args);
+        previous_foreground = prepare_payload_terminal(&mut command).map_err(|e| e.to_string())?;
+        command.spawn().map_err(|e| e.to_string())
+    })();
+    let mut child = match spawned {
         Ok(child) => child,
         Err(e) => {
             let restored = restore_payload_terminal(previous_foreground);
@@ -656,7 +660,7 @@ fn execute_reserved(
                 cleanup_complete: true,
             }).map_err(|e| e.to_string())?;
             restored.map_err(|e| e.to_string())?;
-            return Err(e.to_string());
+            return Err(e);
         }
     };
     let group = i64::from(child.id());
@@ -920,6 +924,35 @@ mod tests {
         assert_eq!(reg.reservation("next").unwrap().unwrap().phase, registry::ReservationPhase::Released);
         assert!(execute_reserved(&mut reg, "next", &next.generation, &command).is_err());
         assert!(!output.exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn preparation_failure_releases_its_claim_without_releasing_another_owner() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut reg = registry::Registry::open_in_memory().unwrap();
+        reg.admit(&request("unprepared"), &|| Some(8000), &|_, _| false).unwrap();
+        let first = reg.reservation("unprepared").unwrap().unwrap();
+        assert!(execute_reserved(&mut reg, "unprepared", &first.generation, &[]).is_err());
+        assert_eq!(reg.get("unprepared").unwrap().unwrap().state, registry::AttemptState::Failed);
+        assert_eq!(
+            reg.admit(&request("next"), &|| Some(8000), &|_, _| false).unwrap(),
+            registry::AdmissionOutcome::Accepted,
+        );
+        let next = reg.reservation("next").unwrap().unwrap();
+        assert!(execute_reserved(&mut reg, "next", &first.generation, &[]).is_err());
+        assert_eq!(reg.reservation("next").unwrap().unwrap().phase, registry::ReservationPhase::Pending);
+        assert!(reg.claim_launch("next", &next.generation).unwrap());
+        assert!(execute_reserved(&mut reg, "next", &next.generation, &[]).is_err());
+        assert_eq!(reg.reservation("next").unwrap().unwrap().phase, registry::ReservationPhase::Active);
+        let output = temp.path().join("must-not-exist");
+        let command = vec!["sh".into(), "-c".into(), format!("touch '{}'", output.display())];
+        assert!(execute_reserved(&mut reg, "next", &next.generation, &command).is_err());
+        assert!(!output.exists());
+        assert!(matches!(
+            reg.admit(&request("blocked"), &|| Some(8000), &|_, _| false).unwrap(),
+            registry::AdmissionOutcome::RejectedCapacity { .. },
+        ));
     }
 
     #[test]
