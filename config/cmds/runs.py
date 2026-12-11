@@ -463,12 +463,15 @@ def main():
     parser.add_argument("--source", action="append", default=[], metavar="NODE=RUNS_ROOT",
                         help="include an existing offline/mounted record root (timeline only)")
     args = parser.parse_args()
-    if args.source and not args.timeline:
+    if args.source and args.timeline is None:
         parser.error("--source requires --timeline")
-    if args.timeline and (args.status or args.badge or args.logs or args.rerun or args.pick or args.tmux):
+    if args.timeline is not None and (
+        args.status or args.badge or args.logs is not None or args.rerun is not None
+        or args.pick or args.tmux
+    ):
         parser.error("--timeline supports only --json and --source")
     try:
-        if args.timeline:
+        if args.timeline is not None:
             result = read_timeline(args.timeline, args.source)
             if args.json:
                 print(json.dumps(result))
