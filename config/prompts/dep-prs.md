@@ -22,16 +22,17 @@ Your assignment: **{{task}}**
   on that PR, comment what you found, move on. One bad PR must not eat the run.
 
 ## The pass
-1. List the open dependency PRs, oldest first:
-   `gh pr list --state open --author app/dependabot --json number,title,headRefName,createdAt,mergeable,statusCheckRollup`
-   (and again with `app/renovate`).
+1. **Work the supplied checklist.** The dep-prs lane (`config/jobs/dep-prs.sh`) puts one line per
+   open dependency PR in your assignment — number, bump kind (`major`/`minor`/`check-body`), CI
+   state, mergeability, and the action those facts call for. Follow it; do not re-list or
+   re-classify. `check-body` means read the versions table: any first-number change is major.
+   Run by hand with no checklist: `gh pr list --state open --author app/dependabot` (and
+   `app/renovate`) and classify the same way.
 2. **Close superseded ones.** Dependabot opens a new grouped PR without always closing the old
    one ("Bump AWSSDK.S3 and 8 others" twice). When a newer open PR updates the same packages to
    the same or newer versions, close the older one:
    `gh pr close <n> --comment "Superseded by #<newer> (dep-prs)" --delete-branch`.
-3. For each remaining PR, classify it from the title and the versions table in its body:
-   *patch/minor* (including a group named minor-and-patch) or *major* (any package's first
-   version number changes).
+3. Act on each line's action, as below.
 4. **Green and patch/minor:** `gh pr merge <n> --squash --delete-branch`. If the branch is behind
    or conflicts, comment `@dependabot rebase` (Renovate: tick its rebase box) and come back to it
    at the end of the pass.

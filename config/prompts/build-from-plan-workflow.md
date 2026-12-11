@@ -12,10 +12,11 @@ The approved plan is the contract: execute it, do not silently replace it.
 1. **Load.** Run `workspan plan status` and read the active file at `active_abs`;
    `workspan plan path` also prints its location. Read the assigned task's context for blockers.
    If there is no plan, stop and recommend `plan`, unless this seed explicitly owns creating one.
-2. **Implement the next step.** Take the first unchecked step. Match nearby code and touch only
+2. **Implement the next step.** `workspan plan next` prints it (`n/total text`, or `done`). Match nearby code and touch only
    what it or an acceptance criterion requires. For mechanical changes, find all affected sites
    first and batch the coherent edits.
-3. **Update actual progress.** Check a step off only when it is complete. Put newly discovered
+3. **Update actual progress.** `workspan plan check <n>` ticks a step; run it only when the step is
+   complete. Put newly discovered
    actionable blockers and scope decisions in the existing task context. Ask on a genuine fork;
    do not expand the approved plan silently.
 4. **Handle failures.** A reproducible product failure belongs to `debug`. Missing build

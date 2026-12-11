@@ -24,6 +24,15 @@ bn_mesh_self() {
   printf '%s' "$_n" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-'
 }
 
+# bn_mesh_tailnet_ok <node> -- this machine's last tailnet sync (workspan machine tailnet) reached the
+# node: by its mesh name, or by the host its join targets (user@host[:port]), as a tailnet name or a
+# MagicDNS name.
+bn_mesh_tailnet_ok() {
+  _t=$(bn_mesh_get "$1" target); _h=${_t#*@}; _h=${_h%%:*}
+  awk -v n="$1" -v h="${_h:-$1}" '$2 == "ok" && ($1 == n || $1 == h || $4 == h || index($4, h ".") == 1) { f = 1 }
+    END { exit !f }' "$HOME/.cache/bn/tailnet.status" 2>/dev/null
+}
+
 # bn_mesh_valid_name <name> -- letters, digits and dashes, 1-32 of them, starting with one of the
 # first two. The name goes into ssh config, tmux window names and remote commands unquoted.
 bn_mesh_valid_name() {

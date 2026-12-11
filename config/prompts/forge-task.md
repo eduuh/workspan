@@ -126,21 +126,20 @@ Setting `provider = "file"` goes back to `tasks.txt`, untouched by Forge mode.
 
 ### Troubleshooting
 
-- **Never claimed.** Check in order: `workspan forge status` lists the goal with a repo and an Agents
-  member; the task is assigned to Agents and not started (a start date blocks claiming); the repo is
-  cloned here (`workspan wt clone <url>`, the clone may have a different local name, which is fine); the
-  machine's `[machine] repos` allows it; someone ran `workspan forge sweep` on this machine; this machine
-  does not already hold `--max` claims without a PR (`workspan forge status` counts them). The sweep does
-  its work at most once a minute (`<state_dir>/forge-sweep.json`); `workspan forge sweep --json` shows
-  what each step did.
+- **Never claimed.** `workspan forge doctor <id> [--max N]` runs the sweep's own claim checks one
+  by one (open, assigned to an agent, not started, has a repo, cloned here, allowed by `[machine]
+  repos`, a free lane under `--max`) and names each failure. If they all pass, someone has to run
+  `workspan forge sweep` on this machine; it does its work at most once a minute
+  (`<state_dir>/forge-sweep.json`), and `workspan forge sweep --json` shows what each step did.
 - **Claimed but not moving.** `workspan forge sweep --json` says whether the claim started and, if not,
   why. A claim that did not start is not retried, because it is no longer unstarted: start it with
   `workspan dispatch --repo <repo> --task <id> "<title>"`. Use `workspan task enhance <id> --dry-run`
   to inspect its SMART-gate context without launching an agent.
 - **No comments.** Look for `could not leave a note` in the output of the command that moved the
   task. A rejected key names `workspan forge login`.
-- **Not completing after merge.** `pr:` must be a full PR URL, `gh auth status` must pass on the
-  machine, and the task's `claimer:` must be this machine (or empty). Wait out the ten-minute poll.
+- **Not completing after merge.** `workspan forge doctor <id>` checks that `pr:` is a full URL and
+  the `claimer:` is this machine (or empty). `gh auth status` must also pass here. Wait out the
+  ten-minute poll.
 - **Id jumps.** workspan never reuses a task id; the highest one per endpoint is kept in
   `<state_dir>/forge-ids.json`, refreshed from a year of Forge history when it is a week old.
 

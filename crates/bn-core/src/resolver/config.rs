@@ -223,7 +223,7 @@ pub struct Config {
     /// use the built-in stage-specific defaults.
     pub pipeline: PipelineConfig,
     /// `[forge_agent]`: the Forge task loop's limits. Defaults when absent.
-    pub forge_agent: crate::forge_agent::ForgeAgentConfig,
+    pub forge_agent: crate::forge_app::agent::ForgeAgentConfig,
     /// `[nodes.<node_id>]` (#729): the declarative multi-node worker registry — each node's
     /// [`crate::backlog::ExecutionTarget`], capability labels, and RAM budget, resolved to
     /// [`crate::hosts::NodeRecord`]s (sorted by `node_id` for deterministic first-fit placement).
@@ -269,6 +269,8 @@ pub struct Config {
     pub proof_done_requires: String,
     /// `[proof].capture`: keep `workspan verify` / `workspan gate` runs as proof. Default true.
     pub proof_capture: bool,
+    /// `[blog]`: the blog repo whose posts document your repos. See [`crate::blog`].
+    pub blog: crate::blog::BlogConfig,
     /// `[harness].default`: the preferred harness every launcher uses when no `--agent`/`--harness`
     /// is requested — `claude` | `copilot` (aliases normalized at use). `None` ⇒ `copilot`, the
     /// guaranteed fallback. A configured harness that's org-disabled on this machine
@@ -348,7 +350,7 @@ impl Default for Config {
             hosts: HashMap::new(),
             repos: HashMap::new(),
             pipeline: PipelineConfig::default(),
-            forge_agent: crate::forge_agent::ForgeAgentConfig::default(),
+            forge_agent: crate::forge_app::agent::ForgeAgentConfig::default(),
             nodes: Vec::new(),
             coarse_sizes: crate::calib::CoarseSizes::default(),
             pool_scheduled: Vec::new(),
@@ -363,6 +365,7 @@ impl Default for Config {
             proof_freshness: "exact".into(),
             proof_done_requires: "warn".into(),
             proof_capture: true,
+            blog: crate::blog::BlogConfig::default(),
             default_harness: None,
             orchestrate_stuck_idle_secs: crate::agent::DEFAULT_STUCK_LANE_IDLE_SECS,
             orchestrate_keep_warm: false,
@@ -528,6 +531,8 @@ impl Config {
             .filter(|n| *n > 0)
             .unwrap_or(crate::review_gate::DEFAULT_REQUIRED_REVIEWS);
         let proof = file.map(|f| f.proof()).unwrap_or_default();
+        let blog = file.map(|f| f.blog()).unwrap_or_default();
+        let blog = crate::blog::BlogConfig::with(blog.repo, blog.branch, blog.posts_dir, blog.url);
 
         // `[staff].home` (#270): trimmed, empty → None so a blank value never gates the staff off.
         let staff_home = file
@@ -609,6 +614,7 @@ impl Config {
             proof_freshness: proof.freshness.unwrap_or_else(|| "exact".into()),
             proof_done_requires: proof.done_requires.unwrap_or_else(|| "warn".into()),
             proof_capture: proof.capture.unwrap_or(true),
+            blog,
             default_harness,
             orchestrate_stuck_idle_secs,
             orchestrate_keep_warm,

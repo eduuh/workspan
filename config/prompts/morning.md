@@ -39,32 +39,18 @@ Omitting dry-run is not approval for edits, commits, pushes, PR comments, or que
 When in doubt, leave the item for the user.
 
 1. **Load the queue.** Run `workspan next --json` in the shell. Each action is
-   `{kind, title, detail, link?, priority, age, attn_id?}`, ranked most-pressing first. `kind` is one of
+   `{kind, class, title, detail, link?, priority, age, attn_id?}`, ranked most-pressing first. `kind` is one of
    `wip`, `cron`, `attn`, `review`, `pr`, `goal`, `blocked`, `meeting`, `email`, `mention`.
    Read it; don't re-fetch anything over the network — the queue is already the distilled,
    offline signal.
 
-2. **Classify each item — mechanical candidate vs. judgment.** Go by `kind`:
+2. **Classify each item from its `class` field.** `mechanical` (a stale PR of yours, or an attn
+   item worded as a pure chore — rebase, reformat, re-run, nudge) is a **mechanical candidate**:
+   it still needs explicit approval, and is never authorization to act by itself. `judgment` is
+   everything else, including any attn wording that is ambiguous. Read the items too: if a
+   `mechanical` one plainly needs a decision, treat it as judgment. Never upgrade a `judgment`.
 
-   | kind | class | why |
-   |------|-------|-----|
-   | `pr` (your stale in-flight PR) | **mechanical candidate** — *explicit approval required* | update the branch following repo history rules, format/lint, push, or nudge a reviewer only within the approved maintenance scope. |
-   | `review` (a PR awaiting *your* review) | **judgment** | reviewing is the judgment; you can only fetch context, never approve. |
-   | `cron` (a failing scheduled job) | **judgment** | a failure is a symptom — diagnosing it is the work. A one-time rerun of a known-flaky job requires explicit approval. |
-   | `attn` | **split by content** — see step 3 | a flagged item may be a chore ("rebase #N") or a decision. |
-   | `goal` (today's open daily goal) | **judgment** | the user's plan; never silently complete it. |
-   | `blocked` (a note with open blockers) | **judgment** | unblocking needs the missing thing, which is by definition not yours to supply. |
-   | `wip` (the focus guard) | **judgment** | a forward-looking nudge to *land* work, not a task to execute. |
-   | `meeting` / `email` / `mention` | **judgment** | showing up, replying, and responding to being named are the user's; you can only surface them. |
-   | any other kind | **judgment** | an unrecognized kind is by definition not safely mechanical. |
-
-3. **Refine the `attn` items by reading the title.** An attn `title`/`detail` that is a pure
-   mechanical chore — "rebase eduuh/workspan#N", "reformat X", "re-run Y", "nudge reviewer on #N" —
-   is a **mechanical candidate**, not authorization to act. Anything that asks a question, names a
-   tradeoff, or says "decide/choose/review/investigate" is **judgment**. If the wording is ambiguous,
-   classify it **judgment**.
-
-4. **Execute only approved mechanical actions** (skip in dry-run or without approval).
+3. **Execute only approved mechanical actions** (skip in dry-run or without approval).
    Follow the repository's history and merge-gate rules. Never rewrite published history or
    force-push implicitly. For each approved action, via the harness:
    - **Update a stale PR**: check out its branch, fetch, and use the repo-approved update method.
@@ -82,7 +68,7 @@ When in doubt, leave the item for the user.
    its mechanical action genuinely completed; never ack a judgment item. (Other kinds carry no
    `attn_id` — they clear themselves from the queue when their underlying condition resolves.)
 
-5. **Report.** Lead with a one-line tally: *N items — X approved actions completed, Y left for you*
+4. **Report.** Lead with a one-line tally: *N items — X approved actions completed, Y left for you*
    (without execution: *X mechanical candidates, Y judgment calls; no changes made*).
    Then two short groups:
    - **Done** (or **Proposed** without execution): one line each — what you did/propose and the result.

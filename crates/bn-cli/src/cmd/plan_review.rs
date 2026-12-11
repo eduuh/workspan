@@ -9,6 +9,8 @@ use serde::Deserialize;
 use std::time::Duration;
 
 mod reviewer;
+mod wait;
+pub(crate) use wait::emit_review_wait;
 use reviewer::{ReviewerKind, ReviewerSpec};
 
 const AGENT_REVIEW_WALL_SECS: u64 = 240;

@@ -143,6 +143,10 @@ pub(crate) enum TaskCmd {
         /// Render the prompt instead of launching an agent.
         #[arg(long)]
         dry_run: bool,
+        /// Only judge the task: print `pass` or each open gap, and exit 0 when it passes, 1 when
+        /// it does not. No agent, no writes.
+        #[arg(long, requires = "id", conflicts_with_all = ["due", "dry_run"])]
+        check: bool,
     },
     /// Decide what is genuinely doable today: rank every open task deterministically, then let an
     /// agent reorder the shortlist and stamp `day:`. Writes its reasoning to the day's triage note.
@@ -157,6 +161,11 @@ pub(crate) enum TaskCmd {
         /// Print the rendered prompt instead of launching an agent.
         #[arg(long)]
         dry_run: bool,
+        /// Record decisions instead of running the agent: `<id>:in:<A|B|C>:<why>` stamps day and
+        /// priority, `<id>:out:<why>` only notes it. Every decision lands in the triage note; an id
+        /// off today's shortlist is refused.
+        #[arg(long, num_args = 1.., value_name = "DECISION")]
+        apply: Vec<String>,
     },
     /// Absorb a legacy repo-local `TODO.txt` into the global store: workspan task import <path>.
     /// Idempotent — re-running imports only what's new. Ids are reminted globally, and `repo:` is

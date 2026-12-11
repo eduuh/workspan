@@ -119,10 +119,8 @@ pub(crate) fn run(cfg: &bn_core::resolver::Config, host: &str) -> ! {
         .unwrap_or_else(|| cfg.worktree_dir.to_string_lossy().into_owned());
     let window = bn_core::orchestrate::tmux_window_name(&ctx.branch);
     let script = remote_script(&root, &ctx.repo, &ctx.branch, &window);
-    let out = Command::new("ssh")
-        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"])
-        .args(crate::cmd::agent::SSH_SHARED_CONNECTION)
-        .args([host, &format!("sh -c {}", crate::wt::shq(&script))])
+    let out = crate::cmd::agent::shared_ssh(host, 15)
+        .arg(format!("sh -c {}", crate::wt::shq(&script)))
         .stdin(Stdio::null())
         .output();
     let (code, stdout) = match out {

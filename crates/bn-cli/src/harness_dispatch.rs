@@ -77,6 +77,17 @@ pub(crate) fn harness_command(
     Ok(c)
 }
 
+/// Name the program in a spawn error. A bare "No such file or directory" from a cron run doesn't
+/// say which harness was missing — usually a version-manager shim mid-upgrade (t89).
+fn spawn_failure(cmd: &std::process::Command, e: &std::io::Error) -> String {
+    let program = cmd.get_program().to_string_lossy();
+    if e.kind() == std::io::ErrorKind::NotFound {
+        format!("spawn failed: `{program}` not found on the job PATH ({e})")
+    } else {
+        format!("spawn failed: `{program}`: {e}")
+    }
+}
+
 pub(crate) fn dispatch_capture(
     mut cmd: std::process::Command,
     wall: Option<std::time::Duration>,
@@ -90,7 +101,7 @@ pub(crate) fn dispatch_capture(
         .env("PATH", crate::cmd::cron::job_path());
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return (false, String::new(), format!("spawn failed: {e}")),
+        Err(e) => return (false, String::new(), spawn_failure(&cmd, &e)),
     };
     let mut out = child.stdout.take().expect("piped stdout");
     let mut err = child.stderr.take().expect("piped stderr");

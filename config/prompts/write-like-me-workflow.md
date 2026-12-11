@@ -117,7 +117,7 @@ no frontmatter, no MDX components, and usually no caveat section. Shorter, same 
 ## Step 5: run the mechanical check
 
 ```bash
-~/.bn/config/repo/config/scripts/voice-check.sh <draft-file>
+~/.config/bn/repo/config/scripts/voice-check.sh <draft-file>
 ```
 
 Run the checker only on the requested artifact, never on agent output. Every **FAIL** must be

@@ -4,6 +4,11 @@ set -euo pipefail
 : "${REPO:?REPO is required}"
 : "${ARTIFACT_AGE_DAYS:?ARTIFACT_AGE_DAYS is required}"
 : "${CACHE_AGE_DAYS:?CACHE_AGE_DAYS is required}"
+# Validated before arithmetic: bash evaluates a variable's text inside $(( )), so a
+# workflow_dispatch input like a[$(cmd)] would run a command on the runner.
+for v in "$ARTIFACT_AGE_DAYS" "$CACHE_AGE_DAYS"; do
+  [[ $v =~ ^[0-9]+$ ]] || { echo "age days must be a whole number, got: $v" >&2; exit 1; }
+done
 
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT

@@ -88,3 +88,42 @@ fn split_jsonc_header(text: &str) -> (String, String) {
     let body = lines[body_start..].join("\n");
     (header, body)
 }
+
+/// Apply harness folder trust for `path` (claude | copilot | both).
+/// Returns which harnesses were trusted; a missing config is not fatal.
+pub fn apply_folder_trust(path: &str, harness: &str) -> Vec<&'static str> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let want = |h: &str| harness == "both" || harness == h;
+    let mut trusted: Vec<&'static str> = Vec::new();
+    if want("claude") {
+        let p = format!("{home}/.claude.json");
+        let cur = std::fs::read_to_string(&p).unwrap_or_default();
+        match claude_trust(&cur, path) {
+            Ok(new) => {
+                if new != cur {
+                    if let Err(e) = std::fs::write(&p, new) {
+                        eprintln!("workspan trust-folder: writing {p}: {e}");
+                    }
+                }
+                trusted.push("claude");
+            }
+            Err(e) => eprintln!("workspan trust-folder: {e}"),
+        }
+    }
+    if want("copilot") {
+        let p = format!("{home}/.copilot/config.json");
+        let cur = std::fs::read_to_string(&p).unwrap_or_default();
+        match copilot_trust(&cur, path) {
+            Ok((new, changed)) => {
+                if changed {
+                    if let Err(e) = std::fs::write(&p, new) {
+                        eprintln!("workspan trust-folder: writing {p}: {e}");
+                    }
+                }
+                trusted.push("copilot");
+            }
+            Err(e) => eprintln!("workspan trust-folder: {e}"),
+        }
+    }
+    trusted
+}

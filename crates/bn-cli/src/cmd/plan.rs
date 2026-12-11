@@ -36,6 +36,9 @@ pub(crate) fn emit_plan(cfg: &Config, action: Option<PlanCmd>, as_json: bool) {
         PlanCmd::View { host, port } => {
             crate::cmd::plan_view::run(cfg, &ctx, host.as_deref(), port)
         }
+        cmd @ (PlanCmd::Next | PlanCmd::Check { .. }) => {
+            return emit_steps(cfg, &ctx, Some(cmd), as_json)
+        }
         PlanCmd::Status => bn_core::plan::status(cfg, &ctx).map(|status| serde_json::json!(status)),
         PlanCmd::Promote { draft } => {
             let draft = if draft.contains('/') || draft.ends_with(".md") {
@@ -66,5 +69,39 @@ pub(crate) fn emit_plan(cfg: &Config, action: Option<PlanCmd>, as_json: bool) {
             }
         }
         Err(error) => fail_json(as_json, "plan", "plan-error", &error.to_string()),
+    }
+}
+
+/// `plan next` / `plan check <n>` over the active plan's `## Steps` checklist.
+fn emit_steps(cfg: &Config, ctx: &Resolved, action: Option<PlanCmd>, as_json: bool) {
+    let path = cfg.active_plan_file(ctx);
+    let body = match std::fs::read_to_string(&path) {
+        Ok(b) => b,
+        Err(e) => fail_json(as_json, "plan", "plan-error", &format!("{}: {e}", path.display())),
+    };
+    if let Some(PlanCmd::Check { n }) = action {
+        let Some(updated) = bn_core::plan_steps::check(&body, n) else {
+            fail_json(as_json, "plan", "no-step", &format!("no step {n} under ## Steps"));
+        };
+        if let Err(e) = bn_core::fs::write_atomic(&path, updated.as_bytes()) {
+            fail_json(as_json, "plan", "plan-error", &e.to_string());
+        }
+        return emit_next(&updated, as_json);
+    }
+    emit_next(&body, as_json);
+}
+
+fn emit_next(body: &str, as_json: bool) {
+    let steps = bn_core::plan_steps::steps(body);
+    let total = steps.len();
+    let next = steps.into_iter().find(|s| !s.done);
+    if as_json {
+        let data = serde_json::json!({ "next": next, "total": total, "done": next.is_none() });
+        println!("{}", Envelope::success("plan", data).to_json());
+    } else {
+        match next {
+            Some(s) => println!("{}/{total} {}", s.n, s.text),
+            None => println!("done ({total} steps)"),
+        }
     }
 }

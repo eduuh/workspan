@@ -6,7 +6,13 @@ pub(super) fn route(cfg: &Config, action: CmdShellUi, json: bool) {
         CmdShellUi::TmuxStatus { path } => emit_tmux_status(cfg, path),
         CmdShellUi::TmuxPrune { force } => emit_tmux_prune(cfg, force, json),
         CmdShellUi::TmuxSnapshotFilter { path } => emit_snapshot_filter(cfg, &path),
-        CmdShellUi::TmuxGit { path, refresh } => emit_tmux_git(path, refresh),
+        CmdShellUi::TmuxGit { path, refresh } => {
+            let reexec = tmux_tools::git_seg::Reexec {
+                exe_stem: "workspan",
+                subcommand: &["tmux-git"],
+            };
+            tmux_tools::git_seg::emit(path, refresh, &reexec);
+        }
         CmdShellUi::TmuxAttnCount => emit_tmux_attn_count(),
         CmdShellUi::TmuxDoneBadge {
             window,
@@ -15,6 +21,26 @@ pub(super) fn route(cfg: &Config, action: CmdShellUi, json: bool) {
             command,
         } => crate::cmd::tmux_done::emit(&window, status.as_deref(), exited, command),
         CmdShellUi::TmuxCockpit => emit_tmux_cockpit(cfg),
+        CmdShellUi::TmuxRow { refresh_mesh } => {
+            if refresh_mesh {
+                crate::cmd::tmux_row::refresh_mesh()
+            } else {
+                crate::cmd::tmux_row::emit_tmux_row(cfg)
+            }
+        }
+        CmdShellUi::TmuxFocus {
+            action,
+            mins,
+            until,
+        } => crate::cmd::tmux_focus::emit_tmux_focus(&action, mins, until),
+        CmdShellUi::TmuxPr { path, refresh } => {
+            if refresh {
+                crate::cmd::tmux_pr::refresh_tmux_pr(&path)
+            } else {
+                crate::cmd::tmux_pr::emit_tmux_pr(&path)
+            }
+        }
+        CmdShellUi::TmuxPeek { window, key } => crate::cmd::tmux_peek::emit_tmux_peek(window, key),
         CmdShellUi::TmuxHelp => emit_tmux_help(),
         CmdShellUi::TmuxKeys { since } => crate::cmd::tmux_keys::emit_tmux_keys(since),
         CmdShellUi::Glyphs => emit_glyphs(),

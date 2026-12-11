@@ -37,227 +37,81 @@ stalls waiting for a password it never needed.
 
 ## Long-running jobs — the whole workflow
 
-A build, a clone, an install, a dev server. Minutes to hours. **You do not sit and
-wait for these in the foreground.** Start it beside you, say where it is, keep working, and
-await its completion signal in the background.
-
-```
- 1. adjacent pane ──▶ 2. tell the user ──▶ 3. keep working
-                                                │
-                    6. report ◀── 5. read it ◀── 4. wait on REAL state
-```
-
-**1. A pane next to yours, in your own window.** The user triggered the job from a
-conversation with you, so the job belongs beside that conversation — not in a window
-they have to go find. Anchor on **`$TMUX_PANE`**, never on a bare `display-message`:
+A build, a clone, an install, a test suite. Minutes to hours. **You do not sit and wait for these
+in the foreground.** Start it beside you, say where it is, keep working, and await its completion
+in the background. One script does the mechanics:
 
 ```bash
-job=$(tmux split-window -d -t "$TMUX_PANE" -h -P -F '#{pane_id}' \
-        -c ~/projects/worktree/bn/main \
-        'workspan build build-to-local; echo "--- exited $? ---"')
+B=~/.config/bn/repo/config/workflow/bin/tmux-bang.sh
+$B --no-confirm --wait --cwd <dir> 'workspan cmd run -- cargo test'
 ```
 
-* `-t "$TMUX_PANE"` splits *your* pane, so the job lands in the window the user is
-  already talking to you in.
-* `-d` creates it without moving focus. A cron-like job must never steal the cursor.
-* `-P -F '#{pane_id}'` hands back `%88` — a **stable id**. Pane *indexes* renumber when
-  a neighbour closes, so an index you stored five minutes ago may now name a different
-  pane.
-* `-c` sets the cwd, so the command does not have to `cd` and you can read the pane and
-  know where it ran.
-* Let the pane close when the command exits. Do not append `exec zsh` or another shell to keep it
-  open. If output must be inspected afterwards, tee it to the scratchpad and save the exit status
-  there before the pane closes. Read those files instead of pane scrollback.
+Run that with the harness's background execution and wait once on it. It splits **your** pane
+(`$TMUX_PANE`, never the session's active pane) without stealing focus, retries if tmux refuses the
+split, logs the output under `script(1)`, signals a tmux channel when the command ends, and with
+`--wait` prints the log tail and exits with the command's code. It prints `pane=`, `log=`, `exit=`,
+`channel=` first. The pane closes when the command ends, pass or fail: read the log, not the pane.
+`--window NAME` opens a named window instead.
 
-Use a separate named window (`tmux new-window -d -t "<session>:" -n <name>`) only when
-the job genuinely outlives the conversation — a dev server you will still be using
-tomorrow — or when your own window is already split and a third pane would leave
-everything unreadably narrow. Say which you chose.
+What is still yours:
 
-**2. Say where it is, in one line** — "building in the pane beside this one, ~4 min" —
-and move on. Do not narrate progress you have not checked.
+- **Pane or window.** A pane beside you by default. A window only when the job outlives the
+  conversation (a dev server you will use tomorrow) or a third pane would be unreadably narrow.
+  Say which you chose.
+- **Say where it is, in one line** — "building in the pane beside this one, ~4 min" — and move on.
+  Do not narrate progress you have not checked.
+- **Wrap long batch jobs in `workspan cmd run -- <command...>`** (`-- --label "<stage>" --` to name
+  the stage). It adds a heartbeat every 60s and warns after 180s without output; a warning means
+  progress is unknown, not that it hung. Leave editors and TUIs unwrapped.
+- **Keep working** on anything that does not depend on the job.
+- **Read the outcome and report it**, failures included: `grep -E '^(error|test result)'` the log
+  rather than paging it. Do not scrape pane scrollback.
+- **workspan itself:** build and test the worktree-local binary to try a change. `workspan build
+  build-to-local` replaces the live installation; run it only with explicit approval.
 
-For long batch jobs, run `workspan cmd run -- <command...>` in that pane. It streams output,
-saves a private log, emits a heartbeat every 60 seconds, and warns after 180 seconds without
-output. Use `workspan cmd run -- --label "<stage>" -- <command...>` to name the stage.
-An inactivity warning means progress is unknown, not that the command has hung.
-Leave interactive editors and TUIs unwrapped.
+A persistent service is different: the script's completion signal fires only when it exits. Check
+readiness with a concrete probe (its port, a health endpoint) and keep its supported stop handle or
+recorded PID.
 
-**3. Keep working.** Anything not depending on that job continues now. Do not stall
-the conversation on it.
+## Commands that need the user
 
-**4. Wait on the job's completion signal, in the background.** Do not poll from the agent.
-Have the job signal completion even when it fails, and retain its exit status:
+Anything you would otherwise hand back as `! <command>` (sudo, a login, a confirmation) runs in the
+same script without `--no-confirm`:
 
 ```bash
-done="build-$$"
-status_file=<scratchpad>/build.exit
-job=$(tmux split-window -d -t "$TMUX_PANE" -h -P -F '#{pane_id}' -c <dir> \
-  "workspan cmd run -- cargo build; code=\$?; printf '%s\n' \"\$code\" > '$status_file'; tmux wait-for -S '$done'; exit \$code")
-tmux wait-for "$done"
+~/.config/bn/repo/config/workflow/bin/tmux-bang.sh --wait 'sudo pacman -S --needed foo'
 ```
 
-Run the wait with the harness's background tool and read the wrapper's saved log and exit result
-after completion. The job emits its own heartbeats while the agent works elsewhere.
+It shows the command and runs it only after the user answers `y` (a refusal exits 125; never send
+that answer yourself), and on failure holds the pane until they press Enter. Tell the user which
+pane is waiting on them. Inside it, a plain `sudo` runs as `sudo -A` with `bn-askpass`, which reads
+the password from 1Password (`op read`, one system-auth approval per pane, valid 10 minutes idle and
+12 hours at most), falling back to a hidden tty prompt. The item is
+`op://Private/sudo-<hostname>/password` unless `~/.config/bn/sudo-op-ref` or `$BN_SUDO_OP_REF`
+names another. Without tmux the script exits 2: hand the command back as `! <command>`.
 
-**Keeping a shell open defeats automatic pane cleanup.** Do not append `exec zsh` after a
-one-shot command. For commands sent into an existing interactive shell, save the exit status and
-then run `exit`; treat pane disappearance as completion and inspect saved logs/status files.
+Never collect passwords yourself, run `op read` on a secret, bypass a denied request with another
+elevation mechanism, or retry a timed-out prompt unchanged.
 
-For a persistent service, check readiness with a concrete probe such as its port or health endpoint;
-then retain its supported stop handle or recorded PID. A readiness probe or a growing artifact is
-not proof that a one-shot job finished: use its completion signal, saved exit status, and log.
+## Ways this goes wrong
 
-**5. Read the saved outcome**, then report what it says — including failure. The pane closes when
-the command exits, so inspect its log and recorded exit status rather than pane scrollback.
+Each of these produced a confident, wrong status report. The script avoids the first three; they
+matter when you drive tmux by hand (other agents, below):
 
-## Builds and test runs — capture the outcome, do not scrape for it
-
-A long build or test suite is the job you will run most in a pane, and it is the one you most want
-to *quote* afterwards: the failing test name, the compiler error, the pass count. The pane is for
-the user to watch; a log is what you read. Get both at once:
-
-```bash
-log=<scratchpad>/build.log
-status_file=<scratchpad>/build.exit
-job=$(tmux split-window -d -t "$TMUX_PANE" -h -P -F '#{pane_id}' -c <dir> \
-  "set -o pipefail; cargo build --release 2>&1 | tee $log; printf '%s\n' \"\$?\" > $status_file")
-```
-
-* **`tee` to the scratchpad**, never `| tail`: the pane still streams, and afterwards you read the
-  log with `grep -E '^(error|test result)'` instead of paging through a capture.
-* **The build's exit code, not `tee`'s.** Run the pipeline under `set -o pipefail`, save `$?` to
-  the status file, and exit the shell. Read the log and status file after the pane closes.
-* **Long builds belong in the pane; quick checks stay in the session.** A release build under
-  load can take ten minutes. Background execution alone is not a substitute for a visible pane
-  when the job is long-running.
-* **workspan itself:** build and test the worktree-local binary to try a change. `workspan build build-to-local`
-  uses a shared cache and replaces the live installation; run it only with explicit installation
-  approval and coordination with affected owners.
-
-## Six ways this goes wrong
-
-Each of these produced a confident, wrong status report:
-
-- **Assuming the pane you created is the pane you got.** `new-window` and
-  `split-window` can *fail* — most often on a transient index collision, because
-  several agents share one tmux session and another one claimed the index between
-  tmux picking it and taking it. The `-P` output is then **empty**, and the next
-  bare call answers about somebody else's pane:
-
-  ```bash
-  win=$(tmux new-window -d -t workspan -n build -P -F '#{window_id}')   # -> "" on failure
-  pid=$(tmux list-panes -t "$win" -F '#{pane_pid}')               # -t "" -> the ACTIVE window's pid
-  ```
-
-  That reads as success and then waits on an unrelated process. **Check the id came
-  back before using it**, and retry rather than pressing on:
-
-  ```bash
-  [ -n "$win" ] || { echo "tmux refused the window; retrying"; win=$(tmux new-window -d -t workspan: -n build -P -F '#{window_id}'); }
-  ```
-- **Anchoring on the session instead of your own pane.** `tmux display-message -p '#S'`
-  with no `-t` answers for the session's **active** pane — which, for an agent running
-  in a background window, is somebody else's. Measured: `$TMUX_PANE` was `%57` in
-  window 4 while bare `display-message` reported window 3. Every target built from that
-  points at the wrong window. **Anchor on `$TMUX_PANE`.**
-- **Matching command text.** `pgrep -f "clone --depth 1000"` and
-  `capture-pane | grep "fast exited"` both match **your own command line** — the pgrep
-  pattern, and the echoed `echo "--- fast exited ---"` before it ever runs. Result: "it
-  is still running" when it finished, and "it finished" when it had not started.
-  **Match on a PID, a port, or a file. Not on text you also typed.**
-- **Stale scrollback from the PREVIOUS run.** The same trap with a delay fuse:
-  `capture-pane | grep "--- done ---"` for run #2 matches run #1's marker still
-  sitting in the pane history. The wait returns instantly and you report a result the
-  new run has not produced. Give each run its own completion signal and saved outcome, and
-  use the harness's background wait rather than polling scrollback or process state.
-- **Piping through `tail` or `less`.** `cmd | tail -40` buffers until exit — and a dev
-  server never exits, so the window stays blank and the job looks hung. Never pipe a
-  long job's output.
-- **Chaining sleeps.** Do not repeatedly sleep and check from the agent. Use the harness's
-  supported background-execution mechanism and completion handle; do not assume a tool or
-  option name.
-- **Killing only the parent.** `kill` on a build's top process leaves grandchildren
-  running, and the orphan blocks the next attempt. Record the owned job's PID/process tree
-  at launch. Stop it through the harness's supported process-tree stop handle or specific
-  recorded PIDs, then verify those processes exited. Never use name/pattern-based killing.
-
-## How
-
-**1. Create a task-owned pane beside you.** Your own pane is `$TMUX_PANE` — use it, and let tmux resolve the
-window from it. Do **not** ask `display-message` without a `-t`: that answers for the session's
-active pane, which is usually not yours.
-
-```bash
-here=$TMUX_PANE
-pane=$(tmux split-window -d -t "$here" -h -P -F '#{pane_id}')
-[ -n "$pane" ] || { echo "tmux refused the split"; exit 1; }
-```
-
-Keep the `%id`, not the index: indexes renumber as panes come and go. Reuse an existing pane
-only when this task created it or its owner explicitly approved reuse. An idle prompt does not
-establish ownership.
-
-**2. Check it's idle before sending.** Never type into a pane that is mid-command or waiting on a
-prompt — you will answer someone else's question.
-
-```bash
-tmux capture-pane -p -t "$pane" -S -3
-```
-
-A shell prompt on the last line means idle, not authorized for reuse. A running command, a `Username:`/`Password:` prompt, or
-a pager means busy: split a fresh pane off your own (`tmux split-window -d -t "$TMUX_PANE"`), or
-open a named window (`tmux new-window -d -t "<session>:" -n <name>` — keep the trailing colon) when
-a third pane would be too narrow to read. Say which you did and why.
-
-**If the command needs privilege, follow the current harness's secure prompting mechanism.**
-When secure askpass is available, run authorized commands with `sudo -A` through that harness.
-Otherwise hand the privileged command to the user in an interactive terminal. Never collect
-passwords yourself, bypass a denied request with another elevation mechanism, or retry a timed-out
-prompt unchanged.
-
-**3. Send the command, saving its exit status.** `send-keys` gives you the transcript, not the
-status, so write it to a file:
-
-```bash
-tmux send-keys -t "$pane" '<command>; printf "%s\n" "$?" > <status-file>' Enter
-```
-
-Append `; exit` only in a pane you created in step 1. Never in a pane you found: that is the user's
-shell, and `exit` closes it.
-
-Long or hard-to-quote commands: write a script to the scratchpad first, then send its path. Tee
-output to a log if it must be inspected after the pane closes.
-
-**4. Await completion, don't poll.** For every job routed to tmux, follow **Long-running jobs**
-above: wait on its completion signal in the background and read the saved log/status afterwards.
-Read a pane only to diagnose a concrete prompt or unexpected state, not as a progress-polling loop.
-Do not chain sleeps or grep scrollback for a marker you also typed — the echoed command matches it.
-
-Tell the user which pane or window to look at. If the outcome must be read after completion, save
-the full output to a log and the exit status to a file; the pane closes and its scrollback is gone.
-
-**5. Read the exit code** from `<status-file>` once it exists. For a window you open yourself, pass
-the command to `new-window` so it closes on completion:
-
-```bash
-tmux new-window -d -t "<session>:" -n <name> '<command>; printf "%s\n" "$?" > <status-file>'
-```
-
-**6. Clean up panes and windows you opened.** One-shot command panes close automatically when
-their command exits. When an owned job or service is no longer needed, use its documented shutdown
-method (Ctrl-C is appropriate for a foreground command you started), supported harness stop handle,
-or specific PIDs recorded at launch. Await termination without polling and verify it stopped before
-closing its pane; never stop a process by name or pattern. Then close a remaining idle pane or
-window you created:
-
-```bash
-tmux kill-pane -t "$job"
-tmux kill-window -t "$window"
-```
-
-Only run the command matching the resource you created. Do not close a pane to stop a service; that
-can leave child processes running. Never close a window that contains other work.
+- **Using a pane id that never came back.** `split-window`/`new-window` can fail on an index race
+  between agents; `-P` then prints nothing and the next `-t ""` call answers about somebody else's
+  pane. Check the id is non-empty before using it.
+- **Anchoring on the session instead of your own pane.** Bare `display-message -p '#S'` answers for
+  the session's active pane. Anchor on `$TMUX_PANE`.
+- **Stale markers.** Grepping scrollback for `--- done ---` matches your own echoed command or the
+  previous run's marker. Wait on a channel or an exit file, never on text you typed.
+- **Matching command text.** `pgrep -f "<pattern>"` matches your own command line. Match on a PID, a
+  port, or a file.
+- **Piping through `tail` or `less`.** It buffers until exit; a server never exits, so the pane
+  stays blank. Never pipe a long job's output.
+- **Chaining sleeps.** Use the harness's background wait, not repeated sleep-and-check.
+- **Killing only the parent.** Grandchildren survive and block the next attempt. Stop an owned job
+  through its stop handle or recorded PIDs and verify they exited; never kill by name or pattern.
 
 ## Beyond one pane: locks, queries, other agents
 

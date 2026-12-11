@@ -15,7 +15,8 @@
 
 pub mod slot;
 pub use slot::{
-    pick_for, slot_state, BusyReason, Pick, SlotFacts, SlotState, RESERVATION_TTL_SECS,
+    hold_live, pick_for, return_plan, slot_state, BusyReason, Pick, Return, SlotFacts, SlotState,
+    Warmth, RESERVATION_TTL_SECS,
 };
 
 use crate::resolver::Config;
@@ -209,6 +210,22 @@ pub fn lease_abandoned(facts: LeaseFacts, grace_secs: i64) -> bool {
         return false;
     }
     !facts.holder_alive || facts.age_secs > grace_secs
+}
+
+/// How long every tmux client must go without a keypress before you count as away.
+pub const AWAY_SECS: i64 = 15 * 60;
+
+/// Whether warming may run now: only while you are away.
+///
+/// A warm is a fetch plus a full build in every idle slot — on a monorepo, minutes of every core —
+/// so running it on a clock meant it landed mid-edit and slowed the machine you were using. Warming
+/// is the one pool operation nothing waits on: a lease takes a stale-but-built slot over a cold
+/// one ([`slot::pick_for`]), so deferring a warm costs freshness, never a cold start.
+///
+/// `last_input` is the newest `#{client_activity}` across attached tmux clients; `None` (nobody
+/// attached) is away.
+pub fn warm_allowed(last_input: Option<i64>, now: i64) -> bool {
+    last_input.is_none_or(|t| now - t >= AWAY_SECS)
 }
 
 /// Whether a `workspan dispatch` should lease a warm pool slot or cut a cold worktree.
@@ -479,6 +496,16 @@ fn compute_status(cfg: &Config, repo: &str, size: usize) -> PoolStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warming_waits_until_you_have_been_away() {
+        let now = 10_000;
+        assert!(!warm_allowed(Some(now - 60), now));
+        assert!(!warm_allowed(Some(now - AWAY_SECS + 1), now));
+        assert!(warm_allowed(Some(now - AWAY_SECS), now));
+        // No client attached is the plainest kind of away.
+        assert!(warm_allowed(None, now));
+    }
 
     // --- derived_size -----------------------------------------------------
 

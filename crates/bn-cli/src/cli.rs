@@ -15,7 +15,9 @@ mod forge_cmd;
 pub(crate) use forge_cmd::ForgeCmd;
 mod task;
 pub(crate) use task::TaskCmd;
+mod misc_group;
 mod tracking_group;
+pub(crate) use misc_group::CmdMisc;
 pub(crate) use tracking_group::CmdTracking;
 mod pipeline_cmd;
 pub(crate) use pipeline_cmd::{PipelineCmd, PipelineInvestigateCmd};
@@ -25,10 +27,16 @@ pub(crate) use plan_cmd::PlanCmd;
 pub(crate) use ref_cmd::{RefCmd, RefScopeArg};
 mod skills_cmd;
 pub(crate) use skills_cmd::SkillsCmd;
+mod blog_cmd;
+pub(crate) use blog_cmd::BlogCmd;
 mod repos_cmd;
 pub(crate) use repos_cmd::ReposCmd;
 mod critic_cmd;
 pub(crate) use critic_cmd::CriticCmd;
+mod review_cmd;
+pub(crate) use review_cmd::ReviewCmd;
+mod learnings_cmd;
+pub(crate) use learnings_cmd::LearningsCmd;
 mod on_cmd;
 pub(crate) use on_cmd::OnCmd;
 mod control_cmd;
@@ -268,12 +276,16 @@ pub(crate) enum CmdReview {
     Learnings {
         #[command(subcommand)]
         action: Option<LearningsCmd>,
-        /// Rolling window of N days instead of the configured weekly anchor.
-        #[arg(long)]
+        /// Rolling window instead of the configured weekly anchor: days (`28`), or `14d` / `4w`.
+        #[arg(long, value_parser = crate::cmd::learnings::parse_days)]
         since: Option<i64>,
         /// Widen to the entire daily history (overrides the window).
         #[arg(long)]
         all: bool,
+        /// Only themes (a skill, a repo) with at least N entries: the same complaint twice is a
+        /// signal, a one-off gripe is noise.
+        #[arg(long, value_name = "N")]
+        min: Option<usize>,
         /// Only learnings recorded in this repo (basename, e.g. `workspan`).
         #[arg(long)]
         repo: Option<String>,
@@ -489,235 +501,10 @@ pub(crate) use machine_cmd::MachineCmd;
 pub(crate) use shell_ui_cmd::CmdShellUi;
 pub(crate) use staff_group::CmdStaff;
 pub(crate) use worker_cmd::WorkerCmd;
-
-#[derive(Subcommand, Debug)]
-pub(crate) enum CmdGitPr {
-    /// Link/open the PR for the current branch. `workspan pr <url>` records it; bare `workspan pr`
-    /// resolves the stored PR (or `gh pr view`) and opens it (--copy / --show to copy/print).
-    Pr {
-        /// PR URL to record. Omit to read/open the stored (or gh-discovered) PR.
-        url: Option<String>,
-        /// Copy the URL to the clipboard instead of opening it.
-        #[arg(long, short = 'c')]
-        copy: bool,
-        /// Print the URL instead of opening it.
-        #[arg(long, short = 's')]
-        show: bool,
-    },
-    /// Link the work item for the current branch. `workspan link <id>` records it; bare
-    /// `workspan link` prints the stored work-item id.
-    #[command(visible_alias = "wi")]
-    Link {
-        /// Work-item id to record. Omit to read the stored work item.
-        id: Option<String>,
-    },
-
-    /// Append a timestamped progress entry to the governing task's context.
-    LogProgress {
-        #[arg(required = true)]
-        text: Vec<String>,
-    },
-
-    /// Git diff stat vs the branch's base, its task state and open questions, and the commit-count
-    /// ahead. A quick "where am I" — for this branch, or for any other worktree via `--path` /
-    /// `--repo`+`--branch`, which is what makes it usable as a picker preview.
-    #[command(visible_alias = "d")]
-    Diff {
-        /// Describe a different worktree: any directory inside it.
-        #[arg(long, value_name = "DIR", conflicts_with_all = ["repo", "branch"])]
-        path: Option<std::path::PathBuf>,
-        /// Describe another repo's branch by name (with `--branch`). Resolved through the task
-        /// rollup, so a pooled slot reports its real checkout.
-        #[arg(long, requires = "branch")]
-        repo: Option<String>,
-        /// The branch to describe (with `--repo`).
-        #[arg(long, requires = "repo")]
-        branch: Option<String>,
-        /// Base ref to diff against. Default: `origin/HEAD`, else the branch's upstream, else the
-        /// first of origin/main, main, origin/master, master that resolves.
-        #[arg(long)]
-        base: Option<String>,
-        /// Use `<base>...HEAD` — changes on this branch since it diverged — instead of the
-        /// historical `<base>..HEAD`, which reports the base's own newer commits as yours.
-        #[arg(long)]
-        three_dot: bool,
-    },
-    /// Open a URL (or file) in the system browser, cross-platform (WSL → Windows). Prints the
-    /// URL as a fallback when no opener works, so it's safe as a `$BROWSER` command. Replaces the
-    /// `workflow/bin/wf-open` helper.
-    Open { url: String },
-}
-
-#[derive(Subcommand, Debug)]
-pub(crate) enum CmdMisc {
-    /// Print a shell completion script: workspan completion <bash|zsh|fish|elvish|powershell>.
-    /// Source it from your shell rc, e.g. `source <(workspan completion zsh)`.
-    Completion {
-        /// Shell to generate completions for.
-        shell: Shell,
-    },
-    /// Print the shell wrappers that make agent placement enforceable: inside a git repo, `claude`
-    /// and `copilot` route through `workspan agent launch`, which keeps the main worktree agent-free
-    /// (asking what the work is and dispatching into a warm pool slot instead) and refuses a second
-    /// agent in a worktree that already has one. Outside a repo they refuse to start, so every
-    /// session — including planning — is backed by a repository branch. `agency claude` /
-    /// `agency copilot` remain explicit aliases. Source from your shell rc, e.g.
-    /// `source <(workspan shell-init zsh)` (bash|zsh).
-    ShellInit {
-        /// Shell to emit wrappers for (bash or zsh).
-        shell: Shell,
-    },
-
-    /// Run a worktree's build script — `<branch-artifacts>/jobs/<name>.sh` resolved branch → repo → global,
-    /// with `build` as the default and `--repo`/`--branch` for callers whose cwd can't answer it.
-    Build {
-        /// Emit a machine-readable JSON envelope instead of human text.
-        #[arg(long)]
-        json: bool,
-        /// Script name (default `build` → `build.sh`).
-        name: Option<String>,
-        /// Resolve the script for this repo instead of the current dir (with `--branch`).
-        #[arg(long)]
-        repo: Option<String>,
-        /// Target branch (with `--repo`).
-        #[arg(long)]
-        branch: Option<String>,
-        /// Extra arguments forwarded to the resolved script unchanged.
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        argv: Vec<String>,
-    },
-    /// Unified token usage + **$ cost** across all agent work (#381), categorized by work-class
-    /// (Orchestration / Coding / Scheduled / …). Two clearly-labeled units: **AIC** (the real
-    /// Copilot bill) and **$ (API-equiv)** (a cache-aware price-table benchmark). Defaults to a
-    /// unified month-to-date report: `workspan cost [--by category|repo|model|harness|machine|day]
-    /// [--window <days>] [--live] [--json]`.
-    Cost {
-        /// Breakdown dimension: category, repo, model, harness, machine, day (omitted = unified).
-        #[arg(long)]
-        by: Option<String>,
-        /// Trailing window in days (default: current month-to-date).
-        #[arg(long, value_name = "DAYS")]
-        window: Option<i64>,
-        /// Show in-flight usage of currently-running agents instead of recorded history.
-        #[arg(long)]
-        live: bool,
-    },
-    /// Auto-file a workspan issue on an identified problem (#345 proposal 4): the orchestrator or an
-    /// agent captures a bug / friction / blocker as a labeled, **deduped** GitHub issue instead of
-    /// relying on a human to file it. `workspan issue file "<title>"` checks the repo's OPEN issues first
-    /// and reports the existing one when a title already matches — so re-running is idempotent.
-    Issue {
-        #[command(subcommand)]
-        action: IssueCmd,
-    },
-    /// A curated index of important, repeatedly useful links.
-    /// Bare `workspan links` opens the fzf picker (this repo's links first, then most used); `workspan links
-    /// <query>` opens the one match. `add` requires a category; `group` opens a category-scoped
-    /// multi-select picker; `copy` puts selections on the clipboard as Teams-ready hyperlinks.
-    /// `check` reports dead and merged links, and `prune` deletes expired ones. Nothing is captured
-    /// automatically. Stored cross-machine as `<work_root>/links.md`, synced with your notes.
-    #[command(args_conflicts_with_subcommands = true)]
-    Links(LinksArgs),
-    /// Reusable **reference** docs, in two scopes. Without `--repo` (#623): per-topic coding
-    /// standards / preferences that shape how agents write code and how reviews check diffs — the
-    /// sibling of `skills` (reusable *workflow* docs) for reusable *standards*, stored
-    /// cross-machine as `<work_root>/references/<name>.md`. With `--repo`: this repo's
-    /// **reference notes** — what past sessions discovered about it (how it builds, where the
-    /// seams are, which failures mislead), stored beside its branch notes as
-    /// `<notes>/<machine>/<repo>/reference/<name>.md` and outliving any one branch.
-    ///
-    /// Bare `workspan ref` lists (name + one-line summary); `workspan ref <name>` prints one (fuzzy/prefix
-    /// match); `workspan ref edit <name>` opens it in $EDITOR (creating from a template if missing);
-    /// `workspan ref add <name>` scaffolds a new one; `workspan ref append <name> <text>` records one fact.
-    /// Repo notes may nest (`architecture/runtime-concepts`) and keep an `images/` sibling.
-    #[command(args_conflicts_with_subcommands = true)]
-    Ref {
-        #[command(subcommand)]
-        action: Option<RefCmd>,
-        /// Reference name to print (fuzzy/prefix match). Omit to list all references.
-        name: Option<String>,
-        #[command(flatten)]
-        scope: RefScopeArg,
-    },
-    /// Fresh-context CRITIC stage (#649): dispatch a leak-proof critic over a PR's diff, then
-    /// drive the execute↔critique loop. `workspan critic dispatch --branch <b> --pr <url>` cuts a
-    /// **fresh worktree off the PR head** with plan-free execution context and launches a `--fresh` critic
-    /// lane seeded with ONLY the diff + done-when criteria (never the approved plan) — so the
-    /// critic starts with zero prior turns and can't rationalize the code. The critic reports via
-    /// `workspan critic verdict --pass` / `--fail --findings-file <p>`: PASS advances to shippable; FAIL
-    /// raises a `task_type=critique` item and re-enters execution, bounded by `--max-iterations`
-    /// (default 3), then escalates to a `task_type=planning` human-steer item on exhaustion.
-    Critic {
-        #[command(subcommand)]
-        action: CriticCmd,
-    },
-    /// A durable, worker-local record of dispatch attempts, queryable over SSH (#719, epic #707
-    /// M1). `workspan worker status [--json]` reports this node's capabilities/labels, a capacity
-    /// snapshot (RAM/swap/load/disk), its READY/PRESSURE admission verdict, and the SQLite attempt
-    /// registry (4-state QUEUED→RUNNING→SUCCEEDED|FAILED; LOST derived at reconcile). `workspan worker
-    /// finish <request_id>` closes a running attempt — the tail of the fire-and-forget spawn line.
-    Worker {
-        #[command(subcommand)]
-        action: WorkerCmd,
-    },
-    /// Work Forge activities assigned to an agent member. On automatically when ~/.claude.json has
-    /// a Forge MCP server with an agent `fam_` key (`[forge_agent] enabled = false` turns it off);
-    /// the `forge-agent` job runs a tick every five minutes: heartbeat or report held runs, then
-    /// claim and dispatch at most one task. `workspan forge-agent status|run-once|release <id>`.
-    ForgeAgent {
-        #[command(subcommand)]
-        action: crate::cmd::forge_agent::ForgeAgentCmd,
-    },
-    /// A task's place in the pipeline. **Bare** `workspan pipeline` infers it read-only from task and execution state,
-    /// plan reviews, attention, verify/PR markers, and live agents (#657); `--all` lists the
-    /// fleet, `--repo`/`--branch` targets another worktree. **Subcommands** drive the explicit
-    /// per-worktree stage machine (PIPE-A, EPIC #746) through the observable stages
-    /// (`pickup → investigate → plan → consensus → execute → validate → critique → ship → learn`):
-    /// `set`/`advance` record it, `status` shows the recorded stage + history, `board` lists every
-    /// worktree's stage, `badge` renders the compact tmux status glyph.
-    Pipeline {
-        /// Target a repository together with --branch instead of the current worktree.
-        #[arg(long, requires = "branch", conflicts_with = "all")]
-        repo: Option<String>,
-        /// Target a branch together with --repo instead of the current worktree.
-        #[arg(long, requires = "repo", conflicts_with = "all")]
-        branch: Option<String>,
-        /// List every active local task instead of showing one detailed tracker.
-        #[arg(long)]
-        all: bool,
-        #[command(subcommand)]
-        action: Option<PipelineCmd>,
-    },
-    /// Long-lived coordination-only agents. Controllers capture and route requests, dispatch
-    /// workers, and own follow-through; they never implement code themselves.
-    Control {
-        #[command(subcommand)]
-        action: ControlCmd,
-    },
-    /// Print the running binary's crate version and compile-time build provenance.
-    Version,
-    /// Your repo fleet as one addressable thing: the inventory of every bare clone, and a
-    /// parallel fan-out that runs one command in all of them and reports each repo's own exit
-    /// code. Task views already span repos through the configured provider; this is the git side.
-    #[command(args_conflicts_with_subcommands = true)]
-    Repos {
-        #[command(subcommand)]
-        action: Option<ReposCmd>,
-    },
-    /// The `--json` contract: the envelope's fields, its version, and what each script-facing
-    /// command puts in `data`. `workspan schema <command>` prints one command's shape.
-    Schema {
-        /// A command tag from `workspan schema` (e.g. `repos`, `wt-list`).
-        command: Option<String>,
-    },
-    /// React to the event log with your own commands: `workspan on add pr_merged -- <cmd>`. Bare
-    /// `workspan on` lists the rules; `workspan on tick` is the pass the `reactor` cron runs.
-    #[command(args_conflicts_with_subcommands = true)]
-    On {
-        #[command(subcommand)]
-        action: Option<OnCmd>,
-    },
-}
+mod git_pr_cmd;
+mod hook_cmd;
+pub(crate) use git_pr_cmd::CmdGitPr;
+pub(crate) use hook_cmd::HookCmd;
 
 /// Top-level command: a thin `#[command(flatten)]` union of the thematic command-group enums above.
 /// Flatten keeps every subcommand top-level and in order, so the surface is unchanged.
@@ -989,145 +776,6 @@ pub(crate) enum McpCmd {
         #[arg(long)]
         no_prompt: bool,
     },
-}
-
-#[derive(Subcommand, Debug)]
-pub(crate) enum LearningsCmd {
-    /// Promote a learning to durable — mark it worth keeping (the human-in-the-loop "keep"). The
-    /// query is a learning key from the view (e.g. `l3f9a12bc`) or a unique case-insensitive text
-    /// substring; an ambiguous substring lists the candidates so you can rerun with a key.
-    Promote {
-        /// Learning key (from the view) or a unique text substring.
-        query: Vec<String>,
-        /// Optional rationale recorded alongside the decision.
-        #[arg(long)]
-        note: Option<String>,
-    },
-    /// Dismiss a one-off learning so it stops surfacing as unreviewed (the human-in-the-loop
-    /// "drop"). Same key-or-substring resolution as `promote`.
-    Dismiss {
-        /// Learning key (from the view) or a unique text substring.
-        query: Vec<String>,
-        /// Optional rationale recorded alongside the decision.
-        #[arg(long)]
-        note: Option<String>,
-    },
-}
-
-/// The plan-review gate actions (#349). `submit`/`status` are the dispatched agent's write/poll
-/// side; `list`/`show`/`approve`/`request-changes`/`reject` are the human's review side (also
-/// reachable from the dashboard).
-#[derive(Subcommand, Debug)]
-pub(crate) enum ReviewCmd {
-    /// Register (or re-submit) a plan for review — the agent-facing write. Creates a pending
-    /// plan-review for --repo/--branch, reusing the open one on a change-request re-submit, and
-    /// prints its id. The plan comes from --plan "<text>", --plan-file <path>, or stdin (default).
-    Submit {
-        /// Repo the plan is for.
-        #[arg(long)]
-        repo: String,
-        /// Dispatched branch the plan is for (e.g. dispatch/349).
-        #[arg(long)]
-        branch: String,
-        /// The agent/harness session id, for the trail.
-        #[arg(long)]
-        session: Option<String>,
-        /// Plan text inline. Omit to use --plan-file, else stdin.
-        #[arg(long)]
-        plan: Option<String>,
-        /// Read the plan (markdown) from a file. `-` reads stdin.
-        #[arg(long)]
-        plan_file: Option<String>,
-        /// Number of independent agent reviewers. Omit for the original human-only gate.
-        #[arg(long, default_value_t = 0)]
-        reviewers: usize,
-        /// Approval threshold; defaults to a strict majority of --reviewers.
-        #[arg(long)]
-        quorum: Option<usize>,
-        /// Issue/plan label used by the high-risk heuristic. Repeat for multiple labels.
-        #[arg(long = "label")]
-        labels: Vec<String>,
-        /// Planned touched path or glob used by the high-risk heuristic. Repeat as needed.
-        #[arg(long = "path")]
-        paths: Vec<String>,
-    },
-    /// Print a plan-review's current status (pending | approved | changes-requested | rejected) —
-    /// the agent's poll read while paused. `--json` prints the full record (status + notes).
-    Status { id: String },
-    /// List plan-reviews, newest first (pending ones need you). Bare `workspan review` runs this.
-    List,
-    /// Show one plan-review in full: the plan text, status, and any reviewer notes.
-    Show {
-        id: String,
-        /// Reviewer-scoped view: includes the plan and policy but never peer ballots.
-        #[arg(long)]
-        reviewer: Option<String>,
-    },
-    /// Launch fresh headless reviewer agents for every unfilled ballot, then attach their
-    /// structured verdicts to the review. `--add`/`--kind` scale the panel up on demand.
-    Agents {
-        id: String,
-        /// Headless agent harness (copilot | claude).
-        #[arg(long, default_value = "copilot")]
-        harness: String,
-        /// Optional harness model override.
-        #[arg(long)]
-        model: Option<String>,
-        /// Grow the panel by N more reviewers before fanning out — on-demand scale-up for a
-        /// deadlocked review. Defaults to the number of --kind values when only --kind is given.
-        #[arg(long)]
-        add: Option<usize>,
-        /// Specialty for a scaled-up reviewer: rubber-duck | code-review. Repeat for several;
-        /// pairs with --add to request typed critics (defaults to rubber-duck).
-        #[arg(long = "kind")]
-        kind: Vec<String>,
-    },
-    /// Record one independent agent verdict. Exactly one of --approve/--reject is required.
-    Vote {
-        id: String,
-        /// Stable fresh reviewer/session identity.
-        #[arg(long)]
-        reviewer: String,
-        #[arg(long)]
-        approve: bool,
-        #[arg(long)]
-        reject: bool,
-        /// Reviewer confidence percentage (0-100).
-        #[arg(long)]
-        confidence: Option<u8>,
-        /// Optional rationale/findings for the human audit trail.
-        #[arg(long)]
-        notes: Option<String>,
-        /// Concrete risk found by the reviewer. Repeat for multiple risks.
-        #[arg(long = "risk")]
-        risks: Vec<String>,
-    },
-    /// Open a plan in $EDITOR (nvim), save the edits back to the review, then approve / request
-    /// changes. With no id, edits the newest open (pending/changes-requested) review. Bound to
-    /// `prefix E` in tmux — a pending plan opens in an nvim popup. `--approve` /
-    /// `--request-changes <notes>` skip the interactive prompt.
-    Edit {
-        /// Which review to edit; omit for the newest open (pending/changes-requested) one.
-        id: Option<String>,
-        /// After editing, approve immediately (skip the prompt).
-        #[arg(long)]
-        approve: bool,
-        /// After editing, request changes with these notes (skip the prompt).
-        #[arg(long = "request-changes")]
-        request_changes: Option<String>,
-    },
-    /// Approve a pending plan-review — the agent may now implement + open the PR.
-    Approve { id: String },
-    /// Request changes on a pending plan-review — the agent revises the plan and re-submits.
-    #[command(name = "request-changes")]
-    RequestChanges {
-        id: String,
-        /// What to change — sent back to the agent (required).
-        #[arg(long)]
-        notes: String,
-    },
-    /// Reject a pending plan-review — the agent stops and ships nothing.
-    Reject { id: String },
 }
 
 #[derive(Subcommand, Debug)]

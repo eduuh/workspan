@@ -19,14 +19,13 @@ apply only approved changes.
 
 1. **Gather the evidence.** For an explicit policy audit, start from the requested policy and
    source scope; gather reflections only if useful. For reflection-driven evolution, run
-   `workspan stats learnings --since <days>` via the harness — it aggregates
-   every recorded reflection in one call. Use the window ({{window}}) as days (default the last
-   4 weeks, `--since 28`). If a skill was named ({{skill}}), add `--skill <that name>` to filter
-   to it; otherwise sweep every `skill:`-tagged entry. If a reflection-driven run has none,
-   say so and stop.
+   `workspan stats learnings --since <window> --min 2` via the harness, with the window
+   ({{window}}) as given (`28`, `14d` or `4w` all work), or `4w` when it is empty. It groups the reflections per skill and, with `--min 2`, keeps
+   only skills that drew the same kind of note at least twice: a one-off gripe is noise. If a
+   skill was named ({{skill}}), add `--skill <that name>` and drop `--min`. If a reflection-driven
+   run has none, say so and stop.
 
-2. **Group by skill and find the pattern.** Bucket the reflections per skill name. In a
-   reflection-driven run, a one-off gripe is noise; the same complaint twice is signal.
+2. **Find the pattern.** The output is already grouped per skill; read each group's entries.
    In an explicit policy audit, compare each source with the requested policy instead.
    For each skill, distill the friction into one sentence: *what the skill tells you to do
    vs. what actually works*.

@@ -53,6 +53,7 @@ pub(super) struct ConfigFile {
     jobs: Option<JobsSection>,
     review: Option<ReviewSection>,
     proof: Option<ProofSection>,
+    blog: Option<BlogSection>,
     harness: Option<HarnessSection>,
     attention: Option<AttentionSection>,
     calib: Option<CalibSection>,
@@ -75,8 +76,8 @@ pub(super) struct ConfigFile {
     pool: Option<PoolSection>,
     dispatch: Option<DispatchSection>,
     pipeline: Option<super::PipelineConfig>,
-    /// `[forge_agent]`: the Forge task loop. See [`crate::forge_agent`].
-    forge_agent: Option<crate::forge_agent::ForgeAgentConfig>,
+    /// `[forge_agent]`: the Forge task loop. See [`crate::forge_app::agent`].
+    forge_agent: Option<crate::forge_app::agent::ForgeAgentConfig>,
     orchestrate: Option<OrchestrateSection>,
     /// `[machine]`: what this machine should do less of. Absent, it is allowed everything.
     machine: Option<MachineProfile>,
@@ -266,7 +267,7 @@ impl ConfigFile {
         self.pipeline.clone()
     }
 
-    pub(super) fn forge_agent(&self) -> Option<crate::forge_agent::ForgeAgentConfig> {
+    pub(super) fn forge_agent(&self) -> Option<crate::forge_app::agent::ForgeAgentConfig> {
         self.forge_agent.clone()
     }
 
@@ -276,6 +277,10 @@ impl ConfigFile {
 
     pub(super) fn review_diff_gate_reviews(&self) -> Option<usize> {
         self.review.as_ref().and_then(|s| s.diff_gate_reviews)
+    }
+
+    pub(super) fn blog(&self) -> BlogSection {
+        self.blog.clone().unwrap_or_default()
     }
 
     pub(super) fn proof(&self) -> ProofSection {

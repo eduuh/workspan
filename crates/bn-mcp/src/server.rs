@@ -390,7 +390,7 @@ impl BnServer {
 
     #[tool(
         name = "workspan_ref_append",
-        description = "Record ONE durable fact in this repo's reference notes, as a bullet under a section (facts by default, or gotchas). Use it the moment you learn something that will still be true next month and would save the next session time -- a root cause, a build gotcha, where a subsystem actually lives. Creates the note if it doesn't exist. Include where the fact came from and today's date in the text. Returns appended:false when that exact fact is already recorded. Task-specific context belongs in workspan task doc, not here."
+        description = "Record ONE durable fact in this repo's reference notes, as a bullet under a section (facts by default, or gotchas). Use it the moment you learn something that will still be true next month and would save the next session time -- a root cause, a build gotcha, where a subsystem actually lives. Creates the note if it doesn't exist. End the text with its provenance, `(src: <path>, YYYY-MM-DD)` or `(observed, YYYY-MM-DD)`: a fact without it is refused. Returns appended:false when that exact fact is already recorded. Task-specific context belongs in workspan task doc, not here."
     )]
     async fn workspan_ref_append(
         &self,
@@ -401,10 +401,12 @@ impl BnServer {
         if a.text.trim().is_empty() {
             return Err(ErrorData::invalid_params("nothing to record", None));
         }
+        let text = references::with_provenance(&a.text, None, false)
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
         let scope = RefScope::repo(&ctx.repo);
         let out = {
             let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
-            references::append(&scope, &a.name, a.section.as_deref(), &a.text)
+            references::append(&scope, &a.name, a.section.as_deref(), &text)
                 .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
         };
         Ok(CallToolResult::structured(json!({

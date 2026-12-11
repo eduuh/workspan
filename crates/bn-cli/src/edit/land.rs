@@ -113,6 +113,38 @@ pub(crate) fn resolve_base(target: &EditTarget, asked: Option<&str>) -> String {
     .unwrap_or_else(|| "origin/main".to_string())
 }
 
+/// What a landing would show: the three-dot stat summary against `base`, and how many files are
+/// uncommitted. `Err` when there is nothing committed to look at — opening an editor on an empty
+/// diff wastes the gesture. Three-dot because that is what the editor shows; a two-dot stat counts
+/// the base's own newer commits as this branch's.
+pub(crate) fn preflight(worktree: &Path, base: &str) -> Result<String, String> {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(worktree)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let range = bn_core::gitbase::range_to_head(base);
+    let stat = git(&["diff", "--shortstat", &range]).unwrap_or_default();
+    let dirty = git(&["status", "--porcelain"])
+        .map(|s| s.lines().count())
+        .unwrap_or(0);
+    let uncommitted = match dirty {
+        0 => String::new(),
+        n => format!("; {n} uncommitted file(s) not in the diff"),
+    };
+    if stat.is_empty() {
+        return Err(format!(
+            "no committed changes vs {range}{uncommitted} — nothing to land (--force to open anyway)"
+        ));
+    }
+    Ok(format!("{range}: {stat}{uncommitted}"))
+}
+
 /// Build the recipe for a target.
 pub(crate) fn recipe_for(cfg: &Config, target: &EditTarget, opts: &LandOpts) -> Recipe {
     let ctx = Resolved {
@@ -221,5 +253,69 @@ mod term_tests {
             serde_json::to_string(&TermMode::Visible).unwrap(),
             "\"visible\""
         );
+    }
+}
+
+#[cfg(test)]
+mod preflight_tests {
+    use super::*;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@users.noreply.github.com",
+            ])
+            .args(args)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    fn repo() -> tempfile::TempDir {
+        let t = tempfile::tempdir().unwrap();
+        git(t.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(t.path().join("a"), "1\n").unwrap();
+        git(t.path(), &["add", "a"]);
+        git(t.path(), &["commit", "-qm", "a"]);
+        git(t.path(), &["checkout", "-qb", "feat"]);
+        t
+    }
+
+    #[test]
+    fn an_empty_branch_is_refused_and_names_uncommitted_work() {
+        // Spawns git: hold the env lock so a test swapping PATH cannot hide it.
+        let _env = bn_core::test_support::env_lock();
+        let t = repo();
+        std::fs::write(t.path().join("a"), "2\n").unwrap();
+        let e = preflight(t.path(), "main").unwrap_err();
+        assert!(
+            e.contains("main...HEAD") && e.contains("1 uncommitted"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_branch_with_commits_reports_the_three_dot_stat() {
+        // Spawns git: hold the env lock so a test swapping PATH cannot hide it.
+        let _env = bn_core::test_support::env_lock();
+        let t = repo();
+        std::fs::write(t.path().join("b"), "1\n").unwrap();
+        git(t.path(), &["add", "b"]);
+        git(t.path(), &["commit", "-qm", "b"]);
+        // main moving on must not show up as this branch's change.
+        git(t.path(), &["checkout", "-q", "main"]);
+        std::fs::write(t.path().join("c"), "1\n").unwrap();
+        git(t.path(), &["add", "c"]);
+        git(t.path(), &["commit", "-qm", "c"]);
+        git(t.path(), &["checkout", "-q", "feat"]);
+        let ok = preflight(t.path(), "main").unwrap();
+        assert!(ok.starts_with("main...HEAD: 1 file changed"), "{ok}");
     }
 }

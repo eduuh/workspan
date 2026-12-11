@@ -33,6 +33,7 @@ jobs:
     name: prune old artifacts + caches
     runs-on: ${{ fromJSON(vars.CI_RUNNER || '["self-hosted","Linux","X64","fedora"]') }}
     steps:
+      - uses: actions/checkout@v4
       - name: Delete old artifacts and caches
         env:
           GH_TOKEN: ${{ github.token }}

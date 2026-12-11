@@ -1,5 +1,5 @@
-//! cwd → (repo, branch) → note path. Port of `resolve_note_context`
-//! (config/scripts/tmux-lib.zsh:151) + `notes_dir_for` / work classification (bn:101-116).
+//! cwd → (repo, branch) → note path. Port of the retired shell
+//! `resolve_note_context` + `notes_dir_for` / work classification (bn:101-116).
 //!
 //! Two derivation cases, kept distinct exactly as the oracle does:
 //!   A. cwd under `$WORKTREE_DIR/` → repo = first path segment (from the *directory*),

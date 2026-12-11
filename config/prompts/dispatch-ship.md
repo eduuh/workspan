@@ -28,16 +28,16 @@ some. This worktree was cut from main, but *when* is the question — a pool slo
 re-dispatched branch, or a branch someone left half-finished can all sit behind, and a stale base
 stays invisible until the PR comes up CONFLICTING or CI fails on a change that isn't yours.
 
-    git fetch origin
-    git log --oneline HEAD..origin/main    # substitute this repo's default branch
+First confirm the worktree and branch are owned by this task alone; a revision explicitly
+selected for investigation is never moved. Then:
 
-Already level: carry on. Before updating a branch, confirm the worktree and branch are exclusively
-owned by this task. Stop on dirty or shared state; do not stage or commit preexisting work merely
-to update the base. Never auto-stash. Preserve a revision explicitly selected for investigation.
-For an authorized update of a clean, owned, unpublished feature branch, load `commit-privacy`,
-rebase onto `origin/main`, and rerun the affected gates. If already published, stop unless rewriting
-that branch's history was explicitly authorized; owning its PR is not permission to force-push.
-If the rebase conflicts, stop and report the conflict rather than guessing a resolution.
+    workspan wt base-check --update
+
+It fetches, rebases an unpublished branch or merges the base into a published one (never
+rewriting pushed history), and checks the committer is the noreply address first. Exit 0: carry
+on, rerunning affected gates if it says `updated`. Any other exit stops you; report its line.
+`dirty` means preexisting work: do not stage, commit or stash it to update. `conflict` was aborted:
+report the files rather than guessing a resolution.
 
 {{bootstrap}}
 {{verification}}
@@ -56,6 +56,7 @@ and the PR link on the governing task/provider as they become known. Use
 id or silently fall back from Forge to a local store. Entire owns captured session reasoning and
 checkpoints. Do not maintain a second session ledger or handoff packet.
 
-CONCURRENCY DISCIPLINE: never run destructive or tree-global git commands such as `git stash`,
-`git reset --hard`, `git checkout .`, or bare `git add -A`/`git add .`. Stage only files you
-changed, prefer targeted builds/tests/searches, and stay inside this worktree.
+CONCURRENCY DISCIPLINE: the git guard hook denies destructive or tree-global git commands (bare
+stash, `reset --hard`, `checkout .`/`restore .`, bare `add -A`/`add .`, force-push). A denial is
+the answer, not an obstacle: stage only files you changed, prefer targeted builds/tests/searches,
+and stay inside this worktree.

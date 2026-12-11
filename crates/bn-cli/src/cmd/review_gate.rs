@@ -293,6 +293,25 @@ pub(crate) fn emit_review_gate_list(required: usize, as_json: bool) {
     );
 }
 
+/// The PR's base branch, from `gh pr view`; `main` when gh cannot say. `--repo` only when `repo`
+/// names an owner, so a bare name resolves against the reviewer's own checkout.
+fn pr_base(runner: &dyn bn_core::runner::CommandRunner, repo: &str, number: i64) -> String {
+    #[derive(serde::Deserialize)]
+    struct Pr {
+        #[serde(rename = "baseRefName")]
+        base: String,
+    }
+    let n = number.to_string();
+    let mut args = vec!["pr", "view", n.as_str(), "--json", "baseRefName"];
+    if repo.contains('/') {
+        args.extend(["--repo", repo]);
+    }
+    bn_core::runner::gh_json::<Pr>(runner, &args)
+        .map(|p| p.base)
+        .filter(|b| !b.trim().is_empty())
+        .unwrap_or_else(|| "main".to_string())
+}
+
 /// `workspan review-gate prompt <repo> <number> [--reviewer R]` — emit the canonical diff-only reviewer
 /// seed. An orchestrator (or human) dispatches an independent reviewer agent with exactly this
 /// prompt, whose context provably excludes the implementer's reasoning.
@@ -308,11 +327,13 @@ pub(crate) fn emit_review_gate_prompt(
     let label = reviewer.unwrap_or("rev1");
     let base = std::env::current_dir().unwrap_or_default();
     let mut args = serde_json::Map::new();
+    let pr_base = pr_base(&bn_core::runner::RealRunner, repo, number);
     for (name, value) in [
         ("reviewer", label.to_string()),
         ("required", required.to_string()),
         ("repo", repo.to_string()),
         ("number", number.to_string()),
+        ("base", pr_base),
     ] {
         args.insert(name.into(), serde_json::Value::String(value));
     }
@@ -345,4 +366,21 @@ pub(crate) fn emit_review_gate_prompt(
         serde_json::json!({ "prompt_len": prompt.len() }),
         timer.as_ref().map(|t| t.elapsed_ms()),
     );
+}
+
+#[cfg(test)]
+mod pr_base_tests {
+    use super::pr_base;
+    use bn_core::runner::FakeRunner;
+
+    #[test]
+    fn the_base_comes_from_gh_and_falls_back_to_main() {
+        let gh = FakeRunner::new().on(
+            "gh",
+            &["pr", "view", "7", "--json", "baseRefName", "--repo", "o/r"],
+            r#"{"baseRefName":"release/2"}"#,
+        );
+        assert_eq!(pr_base(&gh, "o/r", 7), "release/2");
+        assert_eq!(pr_base(&FakeRunner::new(), "r", 7), "main");
+    }
 }

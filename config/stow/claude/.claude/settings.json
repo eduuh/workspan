@@ -36,6 +36,11 @@
             "type": "command",
             "command": "{ $HOME/.config/bn/workspan doctor --brief 2>/dev/null; } >&2; echo \"[workspan] $($HOME/.config/bn/workspan agent live 2>/dev/null)\" >&2",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.config/bn/repo/config/workflow/bin/draft-pr-nudge.sh",
+            "timeout": 5
           }
         ]
       }
@@ -57,7 +62,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.bin/bn-capture-model.sh",
+            "command": "$HOME/.bin/workspan-capture-model.sh",
             "timeout": 5
           },
           {
@@ -86,6 +91,23 @@
             "type": "command",
             "command": "$HOME/.config/bn/workspan tmux-agent done",
             "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.config/bn/repo/config/workflow/bin/autopush.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.config/bn/repo/config/workflow/bin/merge-cleanup.sh",
+            "timeout": 10
           }
         ]
       }

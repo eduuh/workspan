@@ -23,10 +23,13 @@ fi
 # A host's nickname (the second name on its `Host` line in tunnel-connect's block) wins over the
 # hostname's last part.
 nicks=$(awk '/^# >>> bn tunnel /{inb=1} inb && $1 == "Host" && NF >= 3 {print $2, $3} /^# <<< bn tunnel /{inb=0}' "$HOME/.ssh/config" 2>/dev/null)
-out=""
+out=""; seen=" "
 while read -r name state; do
   [ -n "$name" ] || continue
   [ "$state" = ok ] || continue
+  # One machine can be up over several routes (a tunnel, the mesh, the tailnet): shown once.
+  case "$seen" in *" $name "*) continue ;; esac
+  seen="$seen$name "
   short=$(printf '%s\n' "$nicks" | awk -v n="$name" '$1 == n {print $2; exit}')
   [ -n "$short" ] || short=${name##*-}
   out="$out #[fg=$green]${short}✓"

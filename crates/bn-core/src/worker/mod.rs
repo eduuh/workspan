@@ -13,6 +13,7 @@
 
 pub mod advertise;
 pub mod capacity;
+pub mod place;
 pub mod registry;
 pub mod spawn;
 pub mod transport;

@@ -16,7 +16,7 @@
 # reason on stderr, so the caller reports the failure instead of inventing items.
 set -u
 
-BN="${BN:-bn}"
+BN="${BN:-workspan}"
 REPO=""
 ITER=""
 ORG=""

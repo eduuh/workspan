@@ -20,8 +20,9 @@ Your assignment: **{{task}}**
 ## Steps
 1. Read the dispatch packet's checklist, one entry per failing workflow with its run URL.
 2. For each: `gh run view <id> --log-failed` and find the first real error, not the cascade after
-   it. Check whether the run is still the latest on main (`gh run list --branch <main> --workflow
-   "<name>" --limit 3`): a later green run means it already healed; report that and move on.
+   it. The checklist already holds only each workflow's latest run; if main moved while you worked,
+   `gh run list --branch <main> --workflow "<name>" --limit 1` showing green means it healed:
+   report that and move on.
 3. Reproduce locally with the same command the workflow runs. Fix it. Run it again until it passes.
 4. Commit, push this branch, open the PR (`gh pr create`), and `gh pr checks --watch`. Fix until green.
 5. Keep the assigned task's checklist current as workflows are fixed. For anything you cannot fix,

@@ -177,19 +177,7 @@ pub(crate) fn find_pane(worktree: &Path) -> Option<EditPane> {
         .find(|p| Path::new(&p.worktree) == want)
 }
 
-/// Is an nvim listening on this socket? A plain `connect()` — a syscall, not a subprocess — so
-/// `workspan edit where` and the picker's per-row badge stay cheap enough to call in a preview.
-pub(crate) fn nvim_alive(sock: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        std::os::unix::net::UnixStream::connect(sock).is_ok()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = sock;
-        false
-    }
-}
+pub(crate) use bn_core::editor::nvim_alive;
 
 /// Remove a socket file that nothing is listening on. `nvim --listen` refuses to start when the
 /// path already exists, so a stale file would otherwise wedge every future create.

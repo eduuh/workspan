@@ -31,6 +31,9 @@ From a release:
 curl -fsSL https://raw.githubusercontent.com/eduuh/workspan/main/install.sh | bash
 ```
 
+Piped, the installer clones the repo to `~/projects/bare/workspan.git` with its `main` worktree at
+`~/projects/worktree/workspan/main` (`$WT_ROOT` replaces `~/projects`) and installs from there.
+
 From source (Rust toolchain pinned in `rust-toolchain.toml`):
 
 ```sh
@@ -66,8 +69,8 @@ and `ws` as its short alias while keeping `workspan` as an executable compatibil
 An existing unrelated `ws` command is never replaced. Set `WORKSPAN_INSTALL_WP=1` during
 installation to request an optional `wp` alias; an existing `wp` command is never replaced.
 
-The `setup-bn` skill remains a compatibility alias for `setup-workspan`. Existing `BN_*` environment
-variables, `~/.config/bn`, `.bn` project files, worktree paths, internal crate names, and release
+Existing `BN_*` environment variables, `~/.config/bn`, `.bn` project files, worktree paths,
+internal crate names, and release
 binary names remain compatible. Branch-note commands and MCP tools are retired. Workspan tasks
 (file or Forge), task context, plans, and execution state do not require a branch note. Entire
 owns session history. Existing historical note files are preserved, not imported or deleted;
@@ -75,7 +78,7 @@ existing users do not need to move their configuration or task data. New clones 
 `bare/workspan.git` and `worktree/workspan/<branch>`; existing `workspan` clones and active worktrees
 stay where they are.
 
-Configuration: [docs/config.md](docs/config.md). Releases: [docs/releases.md](docs/releases.md).
+Configuration: [docs/config.md](docs/config.md).
 The name overlaps an existing WorkSpan software brand; this project is independent of that company.
 
 ## Layout
@@ -88,9 +91,9 @@ The name overlaps an existing WorkSpan software brand; this project is independe
 | `crates/bn-e2e` | Hermetic end-to-end tests |
 | `config/` | Shared skills, agents, jobs, tmux configuration and stow packages |
 
-## Contributing
+## Security
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: [SECURITY.md](SECURITY.md).
+[SECURITY.md](SECURITY.md).
 
 ## License
 

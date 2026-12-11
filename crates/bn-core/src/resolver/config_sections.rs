@@ -216,6 +216,15 @@ pub(super) struct ReviewSection {
     pub(super) diff_gate_reviews: Option<usize>,
 }
 
+/// `[blog]`: where the blog that documents your repos lives (see [`crate::blog`]).
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub(super) struct BlogSection {
+    pub(super) repo: Option<String>,
+    pub(super) branch: Option<String>,
+    pub(super) posts_dir: Option<String>,
+    pub(super) url: Option<String>,
+}
+
 /// `[proof]`: how evidence for done-when criteria is kept and enforced (see [`crate::proof`]).
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 pub(super) struct ProofSection {

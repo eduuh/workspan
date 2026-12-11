@@ -77,10 +77,11 @@ fn reconcile_blocked() -> bool {
 /// Looks at most once every [`RECONCILE_EVERY_SECS`] (one stat of a stamp), and the look compares
 /// [`timers_fingerprint`] with what the last clean registration recorded. When they differ it
 /// starts `workspan cron register` detached, the way catch-up starts jobs, so the command you ran is
-/// never delayed. Never runs in a sandbox (see [`reconcile_blocked`]).
-pub(crate) fn maybe_reconcile_timers(cfg: &Config) {
+/// never delayed. Never runs in a sandbox (see [`reconcile_blocked`]). Returns whether it started
+/// a registration.
+pub(crate) fn maybe_reconcile_timers(cfg: &Config) -> bool {
     if reconcile_blocked() {
-        return;
+        return false;
     }
     let state = resolver::state_dir();
     let stamp = state.join("cron-reconcile-checked");
@@ -90,29 +91,43 @@ pub(crate) fn maybe_reconcile_timers(cfg: &Config) {
         .and_then(|at| at.elapsed().ok())
         .is_some_and(|age| age.as_secs() < RECONCILE_EVERY_SECS);
     if looked_recently {
-        return;
+        return false;
     }
     let _ = std::fs::create_dir_all(&state);
     if std::fs::write(&stamp, b"").is_err() {
-        return;
+        return false;
     }
     // No manifest found (bn/main mid-reset, a broken anchor) is not "declares nothing": registering
     // then would unload every timer until the manifest came back.
     if resolver::shipped_config("crons.toml").is_none() {
-        return;
+        return false;
     }
     let recorded = std::fs::read_to_string(state.join(TIMERS_FINGERPRINT)).unwrap_or_default();
     if recorded == timers_fingerprint(cfg, None) {
-        return;
+        return false;
     }
     let exe = std::env::current_exe().unwrap_or_else(|_| "workspan".into());
-    let _ = std::process::Command::new(&exe)
+    std::process::Command::new(&exe)
         .args(["cron", "register"])
         .env("BN_NO_CATCHUP", "1")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .spawn();
+        .spawn()
+        .is_ok()
+}
+
+/// `cron-reconcile` — the same check from the `tick-15m` cluster, right after `main-sync` pulls a
+/// new manifest. The interactive check above never runs under `workspan run`, so without this a
+/// machine nobody types `workspan` on (a build box, a headless host) keeps its old timers forever.
+pub(crate) fn job_cron_reconcile(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
+    if maybe_reconcile_timers(cfg) {
+        bn_core::job_output::native_job_line(
+            "cron-reconcile: crons changed — re-registering timers",
+            false,
+        );
+    }
+    0
 }
 
 #[cfg(test)]

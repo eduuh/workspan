@@ -11,6 +11,7 @@
 //! visibility, not by convention. See [`policy`] for the model.
 
 pub mod policy;
+pub mod toast;
 
 use std::io::Write;
 use std::process::{Command, Stdio};

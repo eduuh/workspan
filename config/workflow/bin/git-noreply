@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# git-noreply — the commit-privacy skill as a command; the logic is `workspan wt noreply`.
+#
+#   git-noreply <git args...>   run git with author and committer pinned to the noreply address
+#   git-noreply check           exit 1 if any unpublished commit carries a non-noreply address
+#
+# A binary that predates `wt noreply` falls back to the shell version, so commits keep working.
+ws="$HOME/.config/bn/workspan"
+[ -x "$ws" ] || ws=workspan
+"$ws" wt noreply --help >/dev/null 2>&1 && exec "$ws" wt noreply "$@"
+exec bash "$(dirname "$0")/git-noreply-legacy" "$@"

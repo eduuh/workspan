@@ -20,7 +20,7 @@
 # agent manifest (`catch_up: true` — it also re-fires on the day's first workspan event).
 set -eu
 
-workspan="${BN:-$HOME/.config/bn/workspan}"
+bn="${BN:-$HOME/.config/bn/workspan}"
 . "$(dirname "$0")/lib/m365-json.sh"   # m365_query_json — WorkIQ + local Copilot JSON normalizer
 
 command -v workiq >/dev/null 2>&1 || { echo "m365-sweep: workiq not found — skipping" >&2; exit 0; }

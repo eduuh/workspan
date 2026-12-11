@@ -23,7 +23,7 @@ pub(crate) use instruct::*;
 pub(crate) use kill::*;
 pub(crate) use pause::*;
 pub(crate) use read::*;
-pub(crate) use ssh_transport::{resolve_agent_transport, SSH_SHARED_CONNECTION};
+pub(crate) use ssh_transport::{resolve_agent_transport, shared_ssh, trace_ssh};
 pub(crate) use steer::*;
 pub(crate) use switch::*;
 
@@ -1184,16 +1184,10 @@ pub(crate) fn emit_agent_launch(
     let pinned_session = plan.session.clone().unwrap_or_default();
 
     // Resolve the resume-or-fresh decision *before* the placement guard, so the guard can record the
-    // id this launch will genuinely run under. Both probes are read-only filesystem checks.
-    if harness == Harness::Claude
-        && !plan.fresh
-        && plan
-            .resume_session
-            .as_deref()
-            .is_some_and(|id| !claude_has_session(&cwd, id))
-    {
-        eprintln!("workspan agent launch: recorded Claude session is missing; starting fresh");
-        plan.fresh = true;
+    // id this launch will genuinely run under. A recorded session filed under another directory
+    // (the pool slot this branch used to live in) is copied here first, so it resumes (t84).
+    if harness == Harness::Claude && !plan.fresh {
+        plan.fresh = plan.resume_session.as_deref().is_some_and(|id| !super::agent_resume::ready_to_resume(&cwd, id));
     }
     let has_transcripts = harness == Harness::Claude && claude_has_transcripts(&cwd);
     let copilot_resume = (harness == Harness::Copilot)

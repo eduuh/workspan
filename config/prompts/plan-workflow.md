@@ -16,7 +16,8 @@ require this workflow.
 2. **Locate the artifact.** Use the draft file named by the seed, otherwise run `workspan plan init`
    and use the path it reports. Do not guess its filesystem location.
 3. **Write the contract.** Include a one-line goal, 2-5 observable done-when criteria with this
-   repo's actual commands, ordered steps, risks, and open questions. Keep necessary tradeoff
+   repo's actual commands, ordered steps as `- [ ]` checkboxes under `## Steps` (what
+   `workspan plan next` and `plan check` read), risks, and open questions. Keep necessary tradeoff
    decisions with their rationale in the plan. Do not duplicate its checklist in a task list.
 4. **Resolve unknowns.** Ask on blockers. For a dispatched pipeline, follow its supplied return
    to investigation; otherwise report the concrete unanswered question and stop. Do not change

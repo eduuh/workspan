@@ -22,7 +22,8 @@ Run `workspan task enhance {{task}} --dry-run`. It prints the task, the SMART ga
 rejected it on, any operator steering, the context the operator captured, and the list of repos that
 exist. That packet is your brief — read it before touching anything.
 
-If it says the task already passes the gate, say so and stop. There is nothing to improve.
+If it says the task already passes the gate (`workspan task enhance {{task}} --check` exits 0), say
+so and stop. There is nothing to improve.
 
 ## 2. Read what the operator already captured
 
@@ -71,7 +72,7 @@ there. Stopping is a correct outcome.
 
 ## 5. Close out
 
-Re-run `workspan task enhance {{task}} --dry-run` to confirm the gate's verdict changed, and report in one
-or two lines: what you grounded it to, and either that it now passes or which gap is still open and
+Run `workspan task enhance {{task}} --check`: exit 0 means it now passes, otherwise it lists each
+gap still open. Report in one or two lines: what you grounded it to, and either that it now passes or which gap is still open and
 why. Then `workspan reflect "skill:task-enhance — …"` with anything that would make this stage sharper
 next time.

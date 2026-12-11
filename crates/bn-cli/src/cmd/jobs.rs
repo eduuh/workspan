@@ -1,31 +1,9 @@
 //! Native cron-job implementations. The name → fn table lives in [`crate::cmd::job_registry`].
 use crate::*;
-use std::cell::RefCell;
 
-thread_local! {
-    static NATIVE_JOB_OUTPUT: RefCell<String> = const { RefCell::new(String::new()) };
-}
-
-pub(crate) fn reset_native_job_output() {
-    NATIVE_JOB_OUTPUT.with(|output| output.borrow_mut().clear());
-}
-
-pub(crate) fn take_native_job_output() -> String {
-    NATIVE_JOB_OUTPUT.with(|output| std::mem::take(&mut *output.borrow_mut()))
-}
-
-pub(crate) fn native_job_line(line: &str, error: bool) {
-    if error {
-        eprintln!("{line}");
-    } else {
-        println!("{line}");
-    }
-    NATIVE_JOB_OUTPUT.with(|output| {
-        let mut output = output.borrow_mut();
-        output.push_str(line);
-        output.push('\n');
-    });
-}
+pub(crate) use bn_core::job_output::{
+    native_job_line, reset_native_job_output, take_native_job_output,
+};
 
 /// Run one cadence tick: every job in `children`, in order, through the normal `workspan run` path.
 ///
@@ -85,6 +63,8 @@ pub(crate) fn job_watch(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
     // Nothing else ran this sweep, so unattended agents sat on their first prompt.
     crate::cmd::agent_approve::sweep(cfg, false, false);
     emit_watch(cfg, true, 30, bn_core::agent::DEFAULT_STUCK_MINS, false);
+    // Waits ignored 10+ minutes while you are away from tmux go to the phone, if ntfy is set.
+    crate::cmd::escalate::run(cfg);
     // Watchdogs ride the 2-minute cron too, so a timer lands within ~2m instead of ~5m.
     let db = bn_core::coord::CoordDb::open_default();
     crate::cmd::watchdog::tick_opened(cfg, db, bn_core::util::now_epoch_secs());
@@ -222,7 +202,8 @@ pub(crate) fn run_native_job(
 /// into monthly aggregates. Idempotent, so a weekly (or caught-up-after-a-miss) run is always safe;
 /// chronicles and retro transcripts are exempt. Always exits 0 — retention is best-effort
 /// housekeeping, never a page.
-/// `jobs/wt-cleanup.sh` — reclaim merged-PR worktrees and leaked pipeline scratch checkouts.
+/// `jobs/wt-cleanup.sh` — reclaim merged-PR worktrees, leaked pipeline scratch checkouts,
+/// and the checkouts of branch worktrees idle for two weeks (branch kept).
 pub(crate) fn job_wt_cleanup(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
     // #534: clear orphaned merged-but-dirty notices whose worktrees were reaped out of band before
     // reclaiming the current crop — decoupled from the single `cleanup_one` removal path.

@@ -177,6 +177,9 @@ jobs:
       - name: Installer tmux floor
         run: bash scripts/check-install-tmux.sh
 
+      - name: Installer piped from curl
+        run: bash scripts/check-install-bootstrap.sh
+
       - name: Installer stow packages
         run: bash scripts/check-install-stow.sh
 
@@ -194,6 +197,9 @@ jobs:
 
       - name: Entire project setup
         run: python3 scripts/test-entire-setup.py
+
+      - name: Workflow scripts skills call
+        run: python3 scripts/test-workflow-scripts.py
 
       - name: Task and execution workflow retirement
         run: python3 scripts/test-state-retirement.py

@@ -54,7 +54,7 @@ pub(crate) fn ensure_tmux_repo(
 /// open.
 ///
 /// A machine with no bn-managed clone has no session to ensure, and that is not a failure: a fresh
-/// box is what `setup-bn` is for, and a red cron row would say nothing useful. The Windows task
+/// box is what `setup-workspan` is for, and a red cron row would say nothing useful. The Windows task
 /// still wakes the distro every 30 minutes, so the cost is that WSL may idle out *between* wakes
 /// rather than staying up continuously.
 pub(crate) fn job_ensure_tmux(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {

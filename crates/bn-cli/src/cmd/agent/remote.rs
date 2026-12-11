@@ -8,7 +8,7 @@
 //! view; nothing here ends the agent. Launching the same branch again attaches to the agent that
 //! is already running instead of starting a second one.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub(super) fn launch_args(
     harness: super::Harness,
@@ -169,10 +169,8 @@ pub(crate) fn start(cfg: &crate::Config, host: &str, repo: &str, branch: &str, l
     let script = remote_start_script(&root, repo, branch, &window, launch);
     // Under sh whatever the login shell is: zsh reads `=word` as a path lookup, among other things.
     let remote = format!("sh -c {}", crate::wt::shq(&script));
-    let out = Command::new("ssh")
-        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"])
-        .args(super::SSH_SHARED_CONNECTION)
-        .args([host, remote.as_str()])
+    let out = super::shared_ssh(host, 15)
+        .arg(remote)
         .stdin(Stdio::null())
         .output();
     let (code, stdout, stderr) = match out {
@@ -214,10 +212,7 @@ pub(crate) fn attach(host: &str, repo: &str, branch: &str) -> ! {
 /// holds an editor or a shell (see `bn_core::agent::pick_agent_pane`), else the window itself.
 pub(crate) fn agent_pane(host: &str, window: &str) -> String {
     let fmt = "#{pane_id}\t#{pane_current_command}\t#{pane_active}";
-    std::process::Command::new("ssh")
-        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
-        .args(super::SSH_SHARED_CONNECTION)
-        .arg(host)
+    super::shared_ssh(host, 10)
         .arg(format!(
             "{} tmux list-panes -t {} -F {}",
             super::mesh::REMOTE_PATH,

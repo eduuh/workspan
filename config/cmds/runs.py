@@ -177,6 +177,10 @@ def summary(records, badge=False):
     if not records:
         return ""
     chosen, running, failed, unknown = summary_parts(records)
+    # On a tab, success is the expected outcome and says nothing: a tab only badges what wants a
+    # look. The right-hand summary still shows `<label> PASS` for the focused worktree.
+    if badge and chosen["state"] == "passed" and not failed and not unknown:
+        return ""
     state = DISPLAY_STATES[chosen["state"]]
     text = state if badge else f"{display_text(chosen['label'])[:24]} {state}"
     if chosen["state"] == "running":

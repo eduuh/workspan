@@ -36,7 +36,9 @@ repos=$(gh repo list "$OWNER" --limit 200 --no-archived --source --json name,pus
 
 running=$(lane_live redmain)
 started=0
-printf '%s\n' "$repos" | while read -r repo branch; do
+# Read on fd 3 from a heredoc, not a pipe: a piped loop is a subshell, so `started` never grew and
+# BN_RED_MAX was not enforced within one run; fd 3 keeps gh and the dispatch off the repo list.
+while read -r repo branch <&3; do
   [ -n "$repo" ] || continue
   # The latest completed run of each workflow on the default branch; the red ones, minus ignores.
   red=$(gh run list -R "$OWNER/$repo" --branch "$branch" --limit 40 \
@@ -70,5 +72,7 @@ printf '%s\n' "$repos" | while read -r repo branch; do
     lane_report "red-main: $repo $branch is red ($(printf '%s\n' "$fresh" | cut -f1 | paste -sd, -)); an agent is on it"
     started=$((started + 1))
   fi
-done
+done 3<<EOF
+$repos
+EOF
 exit 0

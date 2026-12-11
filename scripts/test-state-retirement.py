@@ -99,6 +99,8 @@ printf '%s\\n' '[{"id":12,"fields":{"System.Title":"Fix CI"}}]'
         subprocess.run(["git", "init", "-q", "-b", "main", str(repo)],
                        env=self.env, check=True)
         self.mock("bn", "#!/bin/sh\nexit 99\n")
+        # A workspan without `hook statusline`: this covers the shim's shell fallback.
+        self.mock("workspan", "#!/bin/sh\nexit 2\n")
         proc = subprocess.run(
             ["bash", str(ROOT / "config/workflow/bin/claude-statusline.sh")],
             input='{"model":{"display_name":"Model"}}', env=self.env, cwd=repo,
