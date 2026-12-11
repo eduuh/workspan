@@ -80,6 +80,66 @@ struct CreateWorktreeArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct WorkspaceRepo {
+    /// Repo name, as `workspan_repos` / `workspan repos list` spells it.
+    repo: String,
+    /// Branch for this repo (default: the workspace's `branch`).
+    #[serde(default)]
+    branch: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateWorkspaceArgs {
+    /// Workspace name: one plain path component, e.g. `auth-rework`.
+    name: String,
+    /// The repos the work touches. The first is the primary: `task` is bound to it.
+    repos: Vec<WorkspaceRepo>,
+    /// Branch for repos given without one (default: the workspace name).
+    #[serde(default)]
+    branch: Option<String>,
+    /// Base branch new branches fork from (default: each repo's default branch).
+    #[serde(default)]
+    base: Option<String>,
+    /// Workspan task id that owns the work: claimed for the primary repo, closed when the
+    /// workspace is done.
+    #[serde(default)]
+    task: Option<String>,
+    /// Cut named worktrees instead of leasing pool slots. Only when the pool is unavailable.
+    #[serde(default)]
+    cold: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceNameArgs {
+    /// Workspace name, as create_workspace / list_workspaces gives it.
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FinishWorkspaceArgs {
+    /// Workspace name.
+    name: String,
+    /// Release now even if some PRs are still open, discarding uncommitted changes. Only when
+    /// the user asked to abandon the work.
+    #[serde(default)]
+    force: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReturnWorktreeArgs {
+    /// Absolute path of the pool slot, as create_worktree / create_workspace returned it.
+    worktree: String,
+    /// Return it even with uncommitted changes (which are discarded).
+    #[serde(default)]
+    force: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CloneRepoArgs {
     /// Git URL: `https://…`, `ssh://…` or `git@host:owner/repo.git`. No other form is accepted.
     url: String,
@@ -102,6 +162,15 @@ fn plain_name(what: &str, value: &str) -> Result<(), ErrorData> {
             format!("{what} '{value}' is not a plain name"),
             None,
         ));
+    }
+    Ok(())
+}
+
+/// A workspace name becomes a file name: a plain name with no `/`.
+fn workspace_name(name: &str) -> Result<(), ErrorData> {
+    plain_name("name", name)?;
+    if name.contains('/') {
+        return Err(ErrorData::invalid_params("name must not contain '/'", None));
     }
     Ok(())
 }
@@ -289,7 +358,7 @@ impl BnOrchestratorServer {
 
     #[tool(
         name = "create_worktree",
-        description = "Get a working directory for a branch in any cloned repo, with no agent, task or tmux window: leases a warm pool slot (deps already cached), checks the branch out there (cutting it from `base` if it is new), and returns `worktree` — the path to work in. Idempotent: asking again for the same branch returns the same directory with `created: false`, and a branch already checked out elsewhere returns that directory. The default branch returns the repo's main worktree. If the pool is full the call fails with what to do; pass `cold: true` only then. When finished, hand a pooled slot back with `workspan wt pool return <worktree>`. Find repo names with workspan_repos or `workspan repos list`."
+        description = "Get a working directory for a branch in any cloned repo, with no agent, task or tmux window: leases a warm pool slot (deps already cached), checks the branch out there (cutting it from `base` if it is new), and returns `worktree` — the path to work in. Idempotent: asking again for the same branch returns the same directory with `created: false`, and a branch already checked out elsewhere returns that directory. The default branch returns the repo's main worktree. If the pool is full the call fails with what to do; pass `cold: true` only then. When finished, hand a pooled slot back with return_worktree. For work spanning several repos use create_workspace instead. Find repo names with workspan_repos or `workspan repos list`."
     )]
     async fn create_worktree(
         &self,
@@ -317,6 +386,126 @@ impl BnOrchestratorServer {
         Ok(CallToolResult::structured(
             env.get("data").cloned().unwrap_or(env),
         ))
+    }
+
+    /// Run `workspan --json <args>` and hand back the envelope's data.
+    fn data(&self, args: &[String]) -> Result<CallToolResult, ErrorData> {
+        let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+        let env = self.run_bn(&argv)?;
+        Ok(CallToolResult::structured(
+            env.get("data").cloned().unwrap_or(env),
+        ))
+    }
+
+    #[tool(
+        name = "create_workspace",
+        description = "Start one piece of work that spans several repos: leases a worktree in every repo (warm pool slots, each on its branch — by default one branch named after the workspace), all or nothing, and returns `entries` with each repo's `worktree` path. Idempotent: calling again returns the same paths and adds any repo not yet in it. The workspace is done only when EVERY repo's PR is merged or closed; until then cleanup holds a repo whose PR merged early, and once the last PR lands its slots are all returned automatically (and `task`, if given, is closed). Check progress with workspace_status."
+    )]
+    async fn create_workspace(
+        &self,
+        Parameters(a): Parameters<CreateWorkspaceArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        workspace_name(&a.name)?;
+        if a.repos.is_empty() {
+            return Err(ErrorData::invalid_params(
+                "repos must name at least one repo",
+                None,
+            ));
+        }
+        let mut args: Vec<String> = vec!["wt".into(), "workspace".into(), "create".into()];
+        for r in &a.repos {
+            plain_name("repo", &r.repo)?;
+            if r.repo.contains(':') {
+                return Err(ErrorData::invalid_params("repo must not contain ':'", None));
+            }
+            match r.branch.as_deref().filter(|s| !s.is_empty()) {
+                Some(b) => {
+                    plain_name("branch", b)?;
+                    args.push(format!("--repo={}:{b}", r.repo));
+                }
+                None => args.push(format!("--repo={}", r.repo)),
+            }
+        }
+        for (flag, value) in [("branch", &a.branch), ("base", &a.base), ("task", &a.task)] {
+            if let Some(v) = value.as_deref().filter(|s| !s.is_empty()) {
+                plain_name(flag, v)?;
+                args.push(format!("--{flag}={v}"));
+            }
+        }
+        if a.cold {
+            args.push("--cold".into());
+        }
+        args.push("--".into());
+        args.push(a.name.clone());
+        self.data(&args)
+    }
+
+    #[tool(
+        name = "workspace_status",
+        description = "One workspace's repos: each worktree path, branch, PR state (MERGED/OPEN/CLOSED/NONE), uncommitted and unpushed-ahead counts, plus `done` (every PR merged or closed) and `pending` (the repos still open)."
+    )]
+    async fn workspace_status(
+        &self,
+        Parameters(a): Parameters<WorkspaceNameArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        workspace_name(&a.name)?;
+        self.data(&[
+            "wt".into(),
+            "workspace".into(),
+            "status".into(),
+            "--".into(),
+            a.name,
+        ])
+    }
+
+    #[tool(
+        name = "list_workspaces",
+        description = "Every multi-repo workspace on this machine, with its repos, branches and worktree paths."
+    )]
+    async fn list_workspaces(
+        &self,
+        Parameters(_a): Parameters<EmptyArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.data(&["wt".into(), "workspace".into(), "list".into()])
+    }
+
+    #[tool(
+        name = "finish_workspace",
+        description = "Release a workspace now instead of waiting for the cleanup sweep: if every PR is merged or closed, returns every slot and closes its task; otherwise reports `pending` and changes nothing. A repo with uncommitted changes is kept (reported in `kept`). `force: true` releases regardless and discards uncommitted work — only when the user abandons the work."
+    )]
+    async fn finish_workspace(
+        &self,
+        Parameters(a): Parameters<FinishWorkspaceArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        workspace_name(&a.name)?;
+        let mut args: Vec<String> = vec!["wt".into(), "workspace".into(), "finish".into()];
+        if a.force {
+            args.push("--force".into());
+        }
+        args.extend(["--".into(), a.name]);
+        self.data(&args)
+    }
+
+    #[tool(
+        name = "return_worktree",
+        description = "Hand one pool slot back (from create_worktree, or a workspace repo you are dropping): resets it for the next tenant, keeping its cached deps. Refuses a slot with uncommitted changes unless `force`. A workspace repo returned this way leaves its workspace."
+    )]
+    async fn return_worktree(
+        &self,
+        Parameters(a): Parameters<ReturnWorktreeArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !std::path::Path::new(&a.worktree).is_absolute() || a.worktree.contains("..") {
+            return Err(ErrorData::invalid_params(
+                "worktree must be the absolute slot path create_worktree returned",
+                None,
+            ));
+        }
+        let mut args: Vec<String> = vec!["wt".into(), "pool".into(), "return".into()];
+        if a.force {
+            args.push("--force".into());
+        }
+        args.extend(["--".into(), a.worktree]);
+        self.data(&args)
     }
 
     #[tool(
@@ -457,8 +646,11 @@ impl ServerHandler for BnOrchestratorServer {
                  ranked next-action queue; list_attention for the attention list (each item tagged \
                  auto vs confirm — spin up the auto ones unattended, ask about the confirm ones); \
                  spin_up_work to create an isolated worktree+tmux window+seeded agent on any repo; \
-                 create_worktree for just a working directory on a branch (no agent, no task), and \
-                 clone_repo to bring a new repo onto the machine; \
+                 create_worktree for just a working directory on a branch (no agent, no task), \
+                 return_worktree to hand one back, and clone_repo to bring a new repo onto the machine; \
+                 create_workspace for work spanning several repos (a worktree in each, released \
+                 together once every repo's PR is merged or closed), with workspace_status, \
+                 list_workspaces and finish_workspace; \
                  list_agents for the live fleet (both harnesses) and send_to_agent to steer one. \
                  Every spun-up agent is fully isolated and keeps its own workspan note."
                     .to_string(),
@@ -529,5 +721,20 @@ mod tests {
         let parsed = serde_json::from_value::<SpinUpArgs>(args).unwrap();
         assert_eq!(parsed.skill.as_deref(), Some("debug"));
         assert!(parsed.verify);
+    }
+
+    #[test]
+    fn workspace_args_reject_unknown_fields_and_path_names() {
+        let args = json!({"name": "w", "repos": [{"repo": "a"}, {"repo": "b", "branch": "x"}]});
+        let parsed = serde_json::from_value::<CreateWorkspaceArgs>(args).unwrap();
+        assert_eq!(parsed.repos[1].branch.as_deref(), Some("x"));
+        let args = json!({"name": "w", "repos": [{"repo": "a", "host": "box"}]});
+        assert!(serde_json::from_value::<CreateWorkspaceArgs>(args).is_err());
+        let args = json!({"worktree": "/p", "repo": "a"});
+        assert!(serde_json::from_value::<ReturnWorktreeArgs>(args).is_err());
+        for bad in ["a/b", "-x", "..", ""] {
+            assert!(workspace_name(bad).is_err(), "{bad:?}");
+        }
+        assert!(workspace_name("auth-rework").is_ok());
     }
 }
