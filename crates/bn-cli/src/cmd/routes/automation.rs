@@ -179,6 +179,11 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
             Some(AgentCmd::Msg { target, text, from }) => {
                 emit_agent_msg(cfg, &target, &text, from.as_deref(), json)
             }
+            Some(AgentCmd::Finish {
+                summary,
+                title,
+                attn,
+            }) => std::process::exit(crate::cmd::agent_finish::run(summary, title, attn)),
             Some(AgentCmd::Done {
                 summary,
                 pr,

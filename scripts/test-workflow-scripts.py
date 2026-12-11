@@ -156,6 +156,11 @@ class FinishTests(ScriptTest):
         self.scripts = self.root / "scripts"
         self.scripts.mkdir()
         shutil.copy(BIN / "finish.sh", self.scripts / "finish.sh")
+        shutil.copy(BIN / "finish-legacy.sh", self.scripts / "finish-legacy.sh")
+        # The logic is tested in Rust (cmd/agent_finish.rs); with a binary that predates
+        # `agent finish`, these cover the shim's fallback to the shell version.
+        self.fake("workspan", '#!/bin/sh\ncase "$1 $2" in "agent finish") exit 2 ;; esac\n'
+                  'printf \'%s\\n\' "$*" >> "$CALLS"\n')
         (self.scripts / "draft-pr.sh").write_text(
             "#!/bin/sh\necho 'draft-pr: https://github.com/x/y/pull/9'\n")
         (self.scripts / "draft-pr.sh").chmod(0o755)

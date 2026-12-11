@@ -77,7 +77,7 @@ fn gh(dir: &Path, args: &[&str]) -> Option<String> {
 pub(crate) fn run(title: Option<String>) -> i32 {
     let dir = std::env::current_dir().unwrap_or_else(|_| ".".into());
     match draft(&dir, title) {
-        Ok(()) => 0,
+        Ok(_) => 0,
         Err(msg) => {
             eprintln!("draft-pr: {msg}");
             1
@@ -85,7 +85,8 @@ pub(crate) fn run(title: Option<String>) -> i32 {
     }
 }
 
-fn draft(dir: &Path, title: Option<String>) -> Result<(), String> {
+/// Open (or find) the branch's draft PR: Ok(Some(url)), or Ok(None) for a non-GitHub origin.
+pub(crate) fn draft(dir: &Path, title: Option<String>) -> Result<Option<String>, String> {
     let branch = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])
         .ok_or("detached HEAD — nothing to open a PR for")?;
     let base = default_branch(dir);
@@ -94,7 +95,7 @@ fn draft(dir: &Path, title: Option<String>) -> Result<(), String> {
     }
     if !on_github(dir) {
         say("origin is not GitHub — skipped (ADO not supported yet)");
-        return Ok(());
+        return Ok(None);
     }
     // commit-privacy, before anything can be pushed: the identity a new commit would get, and
     // every commit not yet on a remote.
@@ -111,7 +112,7 @@ fn draft(dir: &Path, title: Option<String>) -> Result<(), String> {
             git_run(dir, &["push", "-q", "-u", "origin", &branch])?;
         }
         record(&url);
-        return Ok(());
+        return Ok(Some(url));
     }
     git_run(dir, &["fetch", "-q", "origin", &base])?;
     let ahead = git(dir, &["rev-list", "--count", &format!("origin/{base}..HEAD")]);
@@ -127,7 +128,7 @@ fn draft(dir: &Path, title: Option<String>) -> Result<(), String> {
     )
     .ok_or("gh pr create failed")?;
     record(&url);
-    Ok(())
+    Ok(Some(url))
 }
 
 fn existing_pr(dir: &Path, branch: &str) -> Option<String> {
@@ -196,6 +197,6 @@ mod tests {
         sh(d, &["init", "-q", "-b", "main"]);
         sh(d, &["remote", "add", "origin", "https://dev.azure.com/o/p/_git/r"]);
         sh(d, &["checkout", "-q", "-b", "feat"]);
-        assert_eq!(draft(d, None), Ok(()));
+        assert_eq!(draft(d, None), Ok(None));
     }
 }

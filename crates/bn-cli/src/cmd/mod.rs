@@ -4,6 +4,7 @@
 //! thin per-CLI-group dispatch matches that delegate into those handlers.
 
 pub(crate) mod agent;
+pub(crate) mod agent_finish;
 pub(crate) mod agent_resume;
 pub(crate) mod close_out;
 pub(crate) mod ensure_tmux;
