@@ -420,6 +420,43 @@ fn re_adding_without_a_name_keeps_the_name() {
 }
 
 #[test]
+fn re_saving_an_expired_page_normalizes_its_origin_and_restores_visibility() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = empty_cfg(tmp.path());
+    let first = add(
+        &cfg,
+        "https://EXAMPLE.com:443/board?q={id}#old",
+        Some("Team board"),
+        &["work".into()],
+        None,
+        None,
+        "2026-10-01",
+    )
+    .unwrap();
+    touch(&cfg, &first.id, "2026-10-01").unwrap();
+    set_expiry(&cfg, &first.id, "2026-10-01", 1).unwrap();
+    let saved = add(
+        &cfg,
+        "https://example.com/board?q={id}#new",
+        None,
+        &["work".into()],
+        None,
+        None,
+        "2026-10-09",
+    )
+    .unwrap();
+
+    assert_eq!(saved.id, first.id);
+    assert_eq!(saved.url, "https://example.com/board?q={id}");
+    assert_eq!(saved.name, "Team board");
+    assert_eq!(saved.uses, 1);
+    assert_eq!(saved.created, "2026-10-01");
+    assert_eq!(saved.expires, None);
+    assert_eq!(read(&cfg).len(), 1);
+    assert_eq!(ranked(&read(&cfg), None, "2026-10-09").len(), 1);
+}
+
+#[test]
 fn reading_a_legacy_store_collapses_fragment_variants() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = empty_cfg(tmp.path());

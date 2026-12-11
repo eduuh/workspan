@@ -105,6 +105,52 @@ fn invalid_ttl_fails_before_saving_a_link() -> anyhow::Result<()> {
 
 #[test]
 #[ignore = "e2e: needs a built workspan binary"]
+fn repeated_saves_restore_one_visible_link_without_losing_its_name() -> anyhow::Result<()> {
+    let sb = sandbox()?;
+    let first = sb.workspan([
+        "links",
+        "add",
+        "https://EXAMPLE.test:443/guide#old",
+        "--category",
+        "knowledge",
+        "--name",
+        "Project guide",
+        "--ttl",
+        "1d",
+        "--json",
+    ])?;
+    first.expect_success()?;
+    let first: Value = serde_json::from_str(&first.stdout)?;
+    let path = sb.path("notes/links.md");
+    let store = std::fs::read_to_string(&path)?;
+    std::fs::write(path, store.replace("2026-01-16", "2026-01-14"))?;
+    let again = sb.workspan([
+        "links",
+        "add",
+        "https://example.test/guide#new",
+        "--category",
+        "knowledge",
+        "--json",
+    ])?;
+    again.expect_success()?;
+    let again: Value = serde_json::from_str(&again.stdout)?;
+    assert_eq!(again["data"]["id"], first["data"]["id"]);
+    assert_eq!(again["data"]["name"], "Project guide");
+    assert_eq!(again["data"]["expires"], Value::Null);
+
+    let listed = sb.workspan(["links", "list", "--json"])?;
+    listed.expect_success()?;
+    let listed: Value = serde_json::from_str(&listed.stdout)?;
+    assert_eq!(listed["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        listed["data"]["items"][0]["url"],
+        "https://example.test/guide"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "e2e: needs a built workspan binary"]
 fn the_category_flag_remains_required() -> anyhow::Result<()> {
     let sb = sandbox()?;
 
