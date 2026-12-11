@@ -1,7 +1,7 @@
 //! `workspan tmux-peek [--window <id>]` — look at an agent's screen and answer it without leaving
 //! the window you are in.
 //!
-//! Runs inside a `display-popup` (`prefix y`, or right-click an item on the second status row).
+//! Runs inside a `display-popup` (`prefix a`, or right-click an item on the second status row).
 //! It prints the bottom of the agent pane's screen, with colours, under a one-line header, then
 //! reads one line. A non-empty line is typed into that pane and followed by Enter; an empty line
 //! closes the popup and sends nothing. `:j` jumps to the window instead.

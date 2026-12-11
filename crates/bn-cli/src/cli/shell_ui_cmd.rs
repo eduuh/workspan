@@ -108,7 +108,7 @@ pub(crate) enum CmdShellUi {
         #[arg(long)]
         refresh: bool,
     },
-    /// Peek at an agent's screen and reply without leaving your window (prefix y; right-click a
+    /// Peek at an agent's screen and reply without leaving your window (prefix a; right-click a
     /// second-row item). Defaults to the window prefix Tab would jump to.
     TmuxPeek {
         /// Window id (`@12`) to peek at.

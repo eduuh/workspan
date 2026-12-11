@@ -3,12 +3,13 @@
 # Shell productivity companions for the workflow layer — not required by workspan itself, but they pay
 # for themselves on top of it: zoxide for jumping between pool-slot worktrees by fragment, bat for
 # reading task/plan output with highlighting, eza for a quick tree of active worktrees, and
-# delta as git's diff pager for `workspan why` / review-gate diffs. Sourced by install.sh and its check.
+# delta as git's diff pager for `workspan why` / review-gate diffs, and the TUIs the tmux Tools
+# popups open (yazi, btop, lazydocker, k9s). Sourced by install.sh and its check.
 # Full mode installs these by default; --shell-clis / BN_INSTALL_SHELL_CLIS=1 enables core mode.
 #
 # Non-fatal by design, same posture as install-tmux.sh's build step: a missing tool here
 # never blocks the workflow layer, it just means those niceties stay off until installed by hand.
-BN_SHELL_CLIS="zoxide bat eza delta"
+BN_SHELL_CLIS="zoxide bat eza delta yazi btop lazydocker k9s"
 
 # The apt/dnf/yum/pacman/brew package name for $1, when it differs from the command name.
 # `delta` the command ships as `git-delta` on every package manager but brew (name collision with
