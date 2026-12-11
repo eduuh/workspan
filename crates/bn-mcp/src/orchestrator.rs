@@ -86,6 +86,10 @@ struct WorkspaceRepo {
     /// Branch for this repo (default: the workspace's `branch`).
     #[serde(default)]
     branch: Option<String>,
+    /// Mesh machine to lease it on (its ssh alias, as `workspan machine mesh` lists it), or `auto`
+    /// to let the mesh choose one that has the repo. Default: this machine.
+    #[serde(default)]
+    host: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -160,6 +164,21 @@ fn plain_name(what: &str, value: &str) -> Result<(), ErrorData> {
     if bad {
         return Err(ErrorData::invalid_params(
             format!("{what} '{value}' is not a plain name"),
+            None,
+        ));
+    }
+    Ok(())
+}
+
+/// An ssh alias, the rule `agent launch --host` applies: never a flag, nothing but alias characters.
+fn ssh_host(host: &str) -> Result<(), ErrorData> {
+    let ok = !host.starts_with('-')
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if !ok {
+        return Err(ErrorData::invalid_params(
+            format!("host '{host}' is not a mesh machine name"),
             None,
         ));
     }
@@ -399,7 +418,7 @@ impl BnOrchestratorServer {
 
     #[tool(
         name = "create_workspace",
-        description = "Start one piece of work that spans several repos: leases a worktree in every repo (warm pool slots, each on its branch — by default one branch named after the workspace), all or nothing, and returns `entries` with each repo's `worktree` path. Idempotent: calling again returns the same paths and adds any repo not yet in it. The workspace is done only when EVERY repo's PR is merged or closed; until then cleanup holds a repo whose PR merged early, and once the last PR lands its slots are all returned automatically (and `task`, if given, is closed). Check progress with workspace_status."
+        description = "Start one piece of work that spans several repos: leases a worktree in every repo (warm pool slots, each on its branch — by default one branch named after the workspace), all or nothing, and returns `entries` with each repo's `worktree` path. Idempotent: calling again returns the same paths and adds any repo not yet in it. A repo may live on another mesh machine: give it `host` (an ssh alias from the mesh, or `auto`), and its worktree is leased there over ssh; its `worktree` path is on that machine. The workspace is done only when EVERY repo's PR is merged or closed; until then cleanup holds a repo whose PR merged early, and once the last PR lands its slots are all returned automatically (and `task`, if given, is closed). Check progress with workspace_status."
     )]
     async fn create_workspace(
         &self,
@@ -418,13 +437,22 @@ impl BnOrchestratorServer {
             if r.repo.contains(':') {
                 return Err(ErrorData::invalid_params("repo must not contain ':'", None));
             }
-            match r.branch.as_deref().filter(|s| !s.is_empty()) {
-                Some(b) => {
-                    plain_name("branch", b)?;
-                    args.push(format!("--repo={}:{b}", r.repo));
+            let mut spec = r.repo.clone();
+            if let Some(b) = r.branch.as_deref().filter(|s| !s.is_empty()) {
+                plain_name("branch", b)?;
+                if b.contains('@') {
+                    return Err(ErrorData::invalid_params(
+                        "branch must not contain '@'",
+                        None,
+                    ));
                 }
-                None => args.push(format!("--repo={}", r.repo)),
+                spec = format!("{spec}:{b}");
             }
+            if let Some(h) = r.host.as_deref().filter(|s| !s.is_empty()) {
+                ssh_host(h)?;
+                spec = format!("{spec}@{h}");
+            }
+            args.push(format!("--repo={spec}"));
         }
         for (flag, value) in [("branch", &a.branch), ("base", &a.base), ("task", &a.task)] {
             if let Some(v) = value.as_deref().filter(|s| !s.is_empty()) {
@@ -442,7 +470,7 @@ impl BnOrchestratorServer {
 
     #[tool(
         name = "workspace_status",
-        description = "One workspace's repos: each worktree path, branch, PR state (MERGED/OPEN/CLOSED/NONE), uncommitted and unpushed-ahead counts, plus `done` (every PR merged or closed) and `pending` (the repos still open)."
+        description = "One workspace's repos: each worktree path, its host machine (with `reachable` for another machine), branch, PR state (MERGED/OPEN/CLOSED/NONE), uncommitted and unpushed-ahead counts, plus `done` (every PR merged or closed) and `pending` (the repos still open)."
     )]
     async fn workspace_status(
         &self,
@@ -648,7 +676,8 @@ impl ServerHandler for BnOrchestratorServer {
                  spin_up_work to create an isolated worktree+tmux window+seeded agent on any repo; \
                  create_worktree for just a working directory on a branch (no agent, no task), \
                  return_worktree to hand one back, and clone_repo to bring a new repo onto the machine; \
-                 create_workspace for work spanning several repos (a worktree in each, released \
+                 create_workspace for work spanning several repos, on this or other mesh machines \
+                 (a worktree in each, released \
                  together once every repo's PR is merged or closed), with workspace_status, \
                  list_workspaces and finish_workspace; \
                  list_agents for the live fleet (both harnesses) and send_to_agent to steer one. \
@@ -728,7 +757,7 @@ mod tests {
         let args = json!({"name": "w", "repos": [{"repo": "a"}, {"repo": "b", "branch": "x"}]});
         let parsed = serde_json::from_value::<CreateWorkspaceArgs>(args).unwrap();
         assert_eq!(parsed.repos[1].branch.as_deref(), Some("x"));
-        let args = json!({"name": "w", "repos": [{"repo": "a", "host": "box"}]});
+        let args = json!({"name": "w", "repos": [{"repo": "a", "path": "/x"}]});
         assert!(serde_json::from_value::<CreateWorkspaceArgs>(args).is_err());
         let args = json!({"worktree": "/p", "repo": "a"});
         assert!(serde_json::from_value::<ReturnWorktreeArgs>(args).is_err());
@@ -736,5 +765,18 @@ mod tests {
             assert!(workspace_name(bad).is_err(), "{bad:?}");
         }
         assert!(workspace_name("auth-rework").is_ok());
+    }
+
+    #[test]
+    fn a_workspace_host_is_a_plain_alias() {
+        let args = json!({"name": "w", "repos": [{"repo": "a", "host": "edd"}]});
+        let parsed = serde_json::from_value::<CreateWorkspaceArgs>(args).unwrap();
+        assert_eq!(parsed.repos[0].host.as_deref(), Some("edd"));
+        for ok in ["edd", "auto", "vivs-macbook-pro"] {
+            assert!(ssh_host(ok).is_ok(), "{ok}");
+        }
+        for bad in ["-oProxyCommand=x", "a b", "u@h", "x;y", "a/b"] {
+            assert!(ssh_host(bad).is_err(), "{bad:?}");
+        }
     }
 }
