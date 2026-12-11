@@ -6,8 +6,9 @@ keywords: [testing-principles, testing, principles, language-agnostic, including
 ---
 1. Read the repository's existing test strategy and affected test suite.
 2. Load `workspan skills render testing-principles-reference` for the full standards.
-3. Test the introduced or fixed behavior and meaningful edge cases. Use a failing-before/
-   passing-after check when practical; do not restate constants or framework behavior,
-   invent coverage thresholds, or fix unrelated tests.
+3. Write the fewest tests that prove the introduced or fixed behavior: usually one, plus one
+   for a failure mode that is likely and costly. Do not test every scenario, permutation,
+   boundary or error path. Use a failing-before/passing-after check when practical; do not
+   restate constants or framework behavior, invent coverage thresholds, or fix unrelated tests.
 4. Run the smallest existing checks covering the change and widen only when failures,
    risk, or repository policy require it.

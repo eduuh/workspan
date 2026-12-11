@@ -38,7 +38,7 @@ change, verify it, and hand it back.
    instructions. Keep integration and shared writes with the main owner. If the scope
    proves wrong, stop and resolve it rather than silently expanding the task.
 
-5. **Verify the integrated result.** Add or update the narrowest tests proving the behavior.
+5. **Verify the integrated result.** Add or update the fewest, narrowest tests proving the behavior; do not test every scenario.
    Run the relevant repository checks on the final revision, confirm the reproduction
    passes, and check every acceptance criterion. Use a fresh reviewer for substantial or
    risky changes when independence adds value; do not blindly duplicate completed checks.
