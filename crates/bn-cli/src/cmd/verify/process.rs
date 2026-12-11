@@ -21,6 +21,18 @@ pub(super) struct Signals {
     _lock: MutexGuard<'static, ()>,
 }
 
+pub(super) fn preflight(timed: bool) -> io::Result<()> {
+    #[cfg(not(target_os = "linux"))]
+    if timed && observe_command(Command::new("/bin/ps").args(["-axo", "pgid=,stat="]), 0).is_none()
+    {
+        return Err(io::Error::other(
+            "execution deadlines require a reliable owned-group observer",
+        ));
+    }
+    let _ = timed;
+    Ok(())
+}
+
 impl Signals {
     #[allow(
         unsafe_code,
@@ -396,15 +408,6 @@ pub(super) fn run(
     deadline: Option<Instant>,
     signals: &Signals,
 ) -> Result<ProcessResult, ProcessError> {
-    #[cfg(not(target_os = "linux"))]
-    if deadline.is_some()
-        && observe_command(Command::new("/bin/ps").args(["-axo", "pgid=,stat="]), 0).is_none()
-    {
-        return Err(ProcessError {
-            error: io::Error::other("execution deadlines require a reliable owned-group observer"),
-            spawn_failed: true,
-        });
-    }
     let mut owned = OwnedChild::spawn(command, log).map_err(|error| ProcessError {
         error,
         spawn_failed: true,

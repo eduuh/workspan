@@ -297,7 +297,8 @@ pub(crate) fn run_verify_gate_observed(
         identity: options.identity,
         ..VerificationOutcome::default()
     };
-    let signals = process::Signals::install();
+    let signals =
+        process::preflight(options.timeout.is_some()).and_then(|_| process::Signals::install());
     before_spawn();
     let start = std::time::Instant::now();
     outcome.started_at = bn_core::util::now_stamp();
@@ -309,22 +310,27 @@ pub(crate) fn run_verify_gate_observed(
         log.lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(b"invalid execution deadline\n");
-    } else if let Ok(signals) = signals {
-        execute_gate(
-            gate,
-            cwd,
-            stream,
-            cargo_target_dir,
-            &log,
-            deadline,
-            &signals,
-            &mut outcome,
-        );
     } else {
-        outcome.terminal = TerminalOutcome::SpawnFailed;
-        log.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(b"could not install scoped signal handlers\n");
+        match signals {
+            Ok(signals) => execute_gate(
+                gate,
+                cwd,
+                stream,
+                cargo_target_dir,
+                &log,
+                deadline,
+                &signals,
+                &mut outcome,
+            ),
+            Err(error) => {
+                outcome.terminal = TerminalOutcome::SpawnFailed;
+                let message = format!("could not prepare verification: {error}\n");
+                log.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(message.as_bytes());
+                eprintln!("verify: {message}");
+            }
+        }
     }
     outcome.cleanup_complete = true;
     outcome.finished_at = bn_core::util::now_stamp();
