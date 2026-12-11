@@ -108,6 +108,10 @@ pub fn config_root() -> PathBuf {
 /// `~/projects/branch-notes-work/bn` fallback is folded into it on first use (see
 /// [`super::legacy_work`]).
 pub fn notes_roots() -> (PathBuf, PathBuf) {
+    notes_roots_with_migration(true)
+}
+
+fn notes_roots_with_migration(migrate: bool) -> (PathBuf, PathBuf) {
     if let Some(dir) = non_empty_env("BN_NOTES_DIR") {
         let work = non_empty_env("BN_NOTES_DIR_WORK")
             .map(PathBuf::from)
@@ -118,13 +122,15 @@ pub fn notes_roots() -> (PathBuf, PathBuf) {
     let personal = PathBuf::from(format!("{home}/projects/branch-notes"));
     static MIGRATE: std::sync::Once = std::sync::Once::new();
     // Unit tests never touch the real home's notes; `legacy_work` tests the merge directly.
-    MIGRATE.call_once(|| {
-        #[cfg(not(test))]
-        super::legacy_work::migrate(
-            &PathBuf::from(format!("{home}/projects/branch-notes-work")),
-            &personal,
-        )
-    });
+    if migrate {
+        MIGRATE.call_once(|| {
+            #[cfg(not(test))]
+            super::legacy_work::migrate(
+                &PathBuf::from(format!("{home}/projects/branch-notes-work")),
+                &personal,
+            )
+        });
+    }
     let work_tree = PathBuf::from(format!("{home}/projects/notes/bn"));
     let work = if work_tree.is_dir() {
         work_tree
@@ -132,6 +138,69 @@ pub fn notes_roots() -> (PathBuf, PathBuf) {
         personal.clone()
     };
     (personal, work)
+}
+
+pub(super) struct PassiveLocations {
+    pub roots: (PathBuf, PathBuf),
+    pub hostname: String,
+    pub paths: Vec<PathBuf>,
+}
+
+pub(super) fn passive_locations() -> std::io::Result<PassiveLocations> {
+    let roots = notes_roots_with_migration(false);
+    if non_empty_env("BN_NOTES_DIR").is_none() {
+        require_migrated(&PathBuf::from(format!(
+            "{}/projects/branch-notes-work",
+            home()
+        )))?;
+    }
+    let machine = match non_empty_env("BN_HOSTNAME") {
+        Some(machine) => machine,
+        None => super::util::machine_identity_passive()?,
+    };
+    if let Some(path) = non_empty_env("BN_CONFIG") {
+        return Ok(PassiveLocations {
+            roots,
+            hostname: machine,
+            paths: vec![path.into()],
+        });
+    }
+    require_migrated(&config_dir().join("config.toml"))?;
+    if cfg!(unix) && non_empty_env("BN_HOME").is_none() && non_empty_env("BN_CONFIG_DIR").is_none()
+    {
+        let old = PathBuf::from(format!("{}/.config/bn", home()));
+        if old.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+            require_migrated(&old)?;
+        }
+    }
+    let root = if !roots.0.is_dir() && roots.1.is_dir() {
+        &roots.1
+    } else {
+        &roots.0
+    };
+    let paths = vec![
+        root.join("config.toml"),
+        root.join(&machine).join("config.toml"),
+    ];
+    Ok(PassiveLocations {
+        roots,
+        hostname: machine,
+        paths,
+    })
+}
+
+fn require_migrated(path: &std::path::Path) -> std::io::Result<()> {
+    match path.symlink_metadata() {
+        Ok(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!(
+                "inspection requires migration of {}; run a normal invocation explicitly to migrate",
+                path.display()
+            ),
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// This machine's name: `$BN_HOSTNAME`, else the pinned identity. Never empty, so a machine whose

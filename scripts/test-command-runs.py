@@ -2,6 +2,7 @@
 """Exercise durable command results through the shipped runner and inspector."""
 import json
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import pty
@@ -16,11 +17,14 @@ import tempfile
 import termios
 import time
 import unittest
+from unittest import mock
+import runpy
 
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "config/cmds/run.sh"
 INSPECTOR = ROOT / "config/cmds/runs.sh"
+RUNS = runpy.run_path(str(ROOT / "config/cmds/runs.py"))
 
 
 class RunTestCase(unittest.TestCase):
@@ -31,6 +35,8 @@ class RunTestCase(unittest.TestCase):
         self.workspace = self.root / "workspace with spaces"
         self.workspace.mkdir()
         self.env = dict(os.environ, XDG_CACHE_HOME=str(self.root / "cache"))
+        for variable in RUNS["CORRELATION_ENV"].values():
+            self.env.pop(variable, None)
 
     def command(self, code, *arguments, label="build", cwd=None):
         return subprocess.run(
@@ -74,6 +80,168 @@ class RunTestCase(unittest.TestCase):
 
 
 class RunTests(RunTestCase):
+    def test_empty_timeline_uid_never_dispatches_legacy_modes(self):
+        for extra in ([], ["--rerun", "unused"]):
+            with self.subTest(extra=extra):
+                legacy = mock.Mock(side_effect=AssertionError("legacy dispatch"))
+                with mock.patch.object(sys, "argv", ["runs.py", "--timeline", "", *extra]), \
+                        mock.patch.dict(RUNS["main"].__globals__, {
+                            "read_records": legacy, "find_record": legacy, "rerun": legacy,
+                        }), mock.patch("sys.stderr"):
+                    try:
+                        code = RUNS["main"]()
+                    except SystemExit as error:
+                        code = error.code
+                self.assertNotEqual(code, 0)
+                legacy.assert_not_called()
+
+    def test_correlation_survives_updates_and_reruns_refuse_ambiguous_tasks(self):
+        correlation = {
+            "task_uid": "task-stable", "attempt_id": "attempt-old", "session_id": "session-old",
+            "node_id": "node-a", "verification_run_id": "gate-old",
+        }
+        self.env.update({RUNS["CORRELATION_ENV"][key]: value for key, value in correlation.items()})
+        self.assertEqual(self.command("pass").returncode, 0)
+        original = self.records()[0]
+        self.assertEqual({key: original[key] for key in correlation}, correlation)
+        self.assertEqual(self.inspect("--rerun", original["id"]).returncode, 0)
+        retry = self.records()[0]
+        self.assertNotEqual(retry["id"], original["id"])
+        self.assertEqual(retry["task_uid"], original["task_uid"])
+        self.assertNotIn("attempt_id", retry)
+        self.assertNotIn("session_id", retry)
+        self.assertNotIn("verification_run_id", retry)
+        self.env["BN_CMD_TASK_UID"] = "different-pool-occupant"
+        result = self.inspect("--rerun", original["id"], check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ambiguous rerun task attribution", result.stderr)
+        self.assertEqual(len(self.records()), 2)
+
+    def test_task_timeline_spans_retired_worktrees_and_offline_sources_without_writes(self):
+        self.git("init", "-q", str(self.workspace))
+        self.git("-C", str(self.workspace), "commit", "--allow-empty", "-qm", "seed")
+        other = self.root / "retired pool slot"
+        self.git("-C", str(self.workspace), "worktree", "add", "-qb", "other", str(other))
+        self.env.update(BN_CMD_TASK_UID="stable-task", BN_CMD_NODE_ID="node-a")
+        self.command("raise SystemExit(7)", label="private-label")
+        self.env["BN_CMD_ATTEMPT_ID"] = "retry"
+        self.command("pass", cwd=other)
+        retained = self.records(cwd=other)[0]
+        (other / ".git").unlink()
+        other.rmdir()
+        self.env["BN_CMD_TASK_UID"] = "unrelated-task"
+        self.command("pass")
+        self.env.pop("BN_CMD_TASK_UID")
+        self.command("pass")
+        remote = self.root / "offline machine runs"
+        remote_record = dict(retained, node_id="node-b", workspace="/offline/pool/9",
+                             cwd="/offline/pool/9", attempt_id="remote-attempt", state="running",
+                             started_at=retained["started_at"] + 1, finished_at=None, exit_code=None)
+        directory = remote / hashlib.sha256(remote_record["workspace"].encode()).hexdigest()
+        directory.mkdir(parents=True)
+        (directory / f"{retained['id']}.json").write_text(json.dumps(remote_record))
+        cache = self.root / "cache"
+
+        def snapshot():
+            return {path: (path.read_bytes(), path.stat().st_mtime_ns)
+                    for root in (cache, remote) for path in root.rglob("*") if path.is_file()}
+
+        before = snapshot()
+        result = self.inspect("--timeline", "stable-task", "--json", "--source", f"node-b={remote}")
+        timeline = json.loads(result.stdout)
+        self.assertFalse(timeline["incomplete"], result.stderr)
+        self.assertEqual([row["state"] for row in timeline["runs"]], ["failed", "passed", "running"])
+        self.assertEqual(timeline["runs"][1]["workspace"], self.realpath(other))
+        self.assertEqual(timeline["runs"][2]["liveness"], "unknown")
+        self.assertEqual(timeline["runs"][2]["log"]["availability"], "unknown")
+        self.assertNotIn("command", timeline["runs"][0])
+        self.assertNotIn("private-label", result.stdout)
+        self.assertEqual(snapshot(), before)
+        with mock.patch("subprocess.run", side_effect=AssertionError("execution")), mock.patch(
+            "fcntl.flock", side_effect=AssertionError("lock"),
+        ), mock.patch("os.open", side_effect=AssertionError("descriptor write")):
+            with mock.patch.dict(os.environ, self.env):
+                self.assertEqual(RUNS["read_timeline"]("stable-task", [f"node-b={remote}"]), timeline)
+        absent = self.root / "absent cache"
+        with mock.patch.dict(os.environ, XDG_CACHE_HOME=str(absent)):
+            empty = RUNS["read_timeline"]("stable-task", [])
+        self.assertEqual(empty["runs"], [])
+        self.assertFalse(empty["incomplete"])
+        self.assertFalse(absent.exists())
+
+    def test_timeline_reports_partial_sources_conflicts_and_missing_logs(self):
+        self.env.update(BN_CMD_TASK_UID="stable-task", BN_CMD_NODE_ID="node-a")
+        self.command("pass")
+        record = self.records()[0]
+        Path(record["log"]).unlink()
+        metadata = next((self.root / "cache/bn/commands/runs").glob("*/*.json"))
+        (metadata.parent / ("0" * 20 + "-" + "0" * 32 + ".json")).write_text("{")
+        outside = self.root / "do not read"
+        outside.write_text("not a command record")
+        (metadata.parent / ("0" * 20 + "-" + "1" * 32 + ".json")).symlink_to(outside)
+        remote = self.root / "copied runs"
+        copy = remote / metadata.parent.name
+        copy.mkdir(parents=True)
+        (copy / metadata.name).write_text(json.dumps(dict(record, duration=record["duration"] + 1)))
+        result = self.inspect("--timeline", "stable-task", "--json", "--source", f"node-a={remote}",
+                              "--source", f"offline={self.root / 'not mounted'}", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        timeline = json.loads(result.stdout)
+        self.assertTrue(timeline["incomplete"])
+        self.assertEqual(len(timeline["runs"]), 2)
+        self.assertTrue(all(row["conflict"] for row in timeline["runs"]))
+        self.assertEqual(timeline["runs"][0]["log"]["availability"], "missing")
+        self.assertEqual(timeline["sources"][-1]["status"], "unavailable")
+        self.assertIn("not a regular record", result.stderr)
+        self.assertIn("conflicting copies", result.stderr)
+
+    def test_timeout_record_api_preserves_metadata_and_rerun_budget(self):
+        args = type("Args", (), {
+            "command": ["true"], "label": "gate", "interval": 60,
+            "idle_after": 180, "timeout": 12,
+        })()
+        with mock.patch.dict(os.environ, self.env), mock.patch(
+            "os.getcwd", return_value=str(self.workspace),
+        ):
+            record = RUNS["RunRecord"](args, self.root / "output.log")
+        try:
+            record.update(1)
+            self.assertEqual(self.records()[0]["timeout_seconds"], 12)
+            record.update(12, 124, True, timed_out=True, signal=15, cleanup_complete=False)
+            result = self.records()[0]
+            self.assertEqual(result["state"], "timed_out")
+            self.assertEqual(result["signal"], 15)
+            self.assertIs(result["cleanup_complete"], False)
+            self.assertIn("gate TIMEOUT 124", self.inspect("--status").stdout)
+            self.assertIn("TIMEOUT", self.inspect("--badge").stdout)
+            before = record.path.read_bytes()
+            with self.assertRaisesRegex(ValueError, "cleanup is incomplete"):
+                RUNS["rerun"](result)
+            self.assertEqual(record.path.read_bytes(), before)
+            record.update(13, 124, timed_out=True, cleanup_complete=True)
+            result = self.records()[0]
+            with mock.patch("subprocess.run") as execute:
+                execute.return_value.returncode = 0
+                with mock.patch.dict(RUNS["rerun"].__globals__, {
+                    "workspace_path": lambda _: Path(result["workspace"]),
+                }):
+                    RUNS["rerun"](result)
+                self.assertIn("--timeout", execute.call_args.args[0])
+                self.assertIn("12", execute.call_args.args[0])
+            before = record.path.read_bytes()
+            with self.assertRaises(ValueError):
+                record.update(13, 124, timed_out=True, cleanup_complete="yes")
+            self.assertEqual(record.path.read_bytes(), before)
+            record.update(14, 124, timed_out=True, cleanup_complete=True)
+            self.assertIs(self.records()[0]["cleanup_complete"], True)
+            record.update(15, 0, cleanup_complete=False)
+            incomplete = self.records()[0]
+            self.assertEqual(incomplete["state"], "failed")
+            self.assertEqual(incomplete["exit_code"], 0)
+            self.assertIs(incomplete["cleanup_complete"], False)
+        finally:
+            record.close()
+
     def test_failure_persists_with_exit_status_and_private_log(self):
         result = self.command("print('failure details'); raise SystemExit(37)")
         self.assertEqual(result.returncode, 37, result.stderr)

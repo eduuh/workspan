@@ -74,6 +74,15 @@ pub(super) fn stable_machine() -> String {
     live
 }
 
+pub(super) fn machine_identity_passive() -> std::io::Result<String> {
+    match std::fs::read_to_string(super::dirs::machine_file_path()) {
+        Ok(text) if !text.trim().is_empty() => Ok(text.trim().to_owned()),
+        Ok(_) => Ok(read_hostname()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(read_hostname()),
+        Err(error) => Err(error),
+    }
+}
+
 pub(super) fn git_current_branch(dir: &Path) -> Option<String> {
     git(dir, &["branch", "--show-current"])
 }

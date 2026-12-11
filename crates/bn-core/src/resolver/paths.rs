@@ -148,6 +148,35 @@ impl Config {
         self.synced_person_store_root().join("tasks")
     }
 
+    pub fn tasks_file_passive(&self) -> std::io::Result<PathBuf> {
+        self.person_store_passive("tasks.txt")
+    }
+
+    pub fn tasks_dir_passive(&self) -> std::io::Result<PathBuf> {
+        self.person_store_passive("tasks")
+    }
+
+    fn person_store_passive(&self, name: &str) -> std::io::Result<PathBuf> {
+        let canonical = self.synced_person_store_root().join(name);
+        let legacy = self.personal_root.join(name);
+        let exists = |path: &Path| match path.symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        };
+        if canonical == legacy || !exists(&legacy)? {
+            return Ok(canonical);
+        }
+        if exists(&canonical)? {
+            return Err(std::io::Error::other(format!(
+                "ambiguous inspection stores: {} and {}; migrate explicitly",
+                canonical.display(),
+                legacy.display()
+            )));
+        }
+        Ok(legacy)
+    }
+
     /// `<work_root>/triage/<date>.md` — the day's triage note: the triage agent's one line per
     /// decision on what made the day and why. Person-scoped like [`Config::tasks_file`], because
     /// triage rewrites that shared store, and it syncs with it.
@@ -436,5 +465,47 @@ mod tests {
         assert!(!personal.join("links.md").exists());
         assert!(!personal.join("tasks").exists());
         assert!(!personal.join("references").exists());
+    }
+
+    #[test]
+    fn inspection_read_tests_keep_legacy_stores_and_reject_ambiguous_or_remote_reads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = Config {
+            personal_root: tmp.path().join("personal"),
+            work_root: tmp.path().join("work"),
+            ..Default::default()
+        };
+        std::fs::create_dir_all(cfg.personal_root.join("tasks/context")).unwrap();
+        std::fs::write(
+            cfg.personal_root.join("tasks.txt"),
+            "Inspect id:t1 uid:fixture\n",
+        )
+        .unwrap();
+        std::fs::write(cfg.personal_root.join("tasks/context/t1.md"), "Context").unwrap();
+        let tasks = crate::task_store::load_passive(&cfg).unwrap();
+        let task = tasks.tasks().next().unwrap();
+        let doc = crate::task_doc::read_passive(&cfg, task).unwrap().unwrap();
+        assert_eq!(doc.path, cfg.personal_root.join("tasks/context/t1.md"));
+        assert_eq!(doc.text, "Context");
+        assert!(!cfg.work_root.exists());
+
+        std::fs::create_dir_all(&cfg.work_root).unwrap();
+        std::fs::write(cfg.work_root.join("tasks.txt"), "Other id:t2\n").unwrap();
+        assert!(crate::task_store::load_passive(&cfg)
+            .unwrap_err()
+            .to_string()
+            .contains("ambiguous"));
+        let remote = Config {
+            tasks_provider: crate::task_store::TaskProviderKind::ForgeApp,
+            ..cfg
+        };
+        assert_eq!(
+            crate::task_store::load_passive(&remote).unwrap_err().kind(),
+            std::io::ErrorKind::Unsupported
+        );
+        assert_eq!(
+            std::fs::read_to_string(remote.personal_root.join("tasks.txt")).unwrap(),
+            "Inspect id:t1 uid:fixture\n"
+        );
     }
 }

@@ -96,6 +96,28 @@ pub(super) struct ConfigFile {
 use super::config_sections::*;
 
 impl ConfigFile {
+    pub(super) fn load_passive(paths: Vec<std::path::PathBuf>) -> std::io::Result<Option<Self>> {
+        let mut merged = toml::Table::new();
+        for path in paths {
+            let text = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            let layer = text.parse::<toml::Table>().map_err(|error| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("{}: {error}", path.display()),
+                )
+            })?;
+            merge_tables(&mut merged, layer);
+        }
+        toml::Value::Table(merged)
+            .try_into()
+            .map(Some)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+    }
+
     /// Read every config layer and merge them into one parse, a later layer winning key by key.
     /// `None` when no layer exists. A layer that cannot be read or parsed is reported and skipped,
     /// so resolution falls back to the defaults for whatever it would have set — and the defaults

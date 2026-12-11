@@ -102,6 +102,16 @@ pub fn task_store(cfg: &Config) -> Box<dyn TaskStore> {
     }
 }
 
+pub fn load_passive(cfg: &Config) -> io::Result<TodoFile> {
+    match cfg.tasks_provider {
+        TaskProviderKind::File => todo::load(&cfg.tasks_file_passive()?),
+        TaskProviderKind::ForgeApp => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Forge task reads are not audited for inspection; no network request was made",
+        )),
+    }
+}
+
 /// Preserve task-owned context before replacing its execution binding.
 pub fn claim(cfg: &Config, id: &str, repo: &str, branch: &str) -> io::Result<bool> {
     let store = task_store(cfg);

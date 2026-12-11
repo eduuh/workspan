@@ -197,6 +197,38 @@ fn preserve_build_job_help(args: Vec<OsString>) -> Vec<OsString> {
 
 /// Rewrite a grouped spelling to its legacy command, or answer group help.
 pub(crate) fn plan(args: Vec<OsString>) -> Plan {
+    let boundary = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
+    let inspect = args[..boundary].iter().any(|arg| arg == "--inspect");
+    if !inspect {
+        return plan_command(args);
+    }
+    let mut args = args
+        .into_iter()
+        .enumerate()
+        .filter(|(index, arg)| *index >= boundary || arg != "--inspect")
+        .map(|(_, arg)| arg)
+        .collect::<Vec<_>>();
+    let prefix_end = 1 + args[1..]
+        .iter()
+        .take_while(|arg| matches!(arg.to_str(), Some("--json" | "--verbose" | "--debug")))
+        .count();
+    let prefix = args.drain(1..prefix_end).collect::<Vec<_>>();
+    match plan_command(args) {
+        Plan::Parse(mut args) => {
+            args.splice(
+                1..1,
+                std::iter::once(OsString::from("--inspect")).chain(prefix),
+            );
+            Plan::Parse(args)
+        }
+        help => help,
+    }
+}
+
+fn plan_command(args: Vec<OsString>) -> Plan {
     let s: Vec<String> = args
         .iter()
         .map(|a| a.to_string_lossy().into_owned())

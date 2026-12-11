@@ -187,8 +187,11 @@ pub fn record(repo: &str, branch: &str, stage: Stage) -> std::io::Result<()> {
 
 /// The full transition history for `(repo, branch)`, oldest first. Empty when none recorded.
 pub fn history(repo: &str, branch: &str) -> Vec<Transition> {
+    history_from(events::read_all(), repo, branch)
+}
+
+fn history_from(all: Vec<events::Event>, repo: &str, branch: &str) -> Vec<Transition> {
     let mut evs: Vec<&events::Event> = Vec::new();
-    let all = events::read_all();
     for ev in &all {
         if ev.kind != EVENT_KIND {
             continue;
@@ -212,6 +215,12 @@ pub fn history(repo: &str, branch: &str) -> Vec<Transition> {
 /// The latest transition event for `(repo, branch)`, or `None` if none was recorded.
 pub fn current(repo: &str, branch: &str) -> Option<Stage> {
     history(repo, branch).last().map(|t| t.stage)
+}
+
+pub fn current_at(path: &std::path::Path, repo: &str, branch: &str) -> Option<Stage> {
+    history_from(events::read_events_at(path), repo, branch)
+        .last()
+        .map(|t| t.stage)
 }
 
 /// The progress note a stage transition leaves on its task.
