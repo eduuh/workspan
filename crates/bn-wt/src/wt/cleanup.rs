@@ -80,6 +80,13 @@ pub fn cleanup_all(cfg: &Config, bare_dir: &Path, bares: &[PathBuf], force: bool
             }
             let state = pr_state(&remote, &branch);
             if state == "MERGED" {
+                if let Some(held) = workspace_hold(cfg, &wt_path, false, false) {
+                    match held {
+                        Ok(()) => cleaned += 1,
+                        Err(()) => skipped += 1,
+                    }
+                    continue;
+                }
                 // A slot is always handed back, never removed — even under `--force`, which would
                 // otherwise send it to `cleanup_one` and delete a warm checkout from the pool.
                 if let Some(slot) = crate::wt_pool::pool_slot_root(&wt_path) {
@@ -167,6 +174,16 @@ pub fn cmd_reap(cfg: &Config, all: bool, all_repos: bool, execute: bool) -> bool
             }
             continue;
         };
+        // A workspace member whose siblings' PRs are still open is not done, merged or not.
+        if let crate::wt_pool::workspace::Gate::Waiting { name: ws, pending } =
+            crate::wt_pool::workspace::gate(&wt_path)
+        {
+            println!(
+                "hold {name} (workspace {ws} waiting on {})",
+                pending.join(", ")
+            );
+            continue;
+        }
         candidates += 1;
         if execute {
             if cleanup_one_for_reap(cfg, &wt_path, &worktree_dir, force).is_ok() {
@@ -446,6 +463,63 @@ pub fn cleanup_one(
     worktree_dir: &Path,
     force: bool,
 ) -> Result<(), ()> {
+    if let Some(held) = workspace_hold(cfg, wt_path, force, true) {
+        return held;
+    }
+    reclaim_one(cfg, wt_path, worktree_dir, force)
+}
+
+/// A workspace member is reclaimed with its workspace, never alone (see
+/// [`crate::wt_pool::workspace`]): `Some` when the workspace decided — held while a sibling PR is
+/// unfinished, or the whole workspace released once none is. `force` takes the member out of its
+/// workspace and lets the caller reclaim it alone. `notify` raises the "waiting" notice; the
+/// background sweeps pass false so a held member does not re-announce itself every run.
+pub(crate) fn workspace_hold(
+    cfg: &Config,
+    wt_path: &Path,
+    force: bool,
+    notify: bool,
+) -> Option<Result<(), ()>> {
+    use crate::wt_pool::workspace::{self, Gate};
+    if force {
+        workspace::forget(wt_path);
+        return None;
+    }
+    match workspace::gate(wt_path) {
+        Gate::NotMember => None,
+        Gate::Waiting { name, pending } => {
+            let waiting = pending.join(", ");
+            cprintln!("{YELLOW}workspace {name}: holding until {waiting} finish{NC}");
+            if notify {
+                let _ = bn_core::attention::add(
+                    "wt-cleanup",
+                    &format!("Workspace {name} waiting on {waiting}"),
+                    "info",
+                    None,
+                    None,
+                    None,
+                    Some(&format!("workspace:{name}:waiting:{waiting}")),
+                    &today(),
+                );
+            }
+            Some(Ok(()))
+        }
+        Gate::Complete { name } => {
+            let ws = workspace::load(&name)?;
+            let out = workspace::release_all(cfg, ws, false);
+            cprintln!("{GREEN}workspace {name}: {out}{NC}");
+            Some(if out["done"] == true { Ok(()) } else { Err(()) })
+        }
+    }
+}
+
+/// [`cleanup_one`] without the workspace gate: what a workspace uses to release its own members.
+pub(crate) fn reclaim_one(
+    cfg: &Config,
+    wt_path: &Path,
+    worktree_dir: &Path,
+    force: bool,
+) -> Result<(), ()> {
     if let Some(slot) = crate::wt_pool::pool_slot_root(wt_path) {
         if let Some(own) = own_window_in(&slot, worktree_dir) {
             hand_off_own_slot(&slot, worktree_dir, &own, force);
@@ -553,6 +627,9 @@ pub fn cleanup_one_for_reap(
     worktree_dir: &Path,
     force: bool,
 ) -> Result<(), ()> {
+    if let Some(held) = workspace_hold(cfg, wt_path, force, false) {
+        return held;
+    }
     cleanup_one_with_policy(
         cfg,
         wt_path,
