@@ -58,6 +58,14 @@ pub(crate) enum CmdGitPr {
     Open { url: String },
     /// `workspan pr draft [title]`: give this branch a draft PR now — an empty start commit if it
     /// has none, a push with upstream, `gh pr create --draft` — and record it. GitHub only.
+    /// `workspan pr packet <number> [github|ado]`: what a reviewer starts from — title, base,
+    /// body, and the three-dot diff stat of this checkout against the base. Read-only.
+    PrPacket {
+        /// The PR number.
+        number: String,
+        /// github or ado. Default: the origin URL's host.
+        host: Option<String>,
+    },
     PrDraft {
         /// PR title (a conventional-commit line). Default: the branch name.
         title: Option<String>,

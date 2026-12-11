@@ -21,6 +21,7 @@ pub(crate) const ROUTES: &[(&str, &str, &[&str])] = &[
     ("review", "critic", &["critic"]),
     ("wt", "repos", &["repos"]),
     ("pr", "draft", &["pr-draft"]),
+    ("pr", "packet", &["pr-packet"]),
     ("task", "q", &["q"]),
     ("agent", "registry", &["sessions"]),
     ("agent", "resume", &["resume"]),
