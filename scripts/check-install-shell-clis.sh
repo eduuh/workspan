@@ -16,14 +16,14 @@ done
 [ "$(bn_install_shell_cli_package brew delta)" = "delta" ] || fail "delta must stay 'delta' on brew"
 
 for manager in apt dnf yum pacman brew; do
-  for tool in zoxide bat eza; do
+  for tool in zoxide bat eza yazi btop lazydocker k9s; do
     [ "$(bn_install_shell_cli_package "$manager" "$tool")" = "$tool" ] ||
       fail "$tool must pass through unchanged on $manager"
   done
 done
 
 # The tool list itself: catches an accidental typo/removal in BN_SHELL_CLIS going unnoticed.
-[ "$BN_SHELL_CLIS" = "zoxide bat eza delta" ] || fail "BN_SHELL_CLIS changed unexpectedly: $BN_SHELL_CLIS"
+[ "$BN_SHELL_CLIS" = "zoxide bat eza delta yazi btop lazydocker k9s" ] || fail "BN_SHELL_CLIS changed unexpectedly: $BN_SHELL_CLIS"
 
 # Check the installer's defaults and opt-outs without running its deployment steps.
 tmp=$(mktemp -d)
