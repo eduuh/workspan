@@ -28,9 +28,9 @@ pub(crate) struct LinksArgs {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum LinksCmd {
-    /// Store one important, repeatedly useful link after checking its category for an existing
-    /// answer. The category is required; optional topic tags refine it. Re-adding the same page
-    /// updates it in place. Nothing is fetched.
+    /// Save a relevant working link, including a PR or work item. The category is required;
+    /// optional topic tags refine it. Re-adding the same page updates it in place without
+    /// duplicates. Nothing is fetched.
     Add(LinksAddArgs),
     /// Copy links to the clipboard as hyperlinks, ready to paste into Teams or Outlook: the name
     /// shows, the URL is behind it. A paste into plain text gets `name url` instead. Several
@@ -73,7 +73,7 @@ pub(crate) enum LinksCmd {
         #[arg(long)]
         when: Option<String>,
     },
-    /// Explicitly store the governing task's PR and work item after deciding they are durable links.
+    /// Store the governing task's PR and work item without duplicates.
     Capture {
         /// Broad category these links fill. Must be in `workspan links tags`.
         #[arg(long)]

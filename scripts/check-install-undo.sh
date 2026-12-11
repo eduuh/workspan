@@ -237,4 +237,15 @@ if bash "$repo/install.sh" --undo "$interrupted" > /dev/null 2>&1; then
   echo "unknown receipt version accepted" >&2; exit 1
 fi
 if bash "$repo/install.sh" --undo '../../escape' > /dev/null 2>&1; then exit 1; fi
+
+mkdir "$HOME/shadow-real"
+printf '#!/bin/sh\necho old-shadow\n' > "$HOME/shadow-real/workspan"
+chmod 755 "$HOME/shadow-real/workspan"
+ln -s "$HOME/shadow-real" "$HOME/.bin"
+PATH="$HOME/.bin:$PATH" BN_BIN_DIR="$HOME/switched-bin" \
+  apply --from-build --components binaries,links --force-home
+[ "$(readlink "$HOME/shadow-real/workspan")" = "$HOME/switched-bin/workspan" ]
+bash "$repo/install.sh" --undo "$receipt"
+[ "$("$HOME/shadow-real/workspan")" = old-shadow ]
+[ "$(readlink "$HOME/.bin")" = "$HOME/shadow-real" ]
 echo "check-install-undo: ok"

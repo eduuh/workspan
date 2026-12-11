@@ -17,7 +17,7 @@
 - Run `workspan discover` at session start and when changing tasks. Pass the task and invoke the matching workflow instead of improvising.
 - Keep actionable progress, blockers, and acceptance criteria on the Workspan task/provider; use `workspan task doc <id>` for its context. Entire owns session history. Do not create a parallel session ledger or handoff packet.
 - Save verified contributor-wide knowledge in repository references with its source and date.
-- Keep links curated, not comprehensive. Before adding one, search `workspan links list <purpose> --tag <category>` and add only an important, repeatedly useful link that fills a real gap. Use `workspan links add <url> --category <category> --name "<what it is>"`; routine PRs, work items, review comments and one-off URLs do not belong.
+- Keep working links populated: save relevant URLs encountered or created during work, including PRs, issues, work items, useful review comments, documentation and dashboards. Use the `workspan_links_add` MCP tool, or `workspan links add <url> --category <category> --name "<what it is>"`. Repeated saves update one entry; search with `workspan_links_search` or `workspan links list` to reuse an existing name and category when useful. Never save credentials, secret-bearing URLs or unrelated browsing links.
 
 ## Talk to other agents
 

@@ -62,7 +62,7 @@ struct LinksAddArgs {
     /// The http(s) URL to store. Anything else is rejected — a stored link is handed straight
     /// to a browser.
     url: String,
-    /// Broad category this durable link fills. Must be in the configured link vocabulary.
+    /// Broad category this working link fills. Must be in the configured link vocabulary.
     category: String,
     /// What to call it in the picker. Omit and it becomes the host plus the last path segment.
     #[serde(default)]
@@ -193,7 +193,7 @@ impl BnServer {
 
     #[tool(
         name = "workspan_links_add",
-        description = "Store one deliberately curated link. First use workspan_links_search with the proposed category and a purpose query. Add only when the link is important, repeatedly useful, expensive to rediscover, and fills a gap no saved link already covers. A configured category is required; optional tags refine it. Do not save routine PRs, work items, review comments, search results, or every URL seen in a session. Re-adding the same page updates it in place; URL fragments do not create duplicates."
+        description = "Ensure a relevant working URL is saved whenever you encounter or create it: PRs, issues, work items, useful review comments, documentation and dashboards. Call this tool rather than leaving those links only in conversation. A configured category is required; optional tags refine it. Search with workspan_links_search to reuse an existing name and category when useful, but a prior search is not required: saving the same page updates one entry without duplicates. Do not save credentials, secret-bearing URLs, or unrelated browsing links."
     )]
     async fn workspan_links_add(
         &self,
@@ -430,11 +430,13 @@ impl ServerHandler for BnServer {
         )
         .with_server_info(Implementation::new("workspan-mcp", env!("CARGO_PKG_VERSION")))
         .with_instructions(
-            "Workspan serves repo references, curated links, user commands and workflow prompts. \
+            "Workspan serves repo references, working links, user commands and workflow prompts. \
              Use workspan task doc/task do for task context and execution, workspan plan status/path \
              for plan artifacts, and workspan pipeline for execution state. Entire owns session history. \
              Read workspan_ref without a name for the reference index; append only durable repo facts. \
-             Search workspan_links_search before adding an important, repeatedly useful link with workspan_links_add. \
+             Always use workspan_links_add to save relevant URLs encountered or created during work, \
+             including PRs and work items; repeated saves update one entry without duplicates. \
+             Never store credentials or secret-bearing URLs. Search workspan_links_search to retrieve saved links. \
              workspan_cmd lists and runs configured commands. \
              workspan_repos lists the repos cloned on this machine."
                 .to_string(),

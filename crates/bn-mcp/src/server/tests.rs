@@ -193,6 +193,63 @@ async fn links_can_be_searched_without_session_artifacts() {
 }
 
 #[test]
+fn mcp_saves_working_links_idempotently_and_searches_them_outside_a_worktree() {
+    let _lock = bn_core::test_support::env_lock();
+    let root = tempfile::tempdir().expect("tempdir");
+    let config_file = root.path().join("config.toml");
+    std::fs::write(&config_file, "[links]\ntags = [\"code\"]\n").unwrap();
+    let _config = bn_core::test_support::EnvGuard::set("BN_CONFIG", &config_file);
+    let cfg = bn_core::test_support::config(root.path());
+    let server = BnServer::new(cfg, root.path().to_path_buf(), vec![]);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let save = |url: &str, name: Option<&str>| {
+            server.workspan_links_add(Parameters(LinksAddArgs {
+                url: url.into(),
+                category: "code".into(),
+                name: name.map(str::to_string),
+                tags: vec!["review".into()],
+                repo: None,
+                ttl: None,
+            }))
+        };
+        let first = save("https://GITHUB.com:443/owner/repo/pull/42", Some("Fix"))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        let again = save(
+            "https://github.com/owner/repo/pull/42#discussion_r123",
+            None,
+        )
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+        assert_eq!(first["id"], again["id"]);
+        let found = server
+            .workspan_links_search(Parameters(LinksSearchArgs {
+                query: Some("Fix".into()),
+                tag: Some("code".into()),
+                limit: None,
+            }))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(found["items"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            found["items"][0]["url"],
+            "https://github.com/owner/repo/pull/42"
+        );
+        assert_eq!(found["items"][0]["name"], "Fix");
+        assert_eq!(links::read(&server.cfg).len(), 1);
+    });
+}
+
+#[test]
 fn advertised_tools_exclude_session_note_runtime() {
     let mut names: Vec<_> = BnServer::all_tools()
         .list_all()

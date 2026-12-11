@@ -162,15 +162,14 @@ pub fn write(cfg: &Config, items: &[Link]) -> Result<(), StoreError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(&path, text)?;
+    crate::fs::write_atomic(&path, text.as_bytes())?;
     Ok(())
 }
 
 /// Add a link, or update the one that already holds this page.
 ///
-/// URL fragments identify a location within a page, not a separate page, so they are removed
-/// before matching and storage. Re-adding an existing page is an update, never a duplicate. The
-/// existing `uses`/`last`/`created` survive, so re-tagging a link does not cost it its rank.
+/// Origins are normalized and fragments removed before matching and storage. Re-adding an
+/// existing page preserves its identity and usage, and makes an expired entry visible again.
 pub fn add(
     cfg: &Config,
     url: &str,
@@ -180,11 +179,12 @@ pub fn add(
     branch: Option<&str>,
     today: &str,
 ) -> Result<Link, LinkError> {
-    let url = canonical_url(url);
-    if !valid_url(&url) {
-        return Err(LinkError::BadUrl(url));
+    let url = url.trim();
+    if !valid_url(url) {
+        return Err(LinkError::BadUrl(url.to_string()));
     }
-    let _lock = crate::fs::FileLock::acquire(&cfg.links_file());
+    let url = canonical_url(url);
+    let _lock = crate::fs::FileLock::acquire_required(&cfg.links_file()).map_err(StoreError::Io)?;
     let mut items = read(cfg);
     let name = name
         .map(str::trim)
@@ -206,6 +206,14 @@ pub fn add(
         if branch.is_some() {
             existing.branch = branch.map(str::to_string);
         }
+        if existing
+            .expires
+            .as_deref()
+            .is_some_and(|date| date <= today)
+        {
+            existing.expires = None;
+        }
+        existing.new = false;
         let out = existing.clone();
         write(cfg, &items)?;
         return Ok(out);
@@ -229,15 +237,33 @@ pub fn add(
     Ok(link)
 }
 
-/// The stored identity of a page. Fragments only choose a location within that page.
+/// Normalize origin spelling while keeping paths, queries and templates distinct.
 fn canonical_url(url: &str) -> String {
-    url.trim()
+    let page = url
+        .trim()
         .split_once('#')
         .map_or(url.trim(), |(page, _)| page)
-        .to_string()
+        .trim();
+    let Ok(parsed) = url::Url::parse(page) else {
+        return page.to_string();
+    };
+    if !matches!(parsed.scheme(), "http" | "https") || !parsed.has_host() {
+        return page.to_string();
+    }
+    let Some((_, rest)) = page.split_once("://") else {
+        return page.to_string();
+    };
+    // Normalize only the origin: URL serialization would escape our {placeholder} templates.
+    let suffix = rest.find(['/', '?']).map_or("", |i| &rest[i..]);
+    let suffix = if suffix == "/" || suffix.starts_with("/?") {
+        &suffix[1..]
+    } else {
+        suffix
+    };
+    format!("{}{suffix}", &parsed[..url::Position::BeforePath])
 }
 
-/// Collapse legacy fragment variants while retaining the first record's id and metadata.
+/// Collapse equivalent URLs while retaining the first record's id and metadata.
 fn deduplicate(items: Vec<Link>) -> Vec<Link> {
     let mut out: Vec<Link> = Vec::with_capacity(items.len());
     for mut item in items {
@@ -252,7 +278,7 @@ fn deduplicate(items: Vec<Link>) -> Vec<Link> {
 
 /// Remove the link matching `needle` (id or name, resolved as in [`resolve`]).
 pub fn remove(cfg: &Config, needle: &str) -> Result<Link, LinkError> {
-    let _lock = crate::fs::FileLock::acquire(&cfg.links_file());
+    let _lock = crate::fs::FileLock::acquire_required(&cfg.links_file()).map_err(StoreError::Io)?;
     let mut items = read(cfg);
     let id = resolve(&items, needle)?.id.clone();
     let pos = items
@@ -267,7 +293,7 @@ pub fn remove(cfg: &Config, needle: &str) -> Result<Link, LinkError> {
 /// Add and drop tags on one link without restating the rest — the way into and out of a group.
 /// Tags are lowercased; adding one it already has, or dropping one it lacks, is a no-op.
 pub fn retag(cfg: &Config, id: &str, add: &[String], drop: &[String]) -> Result<Link, LinkError> {
-    let _lock = crate::fs::FileLock::acquire(&cfg.links_file());
+    let _lock = crate::fs::FileLock::acquire_required(&cfg.links_file()).map_err(StoreError::Io)?;
     let mut items = read(cfg);
     let link = items
         .iter_mut()
@@ -307,7 +333,7 @@ pub fn rename(cfg: &Config, id: &str, name: &str) -> Result<Link, LinkError> {
 
 /// Apply `f` to the link with this id under the store lock, and write it back.
 fn edit(cfg: &Config, id: &str, f: impl FnOnce(&mut Link)) -> Result<Link, LinkError> {
-    let _lock = crate::fs::FileLock::acquire(&cfg.links_file());
+    let _lock = crate::fs::FileLock::acquire_required(&cfg.links_file()).map_err(StoreError::Io)?;
     let mut items = read(cfg);
     let link = items
         .iter_mut()
@@ -330,7 +356,7 @@ pub fn pending<'a>(items: &'a [Link], today: &str) -> Vec<&'a Link> {
 
 /// Clear the new mark on these links: they have been looked at. Returns how many changed.
 pub fn mark_reviewed(cfg: &Config, ids: &[String]) -> Result<usize, LinkError> {
-    let _lock = crate::fs::FileLock::acquire(&cfg.links_file());
+    let _lock = crate::fs::FileLock::acquire_required(&cfg.links_file()).map_err(StoreError::Io)?;
     let mut items = read(cfg);
     let mut changed = 0;
     for l in items.iter_mut().filter(|l| l.new && ids.contains(&l.id)) {
@@ -345,7 +371,7 @@ pub fn mark_reviewed(cfg: &Config, ids: &[String]) -> Result<usize, LinkError> {
 
 /// Record an open: `uses += 1`, `last = today`. This is the only thing that changes rank.
 pub fn touch(cfg: &Config, id: &str, today: &str) -> Result<Link, LinkError> {
-    let _lock = crate::fs::FileLock::acquire(&cfg.links_file());
+    let _lock = crate::fs::FileLock::acquire_required(&cfg.links_file()).map_err(StoreError::Io)?;
     let mut items = read(cfg);
     let link = items
         .iter_mut()
@@ -419,7 +445,7 @@ pub fn set_expiry(cfg: &Config, id: &str, today: &str, days: i64) -> Result<Link
 /// Delete every expired link, returning what went. The only thing that deletes on expiry —
 /// [`ranked`] merely hides them, so an expiry can be undone by editing the date until pruned.
 pub fn prune(cfg: &Config, today: &str) -> Result<Vec<Link>, LinkError> {
-    let _lock = crate::fs::FileLock::acquire(&cfg.links_file());
+    let _lock = crate::fs::FileLock::acquire_required(&cfg.links_file()).map_err(StoreError::Io)?;
     let items = read(cfg);
     let (gone, kept): (Vec<Link>, Vec<Link>) = items.into_iter().partition(|l| expired(l, today));
     if !gone.is_empty() {

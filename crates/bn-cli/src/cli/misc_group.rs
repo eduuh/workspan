@@ -62,12 +62,12 @@ pub(crate) enum CmdMisc {
         #[command(subcommand)]
         action: IssueCmd,
     },
-    /// A curated index of important, repeatedly useful links.
+    /// Working links: PRs, work items, documentation and dashboards.
     /// Bare `workspan links` opens the fzf picker (this repo's links first, then most used); `workspan links
     /// <query>` opens the one match. `add` requires a category; `group` opens a category-scoped
     /// multi-select picker; `copy` puts selections on the clipboard as Teams-ready hyperlinks.
-    /// `check` reports dead and merged links, and `prune` deletes expired ones. Nothing is captured
-    /// automatically. Stored cross-machine as `<work_root>/links.md`, synced with your notes.
+    /// `check` reports dead and merged links, and `prune` deletes expired ones. Agents save relevant
+    /// URLs through MCP. Stored cross-machine as `<work_root>/links.md`, synced with your notes.
     #[command(args_conflicts_with_subcommands = true)]
     Links(LinksArgs),
     /// Reusable **reference** docs, in two scopes. Without `--repo` (#623): per-topic coding
