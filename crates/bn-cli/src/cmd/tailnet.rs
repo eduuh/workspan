@@ -133,7 +133,8 @@ fn classify(code: Option<i32>, stdout: &str, stderr: &str) -> (&'static str, Opt
         None => ("down", Some(format!("no answer in {}s", PROBE_DEADLINE.as_secs()))),
         _ => {
             let why = last(stderr).unwrap_or_else(|| format!("ssh exited {}", code.unwrap_or(-1)));
-            let wrong_user = ["Permission denied", "look up", "unknown user", "no such user"]
+            let wrong_user = // Tailscale SSH closes the connection on a login user that does not exist there.
+            ["Permission denied", "look up", "unknown user", "no such user", "Connection closed by"]
                 .iter()
                 .any(|m| stderr.contains(m));
             let hint = if wrong_user { "; if the login user is wrong there, set [hosts.<name>] user in config.toml" } else { "" };
@@ -367,6 +368,8 @@ mod tests {
         );
         let (_, why) = classify(Some(255), "", "dush@station: Permission denied (publickey).\n");
         assert!(why.unwrap().contains("[hosts.<name>] user"));
+        let (_, why) = classify(Some(255), "", "Connection closed by 100.64.0.1 port 22\n");
+        assert!(why.unwrap().contains("[hosts.<name>] user"), "seen live: Tailscale SSH, unknown user");
     }
 
     #[test]
