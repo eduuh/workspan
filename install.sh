@@ -329,9 +329,11 @@ for candidate in ${path_dirs[@]+"${path_dirs[@]}"} "$HOME/.bin"; do
   shadow_dirs="$shadow_dirs:$candidate_real"
 
   for b in workspan workspan-mcp; do
-    if [ -e "$candidate/$b" ] || [ -L "$candidate/$b" ]; then
-      workspan_install_link "$bindir/$b" "$candidate/$b"
-      echo "Repointed $candidate/$b -> $bindir/$b (was shadowing the current binary on PATH)"
+    if [ -e "$candidate_real/$b" ] || [ -L "$candidate_real/$b" ]; then
+      workspan_install_link "$bindir/$b" "$candidate_real/$b"
+      if [ -L "$candidate_real/$b" ] && [ "$(readlink "$candidate_real/$b")" = "$bindir/$b" ]; then
+        echo "Repointed $candidate_real/$b -> $bindir/$b (was shadowing the current binary on PATH)"
+      fi
     fi
   done
 done
