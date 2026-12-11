@@ -43,6 +43,7 @@ pub const COMMANDS: &[CommandSchema] = &[
             "job: string — the gate label, shared by previews and executed runs",
             "dry_run: bool — true for a preview; absent for an executed run",
             "cwd: string — the execution directory; preview only",
+            "timeout_seconds: number|null — execution budget in seconds after admission, null when disabled; preview only",
             "steps: array — resolved targets in execution order; preview only",
             "steps[].kind: string — command | script",
             "steps[].label: string — the target label",
@@ -51,6 +52,8 @@ pub const COMMANDS: &[CommandSchema] = &[
             "pass: bool — whether verification passed; executed runs only",
             "code: number — verification exit code; executed runs only",
             "proof: string|null — captured proof id; executed runs only",
+            "verification: object — versioned run identity, terminal outcome, timing, cleanup and evidence metadata; executed runs only",
+            "workspace_stable: bool|null — whether endpoint fingerprints match, false for changed or incomplete observations, null when binding is disabled; executed runs only",
         ],
     },
     CommandSchema {
