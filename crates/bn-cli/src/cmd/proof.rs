@@ -49,6 +49,7 @@ pub(crate) fn emit_proof(cfg: &Config, action: Option<ProofCmd>, json: bool) {
                 source: "workspan proof add".into(),
                 cmd,
                 exit,
+                verification: None,
             };
             let p = proof::add(cfg, &ctx, &new, &bn_core::util::now_rfc3339_utc())
                 .unwrap_or_else(|e| die(json, &e));
@@ -234,7 +235,12 @@ pub(crate) struct Run<'a> {
 /// Keep a verify/gate run as a proof with its (bounded) output attached, and return its id.
 /// Best-effort: a branch with no note, or a store error, costs the proof — never the gate's
 /// verdict. `[proof].capture = false` (or `BN_PROOF_CAPTURE=0`) turns it off.
-pub(crate) fn record_run(cfg: &Config, ctx: &Resolved, run: Run<'_>) -> Option<String> {
+pub(crate) fn record_run_outcome(
+    cfg: &Config,
+    ctx: &Resolved,
+    run: Run<'_>,
+    verification: Option<proof::VerificationOutcome>,
+) -> Option<String> {
     if !cfg.proof_capture
         || std::env::var("BN_PROOF_CAPTURE").is_ok_and(|v| v == "0")
     {
@@ -243,6 +249,13 @@ pub(crate) fn record_run(cfg: &Config, ctx: &Resolved, run: Run<'_>) -> Option<S
     let (bytes, truncated) = run.log.lock().unwrap_or_else(|e| e.into_inner()).finish();
     let pass = run.code == 0;
     let verdict = if pass { "PASS" } else { "FAIL" };
+    let (sha, dirty) = match verification.as_ref().and_then(|run| run.workspace.as_ref()) {
+        Some(binding) => match &binding.before {
+            proof::fingerprint::WorkspaceObservation::Complete { fingerprint } => (Some(fingerprint.head.clone()), fingerprint.dirty),
+            _ => (None, true),
+        },
+        None => (run.sha, run.dirty),
+    };
     let new = NewProof {
         kind: run.kind,
         for_: criteria(run.for_),
@@ -261,12 +274,13 @@ pub(crate) fn record_run(cfg: &Config, ctx: &Resolved, run: Run<'_>) -> Option<S
         file: None,
         attach_bytes: Some((bytes, "log".into())),
         truncated,
-        sha: run.sha,
-        dirty: run.dirty,
+        sha,
+        dirty,
         author: identity(cfg, None, false),
         source: format!("workspan {}", run.kind),
         cmd: Some(run.job.to_string()),
         exit: Some(run.code),
+        verification,
     };
     match proof::add(cfg, ctx, &new, &bn_core::util::now_rfc3339_utc()) {
         Ok(p) => Some(p.id),

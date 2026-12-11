@@ -50,6 +50,7 @@ Config {
             verify: Some(
                 "cargo test",
             ),
+            proof_inputs: None,
             pipeline: None,
             requires: [],
             excludes: [],

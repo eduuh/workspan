@@ -22,6 +22,118 @@ fn configure_command(sb: &Sandbox, command: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "e2e: needs a built workspan binary"]
+fn concurrent_workspace_change_is_kept_as_noncurrent_evidence() -> anyhow::Result<()> {
+    let sb = Sandbox::new()?;
+    let source = sb.repo().join("main.rs");
+    std::fs::write(&source, "fn main() {}\n")?;
+    sb.git(["add", "main.rs"])?.expect_success()?;
+    sb.git(["commit", "-qm", "source"])?.expect_success()?;
+    let head = sb.git(["rev-parse", "HEAD"])?.stdout;
+    let ready = sb.path("state/verify-ready");
+    let release = sb.path("state/verify-release");
+    let command = format!(
+        "touch '{}'; n=0; while [ ! -f '{}' ] && [ \"$n\" -lt 500 ]; do n=$((n+1)); sleep 0.01; done; test -f '{}'",
+        ready.display(), release.display(), release.display()
+    );
+    std::fs::write(
+        sb.path("home/.bn/config/config.toml"),
+        format!(
+            "[repo.repo]\nverify = {}\nproof_inputs = [\"main.rs\"]\n",
+            serde_json::to_string(&command)?
+        ),
+    )?;
+    let run = std::thread::scope(|scope| -> anyhow::Result<_> {
+        let verifier = scope.spawn(|| sb.workspan(["verify", "--json"]));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !ready.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let reached = ready.exists();
+        std::fs::write(&source, "fn main() { println!(\"changed\"); }\n")?;
+        std::fs::write(&release, "")?;
+        anyhow::ensure!(reached, "verification never reached the execution boundary");
+        verifier.join().expect("verification thread")
+    })?;
+    run.expect_success()?;
+    let value: Value = serde_json::from_str(&run.stdout)?;
+    assert_eq!(value["data"]["pass"], true);
+    let proof_id = value["data"]["proof"].as_str().expect("captured proof");
+    let listing = sb.workspan(["proof", "list", "--json"])?;
+    listing.expect_success()?;
+    let listing: Value = serde_json::from_str(&listing.stdout)?;
+    let proof = listing["data"]["proofs"]
+        .as_array()
+        .expect("proof list")
+        .iter()
+        .find(|p| p["id"] == proof_id)
+        .expect("recorded proof");
+    let verification = &proof["verification"];
+    assert_eq!(verification["terminal"], "passed");
+    assert_eq!(verification["workspace"]["before"]["state"], "complete");
+    assert_eq!(verification["workspace"]["after"]["state"], "complete");
+    assert_ne!(
+        verification["workspace"]["before"],
+        verification["workspace"]["after"]
+    );
+    let run_id = verification["identity"]["run_id"]
+        .as_str()
+        .expect("verification identity");
+    assert_eq!(
+        value["data"]["verification"]["identity"]["run_id"].as_str(),
+        Some(run_id)
+    );
+    assert_eq!(verification["log_ref"], proof["attachment"]);
+    assert_eq!(sb.git(["rev-parse", "HEAD"])?.stdout, head);
+    Ok(())
+}
+
+#[test]
+#[ignore = "e2e: needs a built workspan binary"]
+fn timed_out_zero_exit_keeps_partial_output_and_correlated_proof() -> anyhow::Result<()> {
+    let sb = Sandbox::new()?;
+    configure_command(
+        &sb,
+        "trap 'exit 0' TERM; printf 'partial-out\\n'; printf 'partial-err\\n' >&2; sleep 10",
+    )?;
+    let run = sb.workspan(["verify", "--timeout", "2", "--json"])?;
+    let result: Value = serde_json::from_str(&run.stdout)?;
+    assert_eq!(run.code, Some(124));
+    assert_eq!(result["data"]["pass"], false);
+    assert_eq!(result["data"]["code"], 124);
+    assert_eq!(result["data"]["verification"]["exit_code"], 0);
+    assert_eq!(result["data"]["verification"]["terminal"], "timed_out");
+    let proof_id = result["data"]["proof"].as_str().expect("timeout proof");
+    let listing = sb.workspan(["proof", "list", "--json"])?;
+    listing.expect_success()?;
+    let listing: Value = serde_json::from_str(&listing.stdout)?;
+    let proof = listing["data"]["proofs"]
+        .as_array()
+        .expect("proof list")
+        .iter()
+        .find(|p| p["id"] == proof_id)
+        .expect("archived proof");
+    assert_eq!(proof["exit"], 124);
+    assert_eq!(proof["verification"]["terminal"], "timed_out");
+    assert_eq!(
+        proof["verification"]["identity"]["run_id"],
+        result["data"]["verification"]["identity"]["run_id"]
+    );
+    assert!(proof["bytes"].as_u64().unwrap_or(0) > 0);
+    let attachment = proof["attachment"].as_str().expect("retained log");
+    assert_eq!(proof["verification"]["log_ref"], attachment);
+    let evidence = files(&sb.path("notes"))?
+        .into_iter()
+        .find(|(path, _)| path.file_name().and_then(|name| name.to_str()) == Some(attachment))
+        .expect("attachment exists")
+        .1;
+    let evidence = String::from_utf8(evidence)?;
+    assert!(evidence.contains("partial-out"));
+    assert!(evidence.contains("partial-err"));
+    Ok(())
+}
+
 fn job(sb: &Sandbox, name: &str, script: &str) -> anyhow::Result<PathBuf> {
     let dir = sb.path("home/.bn/config/jobs");
     std::fs::create_dir_all(&dir)?;

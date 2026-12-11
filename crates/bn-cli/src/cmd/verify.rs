@@ -1,5 +1,8 @@
 //! `workspan verify`/`workspan gate` — run the repo verification gate in a snapshot.
 use crate::*;
+use bn_core::proof::{TerminalOutcome, VerificationIdentity, VerificationOutcome};
+
+mod process;
 
 /// One step in the repo's verification gate (#454, #758).
 #[derive(Debug, serde::Serialize)]
@@ -44,18 +47,30 @@ impl VerifyGate {
             .join("+")
     }
 
-    fn emit_preview(&self, cwd: &std::path::Path, as_json: bool) {
+    fn emit_preview(
+        &self,
+        cwd: &std::path::Path,
+        as_json: bool,
+        timeout: Option<std::time::Duration>,
+    ) {
         if as_json {
             let data = serde_json::json!({
                 "dry_run": true,
                 "job": self.label(),
                 "cwd": cwd,
                 "steps": self.targets,
+                "timeout_seconds": timeout.map(|duration| duration.as_secs_f64()),
             });
             println!("{}", Envelope::success("verify", data).to_json());
         } else {
             println!("verify {}: DRY RUN (not executed)", self.label());
             println!("working directory: {}", cwd.display());
+            if let Some(timeout) = timeout {
+                println!(
+                    "execution deadline: {}s (after admission)",
+                    timeout.as_secs_f64()
+                );
+            }
             for (index, target) in self.targets.iter().enumerate() {
                 match target {
                     VerifyTarget::Command { cmd, .. } => {
@@ -237,20 +252,126 @@ pub(crate) fn run_verify_gate_to(
     cargo_target_dir: Option<&std::path::Path>,
     log: Option<&GateLog>,
 ) -> Result<i32, String> {
+    let options = VerifyOptions {
+        timeout: None,
+        identity: VerificationIdentity::new()?,
+    };
+    Ok(outcome_code(&run_verify_gate_observed(
+        gate,
+        cwd,
+        stream,
+        cargo_target_dir,
+        log,
+        options,
+        || {},
+    )))
+}
+
+pub(crate) struct VerifyOptions {
+    pub(crate) timeout: Option<std::time::Duration>,
+    pub(crate) identity: VerificationIdentity,
+}
+
+pub(crate) fn outcome_code(outcome: &VerificationOutcome) -> i32 {
+    match outcome.terminal {
+        TerminalOutcome::Passed if outcome.successful() => 0,
+        TerminalOutcome::TimedOut => 124,
+        TerminalOutcome::Cancelled => 128 + outcome.signal.unwrap_or(libc::SIGTERM),
+        _ => outcome.exit_code.filter(|code| *code != 0).unwrap_or(1),
+    }
+}
+
+pub(crate) fn run_verify_gate_observed(
+    gate: &VerifyGate,
+    cwd: &std::path::Path,
+    stream: bool,
+    cargo_target_dir: Option<&std::path::Path>,
+    log: Option<&GateLog>,
+    options: VerifyOptions,
+    before_spawn: impl FnOnce(),
+) -> VerificationOutcome {
     let _slot = build_slot(&gate.label(), cwd);
+    let log = log.cloned().unwrap_or_default();
+    let mut outcome = VerificationOutcome {
+        version: 1,
+        identity: options.identity,
+        ..VerificationOutcome::default()
+    };
+    let signals =
+        process::preflight(options.timeout.is_some()).and_then(|_| process::Signals::install());
+    before_spawn();
+    let start = std::time::Instant::now();
+    outcome.started_at = bn_core::util::now_stamp();
+    let deadline = options
+        .timeout
+        .and_then(|timeout| start.checked_add(timeout));
+    if options.timeout.is_some() && deadline.is_none() {
+        outcome.terminal = TerminalOutcome::Failed;
+        log.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(b"invalid execution deadline\n");
+    } else {
+        match signals {
+            Ok(signals) => execute_gate(
+                gate,
+                cwd,
+                stream,
+                cargo_target_dir,
+                &log,
+                deadline,
+                &signals,
+                &mut outcome,
+            ),
+            Err(error) => {
+                outcome.terminal = TerminalOutcome::SpawnFailed;
+                let message = format!("could not prepare verification: {error}\n");
+                log.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(message.as_bytes());
+                eprintln!("verify: {message}");
+            }
+        }
+    }
+    outcome.cleanup_complete = true;
+    outcome.finished_at = bn_core::util::now_stamp();
+    outcome.elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    outcome.truncated |= log.lock().unwrap_or_else(|e| e.into_inner()).finish().1;
+    outcome
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_gate(
+    gate: &VerifyGate,
+    cwd: &std::path::Path,
+    stream: bool,
+    cargo_target_dir: Option<&std::path::Path>,
+    log: &GateLog,
+    deadline: Option<std::time::Instant>,
+    signals: &process::Signals,
+    outcome: &mut VerificationOutcome,
+) {
     let gate_path = crate::cmd::cron::job_path();
     let aggregate = gate.targets.len() > 1;
 
     for target in &gate.targets {
+        outcome.exit_code = None;
+        outcome.signal = None;
         if aggregate {
             eprintln!("→ verify {}", target.label());
         }
-        if let Some(log) = log {
-            let line = format!("$ {} ({})\n", target.label(), cwd.display());
-            log.lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(line.as_bytes());
+        if let Some(signal) = signals.received() {
+            outcome.terminal = TerminalOutcome::Cancelled;
+            outcome.signal = Some(signal);
+            return;
         }
+        if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
+            outcome.terminal = TerminalOutcome::TimedOut;
+            return;
+        }
+        let line = format!("$ {} ({})\n", target.label(), cwd.display());
+        log.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(line.as_bytes());
         let mut cmd = std::process::Command::new("/bin/sh");
         let snapshot = match target {
             VerifyTarget::Command {
@@ -270,65 +391,42 @@ pub(crate) fn run_verify_gate_to(
         if let Some(target_dir) = cargo_target_dir {
             cmd.env("CARGO_TARGET_DIR", target_dir);
         }
-        let result = if let Some(log) = log {
-            run_teed(&mut cmd, stream, log)
-        } else if stream {
-            cmd.status().map(|status| status.code().unwrap_or(1))
-        } else {
-            cmd.output().map(|output| {
-                use std::io::Write;
-                let _ = std::io::stderr().write_all(&output.stdout);
-                let _ = std::io::stderr().write_all(&output.stderr);
-                output.status.code().unwrap_or(1)
-            })
-        };
+        let result = process::run(&mut cmd, stream, log, deadline, signals);
         if let Some((run_path, original)) = &snapshot {
             cleanup_snapshot(run_path, original);
         }
-        let code = result.map_err(|e| format!("failed to run {}: {e}", target.label()))?;
-        if code != 0 {
-            return Ok(code);
+        match result {
+            Ok(result) => {
+                use std::os::unix::process::ExitStatusExt;
+                outcome.exit_code = result.status.code();
+                outcome.signal = result.cancelled.or_else(|| result.status.signal());
+                outcome.truncated |= result.truncated;
+                outcome.terminal = if result.timed_out {
+                    TerminalOutcome::TimedOut
+                } else if result.cancelled.is_some() || result.status.signal().is_some() {
+                    TerminalOutcome::Cancelled
+                } else if result.status.success() {
+                    TerminalOutcome::Passed
+                } else {
+                    TerminalOutcome::Failed
+                };
+            }
+            Err(error) => {
+                outcome.terminal = if error.spawn_failed {
+                    TerminalOutcome::SpawnFailed
+                } else {
+                    TerminalOutcome::Failed
+                };
+                let message = format!("failed to run {}: {}\n", target.label(), error.error);
+                log.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(message.as_bytes());
+            }
+        }
+        if outcome.terminal != TerminalOutcome::Passed {
+            return;
         }
     }
-    Ok(0)
-}
-
-/// Run `cmd` with its stdout and stderr piped through to the terminal (stdout to stdout when
-/// `stream`, else to stderr so JSON stdout stays clean) and into `log`.
-fn run_teed(cmd: &mut std::process::Command, stream: bool, log: &GateLog) -> std::io::Result<i32> {
-    use std::io::{Read, Write};
-    use std::process::Stdio;
-    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let pump = |mut from: Box<dyn Read + Send>, to_stdout: bool, log: GateLog| {
-        std::thread::spawn(move || {
-            let mut buf = [0u8; 8192];
-            while let Ok(n) = from.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                let chunk = &buf[..n];
-                if to_stdout {
-                    let _ = std::io::stdout().write_all(chunk);
-                } else {
-                    let _ = std::io::stderr().write_all(chunk);
-                }
-                log.lock().unwrap_or_else(|e| e.into_inner()).push(chunk);
-            }
-        })
-    };
-    let out = child
-        .stdout
-        .take()
-        .map(|s| pump(Box::new(s), stream, log.clone()));
-    let err = child
-        .stderr
-        .take()
-        .map(|s| pump(Box::new(s), false, log.clone()));
-    let status = child.wait()?;
-    for t in [out, err].into_iter().flatten() {
-        let _ = t.join();
-    }
-    Ok(status.code().unwrap_or(1))
 }
 
 /// Resolve the worktree root even when verification starts in a subdirectory.
@@ -343,7 +441,7 @@ fn repo_root(dir: &std::path::Path) -> std::path::PathBuf {
 /// Executed runs exit with the first failing step's status so an agent can gate "done" on them.
 pub(crate) fn emit_verify(cfg: &Config, args: VerifyCommandArgs, as_json: bool) {
     let VerifyCommandArgs {
-        gate: VerifyArgs { job, for_ },
+        gate: VerifyArgs { job, for_, timeout },
         dry_run,
     } = args;
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -365,18 +463,42 @@ pub(crate) fn emit_verify(cfg: &Config, args: VerifyCommandArgs, as_json: bool) 
         Err(msg) => fail(&format!("workspan verify: {msg}")),
     };
     if dry_run {
-        target.emit_preview(&cwd, as_json);
+        target.emit_preview(&cwd, as_json, timeout);
         return;
     }
     let job_name = target.label();
     let log = GateLog::default();
-    let code = run_verify_gate_to(&target, &cwd, !as_json, None, Some(&log))
-        .unwrap_or_else(|e| fail(&format!("workspan verify: {e}")));
-    let pass = code == 0;
+    let mut identity = VerificationIdentity::new().unwrap_or_else(|e| fail(&e));
+    identity.task_uid = bn_core::pipeline::gate::governing_task(cfg, &ctx.repo, &ctx.branch)
+        .and_then(|task| task.uid().map(str::to_string));
+    let inputs = bn_core::proof::fingerprint::inputs(cfg, &ctx.repo);
+    let root = repo_root(&cwd);
+    let mut before = None;
+    let mut verification = run_verify_gate_observed(
+        &target,
+        &cwd,
+        !as_json,
+        None,
+        Some(&log),
+        VerifyOptions { timeout, identity },
+        || before = inputs.map(|inputs| bn_core::proof::fingerprint::capture(&root, inputs)),
+    );
+    if let Some(before) = before {
+        verification.workspace = Some(bn_core::proof::fingerprint::WorkspaceBinding {
+            before,
+            after: bn_core::proof::fingerprint::capture(&root, inputs.unwrap_or_default()),
+        });
+    }
+    let code = outcome_code(&verification);
+    let pass = verification.successful();
+    let workspace_stable = verification.workspace.as_ref().map(|binding| binding.stable().is_some());
+    if workspace_stable == Some(false) {
+        eprintln!("workspan verify: workspace changed or capture incomplete; this run cannot prove current workspace readiness");
+    }
 
     // Keep the run as proof, then record the outcome in the note's Progress pointing at it.
-    let head = bn_core::proof::head(cfg, &ctx);
-    let proof = crate::cmd::proof::record_run(
+    let head = if inputs.is_none() { bn_core::proof::head(cfg, &ctx) } else { bn_core::proof::Head::default() };
+    let proof = crate::cmd::proof::record_run_outcome(
         cfg,
         &ctx,
         crate::cmd::proof::Run {
@@ -388,6 +510,7 @@ pub(crate) fn emit_verify(cfg: &Config, args: VerifyCommandArgs, as_json: bool) 
             dirty: head.dirty,
             for_: &for_,
         },
+        Some(verification.clone()),
     );
     let bullet = format!(
         "{} — verify {job_name}: {}{}",
@@ -403,11 +526,12 @@ pub(crate) fn emit_verify(cfg: &Config, args: VerifyCommandArgs, as_json: bool) 
     if as_json {
         // The command succeeded in *determining* the result; the gate outcome is `pass` (and the
         // process exit code below), so the envelope always carries the data — never drops `pass`.
-        let data =
-            serde_json::json!({ "job": job_name, "pass": pass, "code": code, "proof": proof });
+        let data = serde_json::json!({ "job": job_name, "pass": pass, "code": code, "proof": proof, "verification": verification, "workspace_stable": workspace_stable });
         println!("{}", Envelope::success("verify", data).to_json());
     } else if pass {
         println!("verify {job_name}: PASS ✓");
+    } else if verification.terminal == TerminalOutcome::TimedOut {
+        println!("verify {job_name}: TIMED OUT (partial output retained)");
     } else {
         println!("verify {job_name}: FAIL ✗");
     }
@@ -417,6 +541,119 @@ pub(crate) fn emit_verify(cfg: &Config, args: VerifyCommandArgs, as_json: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn timed_options() -> VerifyOptions {
+        VerifyOptions {
+            timeout: Some(std::time::Duration::from_secs(1)),
+            identity: VerificationIdentity::new().unwrap(),
+        }
+    }
+
+    #[test]
+    fn deadline_is_gate_wide_and_cannot_pass_after_term_exit_zero() {
+        let _lock = bn_core::test_support::env_lock();
+        let temp = tempfile::tempdir().unwrap();
+        let _state =
+            bn_core::test_support::EnvGuard::set("BN_STATE_DIR", temp.path().join("state"));
+        let gate = VerifyGate {
+            targets: vec![
+                VerifyTarget::Command { label: "first".into(), cmd: "sleep 0.3".into() },
+                VerifyTarget::Command {
+                    label: "second".into(),
+                    cmd: "trap 'exit 0' TERM; echo partial-out; echo partial-err >&2; sleep 0.9; echo must-not-finish".into(),
+                },
+                VerifyTarget::Command { label: "never".into(), cmd: "echo must-not-run".into() },
+            ],
+        };
+        let log = GateLog::default();
+        let result = run_verify_gate_observed(
+            &gate,
+            temp.path(),
+            false,
+            None,
+            Some(&log),
+            timed_options(),
+            || {},
+        );
+        assert_eq!(result.terminal, TerminalOutcome::TimedOut);
+        assert_eq!(result.exit_code, Some(0));
+        assert_eq!(outcome_code(&result), 124);
+        assert!(!result.successful());
+        assert!(result.cleanup_complete);
+        let text = String::from_utf8(log.lock().unwrap().finish().0).unwrap();
+        assert!(
+            text.contains("partial-out") && text.contains("partial-err"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("must-not-finish") && !text.contains("must-not-run"),
+            "{text}"
+        );
+        let raw = VerifyGate {
+            targets: vec![VerifyTarget::Command {
+                label: "raw".into(),
+                cmd: "exit 124".into(),
+            }],
+        };
+        let result =
+            run_verify_gate_observed(&raw, temp.path(), false, None, None, timed_options(), || {});
+        assert_eq!(result.terminal, TerminalOutcome::Failed);
+        assert_eq!(outcome_code(&result), 124);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn deadline_escalates_after_leader_exit_without_killing_unrelated_process() {
+        let _lock = bn_core::test_support::env_lock();
+        let temp = tempfile::tempdir().unwrap();
+        let _state =
+            bn_core::test_support::EnvGuard::set("BN_STATE_DIR", temp.path().join("state"));
+        struct Sentinel(std::process::Child);
+        impl Drop for Sentinel {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut sentinel = Sentinel(
+            std::process::Command::new("sleep")
+                .arg("100")
+                .spawn()
+                .unwrap(),
+        );
+        let pidfile = temp.path().join("owned.pid");
+        let gate = VerifyGate {
+            targets: vec![VerifyTarget::Command {
+                label: "descendant".into(),
+                cmd: format!(
+                    "sh -c 'trap \"\" TERM; echo $$ > {}; echo descendant-ready; exec sleep 100' &",
+                    pidfile.display()
+                ),
+            }],
+        };
+        let log = GateLog::default();
+        let result = run_verify_gate_observed(
+            &gate,
+            temp.path(),
+            false,
+            None,
+            Some(&log),
+            timed_options(),
+            || {},
+        );
+        assert_eq!(result.terminal, TerminalOutcome::TimedOut);
+        assert!(result.cleanup_complete);
+        assert!(sentinel.0.try_wait().unwrap().is_none());
+        let pid = std::fs::read_to_string(pidfile).unwrap();
+        if let Ok(stat) = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim())) {
+            assert_eq!(
+                stat.rsplit_once(')').unwrap().1.split_whitespace().next(),
+                Some("Z")
+            );
+        }
+        let text = String::from_utf8(log.lock().unwrap().finish().0).unwrap();
+        assert!(text.contains("descendant-ready"));
+    }
 
     #[test]
     fn preview_targets_expose_the_command_or_resolved_script_path() {

@@ -89,6 +89,7 @@ impl Default for LogConfig {
 pub struct RepoConfig {
     /// The repo's native verify command line, run verbatim via `sh -c`. Blank/absent ⇒ no override.
     pub verify: Option<String>,
+    pub proof_inputs: Option<Vec<String>>,
     /// Per-stage model overrides for this repo. Missing fields inherit the global pipeline policy.
     pub pipeline: Option<PipelineConfig>,
     /// Node capabilities every execution target must advertise before this repo may be placed.
