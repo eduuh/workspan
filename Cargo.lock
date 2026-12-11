@@ -189,7 +189,7 @@ checksum = "b4388bee8683e3d04af747c73422af53102d2bd24d9eadb6cbc100baef4b43f8"
 
 [[package]]
 name = "bn-cli"
-version = "0.6.0"
+version = "0.6.3"
 dependencies = [
  "bincode",
  "bn-core",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "bn-core"
-version = "0.6.0"
+version = "0.6.3"
 dependencies = [
  "base64 0.22.1",
  "bincode",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "bn-e2e"
-version = "0.6.0"
+version = "0.6.3"
 dependencies = [
  "anyhow",
  "bn-core",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "bn-mcp"
-version = "0.6.0"
+version = "0.6.3"
 dependencies = [
  "anyhow",
  "bn-core",
