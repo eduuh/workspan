@@ -96,6 +96,73 @@ exit 0
         return work
 
 
+class CiSandboxCleanupTests(ScriptTest):
+    def step(self, name):
+        source = (REPO / ".github/workflows/ci.yml").read_text()
+        block = source.split(f"      - name: {name}\n", 1)[1]
+        lines = block.split("        run: |\n", 1)[1].splitlines()
+        body = []
+        for line in lines:
+            if line.strip() and not line.startswith(" " * 10):
+                break
+            body.append(line[10:])
+        return "\n".join(body)
+
+    def setUp(self):
+        super().setUp()
+        self.fake("tmux", '#!/bin/sh\nprintf "tmux:%s:%s:%s\\n" "$TMUX_TMPDIR" '
+                  '"${TMUX-unset}" "${TMUX_PANE-unset}" >> "$CALLS"\n')
+        self.fake("rm", '#!/bin/sh\nprintf "rm:%s\\n" "$*" >> "$CALLS"\n')
+        self.runner = self.root / "runner temp"
+        self.runner.mkdir()
+        self.job = self.runner / "workspan-e2e.fixture"
+        self.job.mkdir()
+        self.foreign = self.root / "shared" / "bn-e2e-foreign"
+        self.foreign.mkdir(parents=True)
+
+    def sweep(self, root):
+        return self.run_(["bash", "-e", "-c", self.step("Sweep leaked sandboxes")],
+                         RUNNER_TEMP=str(self.runner), BN_E2E_TMPDIR=str(root),
+                         TMPDIR=str(self.foreign.parent), TMUX="host-socket",
+                         TMUX_PANE="%123", BASH_ENV=os.devnull)
+
+    def test_sweep_targets_only_the_recorded_job_not_ambient_temp(self):
+        owned = self.job / "bn-e2e-owned"
+        owned.mkdir()
+        r = self.sweep(self.job)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.calls.read_text().splitlines(), [
+            f"tmux:{owned}/tmux:unset:unset", f"rm:-rf -- {owned}",
+        ])
+        self.assertTrue(self.foreign.is_dir())
+
+    def test_uninitialized_or_foreign_root_cannot_trigger_cleanup(self):
+        for root, code in (("", 0), (str(self.foreign.parent), 1)):
+            with self.subTest(root=root):
+                r = self.sweep(root)
+                self.assertEqual(r.returncode, code, r.stderr)
+                self.assertFalse(self.calls.exists())
+
+    def test_isolation_records_a_new_private_root(self):
+        destination = self.root / "github-env"
+        r = self.run_(["bash", "-e", "-c", self.step("Isolate E2E temporary files")],
+                      RUNNER_TEMP=str(self.runner), GITHUB_ENV=str(destination),
+                      TMPDIR=str(self.foreign.parent), BASH_ENV=os.devnull)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        recorded = dict(line.split("=", 1) for line in destination.read_text().splitlines())
+        root = Path(recorded["BN_E2E_TMPDIR"])
+        self.assertEqual(root.parent, self.runner)
+        self.assertEqual(recorded["TMPDIR"], str(root))
+        self.assertTrue(root.is_dir())
+        self.assertEqual(root.stat().st_mode & 0o777, 0o700)
+
+    def test_linked_sandbox_never_reaches_another_root(self):
+        (self.job / "bn-e2e-link").symlink_to(self.foreign, target_is_directory=True)
+        r = self.sweep(self.job)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertFalse(self.calls.exists())
+
+
 class GitNoreplyTests(ScriptTest):
     # The logic is tested in Rust (wt/noreply.rs); with a binary that predates `wt noreply`, these
     # cover the shim's fallback to the shell version.
