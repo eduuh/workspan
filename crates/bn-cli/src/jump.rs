@@ -23,8 +23,20 @@ use crate::proc::{tmux, tmux_raw, tmux_run_try, warn_unreachable};
 /// The hidden callback stages a `jump` fzf session re-invokes (`workspan jump --pick-stage <s>`).
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 pub enum JumpStage {
-    /// Emit the unified row list (the `start`/`ctrl-r` reload feed).
+    /// Emit the unified row list (the `start` and post-action reload feed).
     List,
+    /// Recompute the `workspan next` queue live, rewrite its cache, then emit the list (ctrl-r).
+    Refresh,
+    /// Ack the focused raised item (attn rows only).
+    Ack,
+    /// Snooze the focused raised item one day (attn rows only).
+    Snooze,
+    /// Remove the focused raised item as cancelled/mistaken (attn rows only).
+    Remove,
+    /// Promote the focused raised item to a todo, then resolve it (attn rows only).
+    Plan,
+    /// Start the focused raised item: open its worktree window and launch its agent.
+    Start,
     /// Render the detail panel for the focused row.
     Preview,
     /// Emit the `--session` picker's row list (its `ctrl-r` reload feed), so badges that changed
@@ -228,16 +240,20 @@ fn next_row(a: &Action) -> Row {
         ActionKind::Blocked => (style::Tone::Warn, "○"),
         _ => (style::Tone::Accent, "◷"),
     };
-    let tail = if a.detail.is_empty() {
+    // fzf reads one row per line, so a multi-line detail (a cron's report) or title would spill
+    // into junk rows that act on nothing. Show the detail's first line; the preview has the rest.
+    let detail = a.detail.lines().next().unwrap_or("");
+    let tail = if detail.is_empty() {
         String::new()
     } else {
-        format!("  {}", ink.meta(&a.detail))
+        format!("  {}", ink.meta(detail))
     };
+    let title = a.title.lines().collect::<Vec<_>>().join(" ");
     Row {
-        display: format!("{}{tail}", ink.tone(tone, &format!("{mark} {}", a.title))),
+        display: format!("{}{tail}", ink.tone(tone, &format!("{mark} {title}"))),
         kind: kind_str(a.kind).to_string(),
         target: a.link.clone().unwrap_or_default(),
-        title: a.title.clone(),
+        title,
         id: a.attn_id.clone().unwrap_or_default(),
     }
 }
@@ -246,12 +262,18 @@ fn next_row(a: &Action) -> Row {
 /// (`--cached` semantics) so the popup opens instantly; on a miss, computes once and warms it.
 /// Momentum-re-ranked at read time (#246), same as `workspan next`, so the picker leads with actions
 /// on the repo/branch you're punched into.
-fn next_rows(cfg: &Config) -> Vec<Row> {
+fn next_rows(cfg: &Config, refresh: bool) -> Vec<Row> {
     use bn_core::clock::Clock;
     let clock = bn_core::clock::RealClock;
     let today = clock.today();
     let now = clock.now_epoch_secs();
-    let actions = bn_core::next::cached_or_compute(cfg, &today, now);
+    let actions = if refresh {
+        let a = bn_core::next::next_actions(cfg, &today, now);
+        let _ = bn_core::next::write_cache(&a);
+        a
+    } else {
+        bn_core::next::cached_or_compute(cfg, &today, now)
+    };
     let actions = bn_core::next::apply_momentum(cfg, actions, &today, now);
     actions.iter().map(next_row).collect()
 }
@@ -263,9 +285,15 @@ pub fn run(cfg: &Config) {
     let workspan = crate::shq(&exe.display().to_string());
 
     // The header (and the "desk is clear" message) fills in on `load`, once fzf knows the count.
-    // {2}=kind {3}=target {4}=title. Enter returns the row; we dispatch below. ctrl-r reloads.
+    // {2}=kind {3}=target {4}=title {5}=attn id. Enter returns the row; we dispatch below. The
+    // attention keys act on a raised item and reload in place; on any other row they are no-ops.
     // The list fills the popup; the preview starts hidden and ctrl-p toggles it.
-    let hdr = r#"[ "$FZF_TOTAL_COUNT" -eq 0 ] && printf "\033[1;32m✓ nothing needs you — desk is clear\033[0m" || printf "%d item(s) · ↵ go/open · ctrl-p preview · ctrl-r reload" "$FZF_TOTAL_COUNT""#;
+    let hdr = r#"[ "$FZF_TOTAL_COUNT" -eq 0 ] && printf "\033[1;32m✓ nothing needs you — desk is clear\033[0m" || printf "%d item(s) · ↵ go/open · ctrl-a ack · ctrl-s snooze · ctrl-x remove · ctrl-g start · alt-p plan · ctrl-p preview · ctrl-r refresh" "$FZF_TOTAL_COUNT""#;
+    let act = |key: &str, stage: &str| {
+        format!(
+            "--bind={key}:execute-silent({workspan} jump --pick-stage {stage} {{2}} {{3}} {{4}} {{5}})+reload({workspan} jump --pick-stage list)"
+        )
+    };
     let child = Command::new("fzf")
         .arg("--reverse")
         .arg("--ansi")
@@ -281,8 +309,13 @@ pub fn run(cfg: &Config) {
         ))
         .arg(format!("--bind=load:transform-header:{hdr}"))
         .arg(format!(
-            "--bind=ctrl-r:reload({workspan} jump --pick-stage list)"
+            "--bind=ctrl-r:reload({workspan} jump --pick-stage refresh)"
         ))
+        .arg(act("ctrl-a", "ack"))
+        .arg(act("ctrl-s", "snooze"))
+        .arg(act("ctrl-x", "remove"))
+        .arg(act("ctrl-g", "start"))
+        .arg(act("alt-p", "plan"))
         .arg("--header=loading…")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -299,7 +332,7 @@ pub fn run(cfg: &Config) {
             for w in window_rows(now, &cur) {
                 println!("{}", style::strip_unless_enabled(&w.display));
             }
-            for r in next_rows(cfg) {
+            for r in next_rows(cfg, false) {
                 println!("{}", style::strip_unless_enabled(&r.display));
             }
             crate::picker::hold();
@@ -389,8 +422,11 @@ pub fn next_window_id() -> Option<String> {
 /// Dispatch a hidden `--pick-stage` callback. `fields` are the focused row's hidden columns as
 /// fzf passed them: `[kind, target, title]`.
 pub fn stage(cfg: &Config, stage: JumpStage, fields: &[String]) {
+    let f = |i: usize| fields.get(i).map(String::as_str).unwrap_or("");
+    // The attention actions only make sense on a raised item; fzf sends them for any row.
+    let attn_id = (f(0) == "attn" && !f(3).is_empty()).then(|| f(3));
     match stage {
-        JumpStage::List => {
+        JumpStage::List | JumpStage::Refresh => {
             use bn_core::clock::Clock;
             let now = bn_core::clock::RealClock.now_epoch_secs();
             let cur = tmux(&["display-message", "-p", "#{window_id}"]).unwrap_or_default();
@@ -404,13 +440,38 @@ pub fn stage(cfg: &Config, stage: JumpStage, fields: &[String]) {
                 };
                 println!("{}", row.line());
             }
-            for r in next_rows(cfg) {
+            for r in next_rows(cfg, matches!(stage, JumpStage::Refresh)) {
                 println!("{}", r.line());
             }
         }
-        JumpStage::Preview => {
-            let f = |i: usize| fields.get(i).map(String::as_str).unwrap_or("");
-            preview(f(0), f(1), f(2), f(3));
+        JumpStage::Preview => preview(f(0), f(1), f(2), f(3)),
+        JumpStage::Ack => {
+            if let Some(id) = attn_id {
+                let _ = bn_core::attention::ack(id);
+            }
+        }
+        JumpStage::Snooze => {
+            let today = bn_core::util::today();
+            if let (Some(id), Some(until)) = (attn_id, bn_core::util::add_days(&today, 1)) {
+                let _ = bn_core::attention::snooze(id, &until);
+            }
+        }
+        JumpStage::Remove => {
+            if let Some(id) = attn_id {
+                let _ = bn_core::attention::remove(id);
+            }
+        }
+        JumpStage::Plan => {
+            if let Some(id) = attn_id {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let _ =
+                    bn_core::attention::plan_item(cfg, &cwd, id, "todo", &bn_core::util::today());
+            }
+        }
+        JumpStage::Start => {
+            if let Some(id) = attn_id {
+                crate::emit_attn_start(cfg, id, true, false);
+            }
         }
         JumpStage::SessionList => {
             use bn_core::clock::Clock;
@@ -549,12 +610,16 @@ pub fn back() {
 }
 
 /// Switch the calling client to a window (ids are server-global): resolve its session, switch the
-/// client there, then select the window.
+/// client there, select the window, then focus the pane whose agent wants you. Without that last
+/// step a split window (editor beside agent) lands on whichever pane was last active.
 fn switch_to(wid: &str) {
     if let Some(sess) = tmux(&["display-message", "-p", "-t", wid, "#{session_name}"]) {
         warn_unreachable("jump", tmux_run_try(&["switch-client", "-t", &sess]));
     }
     warn_unreachable("jump", tmux_run_try(&["select-window", "-t", wid]));
+    if let Some(pane) = crate::cmd::tmux_peek::target_pane(wid) {
+        warn_unreachable("jump", tmux_run_try(&["select-pane", "-t", &pane]));
+    }
 }
 
 // ---- workspan jump --session : the this-session window picker (prefix `) -------------------------------
