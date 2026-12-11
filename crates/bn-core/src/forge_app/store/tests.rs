@@ -78,10 +78,7 @@ fn load_maps_every_field() {
         ["list_bn_tasks Some(7)"],
         "load is one read"
     );
-}
 
-#[test]
-fn agent_meta_repo_wins_over_the_goal_repository() {
     let fake = FakeForge::with(vec![row(
         "a1",
         "x",
@@ -89,7 +86,11 @@ fn agent_meta_repo_wins_over_the_goal_repository() {
         &[("id", "t1"), ("repo", "BN")],
     )]);
     let file = store(&fake).load().unwrap();
-    assert_eq!(find(&file, "t1").meta("repo"), Some("bn"));
+    assert_eq!(
+        find(&file, "t1").meta("repo"),
+        Some("bn"),
+        "agent meta repo wins over the goal repository"
+    );
 }
 
 #[test]

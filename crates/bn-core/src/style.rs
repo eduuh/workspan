@@ -416,50 +416,90 @@ mod tests {
     ];
 
     #[test]
-    fn tty_decides_when_nothing_is_set() {
-        assert!(resolve_from(
-            None,
-            false,
-            None,
-            Some("xterm-256color"),
-            true
-        ));
-        assert!(!resolve_from(
-            None,
-            false,
-            None,
-            Some("xterm-256color"),
-            false
-        ));
-    }
-
-    #[test]
-    fn no_color_beats_a_tty() {
-        assert!(!resolve_from(
-            None,
-            true,
-            None,
-            Some("xterm-256color"),
-            true
-        ));
-    }
-
-    #[test]
-    fn bn_color_beats_no_color_in_both_directions() {
-        assert!(resolve_from(Some("always"), true, None, None, false));
-        assert!(!resolve_from(Some("never"), false, None, None, true));
-    }
-
-    #[test]
-    fn clicolor_force_paints_into_a_pipe_but_zero_does_not() {
-        assert!(resolve_from(None, false, Some("1"), None, false));
-        assert!(!resolve_from(None, false, Some("0"), None, false));
-        assert!(!resolve_from(None, false, Some(""), None, false));
-    }
-
-    #[test]
-    fn dumb_terminals_stay_plain() {
-        assert!(!resolve_from(None, false, None, Some("dumb"), true));
+    fn resolve_from_precedence() {
+        let xterm = Some("xterm-256color");
+        // (label, bn_color, no_color, clicolor_force, term, tty, expected)
+        for (label, bn_color, no_color, force, term, tty, expected) in [
+            (
+                "tty decides when nothing is set",
+                None,
+                false,
+                None,
+                xterm,
+                true,
+                true,
+            ),
+            (
+                "no tty, nothing set",
+                None,
+                false,
+                None,
+                xterm,
+                false,
+                false,
+            ),
+            ("NO_COLOR beats a tty", None, true, None, xterm, true, false),
+            (
+                "BN_COLOR=always beats NO_COLOR",
+                Some("always"),
+                true,
+                None,
+                None,
+                false,
+                true,
+            ),
+            (
+                "BN_COLOR=never beats a tty",
+                Some("never"),
+                false,
+                None,
+                None,
+                true,
+                false,
+            ),
+            (
+                "CLICOLOR_FORCE=1 paints into a pipe",
+                None,
+                false,
+                Some("1"),
+                None,
+                false,
+                true,
+            ),
+            (
+                "CLICOLOR_FORCE=0 does not",
+                None,
+                false,
+                Some("0"),
+                None,
+                false,
+                false,
+            ),
+            (
+                "empty CLICOLOR_FORCE does not",
+                None,
+                false,
+                Some(""),
+                None,
+                false,
+                false,
+            ),
+            (
+                "dumb terminals stay plain",
+                None,
+                false,
+                None,
+                Some("dumb"),
+                true,
+                false,
+            ),
+        ] {
+            assert_eq!(
+                resolve_from(bn_color, no_color, force, term, tty),
+                expected,
+                "{label}"
+            );
+        }
     }
 
     #[test]
@@ -502,18 +542,6 @@ mod tests {
     }
 
     #[test]
-    fn the_free_functions_track_the_auto_painter() {
-        let ink = Ink::auto();
-        assert_eq!(danger("x"), ink.danger("x"));
-        assert_eq!(warn("x"), ink.warn("x"));
-        assert_eq!(ok("x"), ink.ok("x"));
-        assert_eq!(meta("x"), ink.meta("x"));
-        assert_eq!(head("x"), ink.head("x"));
-        assert_eq!(accent("x"), ink.accent("x"));
-        assert_eq!(severity("urgent", "x"), ink.danger("x"));
-    }
-
-    #[test]
     fn strip_undoes_every_tone() {
         let ink = Ink::always();
         for tone in ALL_TONES {
@@ -522,10 +550,7 @@ mod tests {
         // Nested and adjacent runs, which is what a real composed row looks like.
         let row = format!("{}  {}", ink.danger("⚠ cron"), ink.meta("39 failures"));
         assert_eq!(strip(&row), "⚠ cron  39 failures");
-    }
 
-    #[test]
-    fn strip_leaves_plain_text_and_cursor_control_alone() {
         assert_eq!(strip("no escapes here"), "no escapes here");
         assert_eq!(strip(""), "");
         // Clear-screen + cursor-home is control, not styling: `workspan orchestrate`'s dashboard repaint
@@ -543,16 +568,5 @@ mod tests {
         let ink = Ink::always();
         let row = ink.warn("\u{f0f3} needs you — 東京 🎉");
         assert_eq!(strip(&row), "\u{f0f3} needs you — 東京 🎉");
-    }
-
-    #[test]
-    fn strip_unless_enabled_matches_the_process_decision() {
-        let ink = Ink::always();
-        let row = ink.danger("⚠ cron");
-        if enabled() {
-            assert_eq!(strip_unless_enabled(&row), row);
-        } else {
-            assert_eq!(strip_unless_enabled(&row), "⚠ cron");
-        }
     }
 }

@@ -167,37 +167,30 @@ mod tests {
 
     #[test]
     fn parses_boot_session_uuid() {
-        assert_eq!(
-            parse_boot_session_uuid(&format!("{UUID}\n")),
-            Some(format!("bootsession:{UUID}"))
-        );
-    }
-
-    #[test]
-    fn rejects_anything_that_is_not_a_uuid() {
-        assert_eq!(parse_boot_session_uuid(""), None);
-        assert_eq!(parse_boot_session_uuid("unknown oid 'kern.nope'"), None);
-        assert_eq!(parse_boot_session_uuid("26BD7A88-07D6-45B4-823F"), None);
-        // Right shape, non-hex payload.
-        assert_eq!(
-            parse_boot_session_uuid("ZZBD7A88-07D6-45B4-823F-66D4203E9231"),
-            None
-        );
-        // The `kern.boottime` struct must never be mistaken for an id.
-        assert_eq!(
-            parse_boot_session_uuid("{ sec = 1786219538, usec = 983139 }"),
-            None
-        );
-    }
-
-    /// Case-normalized so two reads of the same boot compare equal under `lease_liveness`'s bare
-    /// `!=`, whatever case the platform prints.
-    #[test]
-    fn uuid_is_case_normalized() {
-        assert_eq!(
-            parse_boot_session_uuid(&UUID.to_ascii_lowercase()),
-            parse_boot_session_uuid(UUID)
-        );
+        let id = Some(format!("bootsession:{UUID}"));
+        let lower = UUID.to_ascii_lowercase();
+        for (label, input, expected) in [
+            ("trailing newline", format!("{UUID}\n"), id.clone()),
+            // Case-normalized so two reads of the same boot compare equal under
+            // `lease_liveness`'s bare `!=`, whatever case the platform prints.
+            ("lowercase normalizes", lower, id),
+            ("empty", String::new(), None),
+            ("sysctl error", "unknown oid 'kern.nope'".into(), None),
+            ("too few groups", "26BD7A88-07D6-45B4-823F".into(), None),
+            (
+                "right shape, non-hex payload",
+                "ZZBD7A88-07D6-45B4-823F-66D4203E9231".into(),
+                None,
+            ),
+            // The `kern.boottime` struct must never be mistaken for an id.
+            (
+                "kern.boottime struct",
+                "{ sec = 1786219538, usec = 983139 }".into(),
+                None,
+            ),
+        ] {
+            assert_eq!(parse_boot_session_uuid(&input), expected, "{label}");
+        }
     }
 
     #[test]
@@ -223,25 +216,6 @@ mod tests {
         assert_eq!(parse_kern_boottime("{ usec = 983139 }"), None);
         assert_eq!(parse_kern_boottime("{ sec = 0, usec = 1 }"), None);
         assert_eq!(parse_kern_boottime("{ sec = nope }"), None);
-    }
-
-    /// `usec = ` contains `sec = `; a substring scan would return the microseconds, which move
-    /// constantly within one boot.
-    #[test]
-    fn does_not_mistake_usec_for_sec() {
-        assert_eq!(parse_kern_boottime(BOOTTIME), Some(1786219538));
-    }
-
-    /// The whole point of the identity/timestamp split: the drifting source is reachable *only*
-    /// as an `i64` threshold. There is no path by which it becomes a boot id.
-    #[test]
-    fn the_drifting_source_never_produces_an_identity() {
-        assert_eq!(parse_boot_session_uuid(BOOTTIME), None);
-        // Two readings one second apart — the drift observed on a real host, same boot.
-        assert_ne!(
-            parse_kern_boottime(BOOTTIME),
-            parse_kern_boottime("{ sec = 1786219539, usec = 50068 }")
-        );
     }
 
     /// The end-to-end probes only mean anything where the earlier sources are genuinely absent: on

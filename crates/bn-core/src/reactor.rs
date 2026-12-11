@@ -242,71 +242,87 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_matching_event_newer_than_the_cursor_fires() {
-        let fired = plan(
-            &[rule("r1", "pr_merged", 0)],
-            &[ev("pr_merged", 10, &[])],
-            5,
-        );
-        assert_eq!(fired.len(), 1);
-        assert_eq!(fired[0].rule_id, "r1");
-    }
-
-    /// The cursor is what stops a pass re-running the whole log every tick.
-    #[test]
-    fn an_event_at_or_before_the_cursor_never_fires() {
-        let rules = [rule("r1", "pr_merged", 0)];
-        let events = [ev("pr_merged", 5, &[]), ev("pr_merged", 3, &[])];
-        assert!(plan(&rules, &events, 5).is_empty());
-    }
-
-    /// Adding a rule is a statement about what happens next, not a request to replay history.
-    #[test]
-    fn a_rule_does_not_fire_on_events_older_than_itself() {
-        let fired = plan(
-            &[rule("r1", "pr_merged", 100)],
-            &[ev("pr_merged", 50, &[])],
-            0,
-        );
-        assert!(fired.is_empty());
+    fn with_field(mut r: Rule, key: &str, value: &str) -> Rule {
+        r.fields.insert(key.to_string(), value.to_string());
+        r
     }
 
     #[test]
-    fn a_star_rule_matches_every_kind() {
-        let fired = plan(
-            &[rule("r1", "*", 0)],
-            &[ev("pr_merged", 10, &[]), ev("deploy", 11, &[])],
-            0,
-        );
-        assert_eq!(fired.len(), 2);
-    }
-
-    #[test]
-    fn a_disabled_rule_never_fires() {
-        let mut r = rule("r1", "pr_merged", 0);
-        r.enabled = false;
-        assert!(plan(&[r], &[ev("pr_merged", 10, &[])], 0).is_empty());
-    }
-
-    /// `workspan event` stores all-digit values as numbers, so a hand-written filter must match both.
-    #[test]
-    fn a_field_filter_matches_a_number_stored_unquoted() {
-        let mut r = rule("r1", "pr_merged", 0);
-        r.fields.insert("number".to_string(), "52".to_string());
-        let numeric = ev("pr_merged", 10, &[("number", Value::from(52))]);
-        let stringy = ev("pr_merged", 11, &[("number", Value::from("52"))]);
-        assert_eq!(plan(&[r], &[numeric, stringy], 0).len(), 2);
-    }
-
-    #[test]
-    fn a_field_filter_that_disagrees_blocks_the_firing() {
-        let mut r = rule("r1", "pr_merged", 0);
-        r.fields.insert("repo".to_string(), "bn".to_string());
-        let other = ev("pr_merged", 10, &[("repo", Value::from("wira360"))]);
-        let missing = ev("pr_merged", 11, &[]);
-        assert!(plan(std::slice::from_ref(&r), &[other], 0).is_empty());
-        assert!(plan(&[r], &[missing], 0).is_empty());
+    fn plan_fires() {
+        let mut disabled = rule("r1", "pr_merged", 0);
+        disabled.enabled = false;
+        let repo_bn = with_field(rule("r1", "pr_merged", 0), "repo", "bn");
+        for (label, rules, events, since, expected) in [
+            (
+                "a matching event newer than the cursor fires",
+                vec![rule("r1", "pr_merged", 0)],
+                vec![ev("pr_merged", 10, &[])],
+                5,
+                vec!["r1"],
+            ),
+            // The cursor is what stops a pass re-running the whole log every tick.
+            (
+                "an event at or before the cursor never fires",
+                vec![rule("r1", "pr_merged", 0)],
+                vec![ev("pr_merged", 5, &[]), ev("pr_merged", 3, &[])],
+                5,
+                vec![],
+            ),
+            // Adding a rule is a statement about what happens next, not a request to replay history.
+            (
+                "a rule does not fire on events older than itself",
+                vec![rule("r1", "pr_merged", 100)],
+                vec![ev("pr_merged", 50, &[])],
+                0,
+                vec![],
+            ),
+            (
+                "a star rule matches every kind",
+                vec![rule("r1", "*", 0)],
+                vec![ev("pr_merged", 10, &[]), ev("deploy", 11, &[])],
+                0,
+                vec!["r1", "r1"],
+            ),
+            (
+                "a disabled rule never fires",
+                vec![disabled],
+                vec![ev("pr_merged", 10, &[])],
+                0,
+                vec![],
+            ),
+            // `workspan event` stores all-digit values as numbers, so a hand-written filter must
+            // match both.
+            (
+                "a field filter matches a number stored unquoted",
+                vec![with_field(rule("r1", "pr_merged", 0), "number", "52")],
+                vec![
+                    ev("pr_merged", 10, &[("number", Value::from(52))]),
+                    ev("pr_merged", 11, &[("number", Value::from("52"))]),
+                ],
+                0,
+                vec!["r1", "r1"],
+            ),
+            (
+                "a field filter that disagrees blocks the firing",
+                vec![repo_bn.clone()],
+                vec![ev("pr_merged", 10, &[("repo", Value::from("wira360"))])],
+                0,
+                vec![],
+            ),
+            (
+                "a field filter blocks an event missing the field",
+                vec![repo_bn],
+                vec![ev("pr_merged", 11, &[])],
+                0,
+                vec![],
+            ),
+        ] {
+            let fired: Vec<String> = plan(&rules, &events, since)
+                .into_iter()
+                .map(|f| f.rule_id)
+                .collect();
+            assert_eq!(fired, expected, "{label}");
+        }
     }
 
     /// Oldest-first, so a crash mid-run leaves the cursor on the last event actually handled.

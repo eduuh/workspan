@@ -368,6 +368,14 @@ mod goal_tests {
             goal_text(&body).as_deref(),
             Some("ship the ## Rules login fix")
         );
+
+        // The ordinary case is untouched: a plain one-line goal round-trips exactly.
+        let body = set_goal_in_body(TEMPLATE, "make the build green");
+        assert_eq!(goal_text(&body).as_deref(), Some("make the build green"));
+        assert!(
+            body.contains("## Progress"),
+            "the rest of the body survives"
+        );
     }
 
     /// A goal that itself begins with `## ` cannot be allowed to become a heading — that is the
@@ -383,17 +391,6 @@ mod goal_tests {
         let re_set = set_goal_in_body(&body, "## not a section");
         assert_eq!(re_set, body, "and it stays stable across repeats");
     }
-
-    /// The ordinary case is untouched: a plain one-line goal round-trips exactly.
-    #[test]
-    fn a_plain_goal_round_trips() {
-        let body = set_goal_in_body(TEMPLATE, "make the build green");
-        assert_eq!(goal_text(&body).as_deref(), Some("make the build green"));
-        assert!(
-            body.contains("## Progress"),
-            "the rest of the body survives"
-        );
-    }
 }
 
 #[cfg(test)]
@@ -401,25 +398,30 @@ mod oneline_tests {
     use super::oneline;
 
     #[test]
-    fn keeps_a_short_single_line_verbatim() {
-        assert_eq!(oneline("fix the cron", 40), "fix the cron");
-    }
-
-    #[test]
-    fn marks_a_dropped_body() {
-        // The `workspan summary` case: a whole dispatch prompt stored as one todo.
-        assert_eq!(
+    fn oneline_table() {
+        for (label, input, max, expected) in [
+            (
+                "keeps a short single line verbatim",
+                "fix the cron",
+                40,
+                "fix the cron",
+            ),
+            // The `workspan summary` case: a whole dispatch prompt stored as one todo.
             // Deliberately not phrased as a role prompt. check-prompt-sources.sh greps the
             // second-person role opener across all of bn-core/src, and its exemptions cover
             // `tests.rs` and `tests/` but not an inline `#[cfg(test)] mod tests` like this one.
-            oneline("Repo setup agent brief.\n\n## Goal\n\nDo the thing.", 60),
-            "Repo setup agent brief. …"
-        );
-    }
-
-    #[test]
-    fn truncates_past_the_cap() {
-        assert_eq!(oneline("abcdefghij", 4), "abcd…");
+            (
+                "marks a dropped body",
+                "Repo setup agent brief.\n\n## Goal\n\nDo the thing.",
+                60,
+                "Repo setup agent brief. …",
+            ),
+            ("truncates past the cap", "abcdefghij", 4, "abcd…"),
+            ("empty input", "", 10, ""),
+            ("blank first line", "\n\nbody", 10, " …"),
+        ] {
+            assert_eq!(oneline(input, max), expected, "{label}");
+        }
     }
 
     #[test]
@@ -430,12 +432,6 @@ mod oneline_tests {
             let cut = oneline(text, max);
             assert!(cut.chars().count() <= max + 2, "{max}: {cut:?}");
         }
-    }
-
-    #[test]
-    fn handles_empty_and_blank_input() {
-        assert_eq!(oneline("", 10), "");
-        assert_eq!(oneline("\n\nbody", 10), " …");
     }
 }
 

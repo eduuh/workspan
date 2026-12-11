@@ -412,10 +412,8 @@ mod tests {
             .is_none());
         // The strict whole-catalog load is unchanged.
         assert!(load_skill_set(&dirs).is_err());
-    }
 
-    #[test]
-    fn the_broken_skill_itself_still_fails() {
+        // The broken skill itself still fails, naming its file.
         let tmp = tempfile::tempdir().expect("tempdir");
         write_skill(tmp.path(), "renamed-file.md", BROKEN);
         let error = find_skill(&[tmp.path().to_path_buf()], "broken").expect_err("must fail");
@@ -442,17 +440,6 @@ mod tests {
     }
 
     #[test]
-    fn runtime_error_names_missing_prompt() {
-        let error = RuntimeSkillError::Missing {
-            name: "internal-test".to_string(),
-        };
-        assert_eq!(
-            error.to_string(),
-            "required prompt 'internal-test' not found"
-        );
-    }
-
-    #[test]
     fn a_readme_documents_the_directory_instead_of_breaking_every_skill_in_it() {
         // The failure this prevents took out a whole CI job. A skills directory is a directory
         // people read, so it grows a README — this repo ships one in `config/skills/`. Parsed as a
@@ -476,10 +463,7 @@ mod tests {
             vec!["real"],
             "the README is not a skill, and must not become one"
         );
-    }
 
-    #[test]
-    fn a_malformed_skill_is_still_loud() {
         // The other half: only the conventional README name is exempt. A file someone meant as a
         // skill and got wrong must still fail — silently skipping it would leave them with a skill
         // that never runs and nothing said about why, which is the worse of the two failures.

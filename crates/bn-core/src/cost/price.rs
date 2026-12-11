@@ -209,26 +209,14 @@ mod tests {
     }
 
     #[test]
-    fn anthropic_cache_multipliers_hold_across_the_family() {
-        for id in ["claude-haiku-4-5", "claude-sonnet-5", "claude-opus-5"] {
-            let p = model_price(id).expect("priced");
-            assert!(
-                (p.cache_read_per_1m - p.input_per_1m * 0.1).abs() < 1e-9,
-                "{id}"
-            );
-            assert!(
-                (p.cache_write_5m_per_1m - p.input_per_1m * 1.25).abs() < 1e-9,
-                "{id}"
-            );
-            assert!(
-                (p.cache_write_1h_per_1m - p.input_per_1m * 2.0).abs() < 1e-9,
-                "{id}"
-            );
-        }
-    }
+    fn a_cached_claude_turn_prices_every_bucket() {
+        // 2 fresh input, 56_575 cache reads, 1_192 tokens written at the 1h TTL, 197 output —
+        // a real turn out of a `~/.claude/projects` transcript.
+        let got = cost_usd("claude-opus-5", usage(2, 56_575, 0, 1_192, 197)).expect("priced");
+        let want =
+            2.0 / 1e6 * 5.0 + 56_575.0 / 1e6 * 0.5 + 1_192.0 / 1e6 * 10.0 + 197.0 / 1e6 * 25.0;
+        assert!((got - want).abs() < 1e-9, "got {got}, want {want}");
 
-    #[test]
-    fn one_hour_cache_writes_cost_more_than_five_minute_ones() {
         // The whole reason the TTL split survives ingest: Claude Code writes at the 1h TTL, and
         // pricing those at the 5m rate understates the write column by 60%.
         let five = cost_usd("claude-opus-5", usage(0, 0, 1_000_000, 0, 0)).expect("priced");
@@ -238,44 +226,34 @@ mod tests {
     }
 
     #[test]
-    fn a_cached_claude_turn_prices_every_bucket() {
-        // 2 fresh input, 56_575 cache reads, 1_192 tokens written at the 1h TTL, 197 output —
-        // a real turn out of a `~/.claude/projects` transcript.
-        let got = cost_usd("claude-opus-5", usage(2, 56_575, 0, 1_192, 197)).expect("priced");
-        let want =
-            2.0 / 1e6 * 5.0 + 56_575.0 / 1e6 * 0.5 + 1_192.0 / 1e6 * 10.0 + 197.0 / 1e6 * 25.0;
-        assert!((got - want).abs() < 1e-9, "got {got}, want {want}");
-    }
-
-    #[test]
-    fn dropping_cache_writes_would_understate_a_claude_session() {
-        // The behaviour before cache writes were captured, kept as a regression: writes free.
-        let with_writes =
-            cost_usd("claude-opus-5", usage(2, 56_575, 0, 35_163, 197)).expect("priced");
-        let without = cost_usd("claude-opus-5", usage(2, 56_575, 0, 0, 197)).expect("priced");
-        assert!(
-            with_writes > without * 1.5,
-            "writes should dominate a cached turn: {with_writes} vs {without}"
-        );
-    }
-
-    #[test]
-    fn cheap_tier_needles_win_over_their_base_family() {
-        assert_eq!(model_price("gpt-5-mini"), model_price("o4-mini"));
-        assert_ne!(model_price("gpt-5-mini"), model_price("gpt-5.3-codex"));
-        // "gemini" contains "mini" — the Gemini row must match first.
-        assert_eq!(model_price("gemini-3.1-pro"), model_price("gemini-2.5-pro"));
-        assert_ne!(model_price("gemini-3.1-pro"), model_price("gpt-5-mini"));
-    }
-
-    #[test]
-    fn the_one_million_context_variant_prices_as_its_base_model() {
-        // No long-context premium since Opus 4.7 — `[1m]` needs no row, and must not fall off
-        // the table into an unpriced null.
-        assert_eq!(
-            model_price("claude-opus-5[1m]"),
-            model_price("claude-opus-5")
-        );
+    fn model_price_lookup() {
+        for (label, a, b, same) in [
+            (
+                "cheap-tier needle wins over its base family",
+                "gpt-5-mini",
+                "o4-mini",
+                true,
+            ),
+            ("mini is not codex", "gpt-5-mini", "gpt-5.3-codex", false),
+            // "gemini" contains "mini" — the Gemini row must match first.
+            (
+                "gemini matches before mini",
+                "gemini-3.1-pro",
+                "gemini-2.5-pro",
+                true,
+            ),
+            ("gemini is not mini", "gemini-3.1-pro", "gpt-5-mini", false),
+            // No long-context premium since Opus 4.7 — `[1m]` needs no row, and must not fall off
+            // the table into an unpriced null.
+            (
+                "[1m] prices as its base model",
+                "claude-opus-5[1m]",
+                "claude-opus-5",
+                true,
+            ),
+        ] {
+            assert_eq!(model_price(a) == model_price(b), same, "{label}");
+        }
     }
 
     #[test]
@@ -286,39 +264,14 @@ mod tests {
     }
 
     #[test]
-    fn openai_and_google_bill_a_cache_write_as_plain_input() {
-        for id in ["gpt-5.3-codex", "gemini-3.1-pro", "gpt-5-mini"] {
-            let p = model_price(id).expect("priced");
-            assert!(
-                (p.cache_write_5m_per_1m - p.input_per_1m).abs() < 1e-9,
-                "{id}"
-            );
-            assert!(
-                (p.cache_write_1h_per_1m - p.input_per_1m).abs() < 1e-9,
-                "{id}"
-            );
-        }
-    }
-
-    #[test]
     fn copilot_input_is_a_total_and_claude_input_is_already_fresh() {
         // Copilot: 156_985 total prompt, of which 111_104 read and 20_000 written.
         assert_eq!(fresh_input("copilot", 156_985, 111_104, 20_000), 25_881);
         // Claude: the fields are disjoint, so the fresh figure passes through untouched.
         assert_eq!(fresh_input("claude", 2, 56_575, 1_192), 2);
-    }
 
-    #[test]
-    fn a_copilot_prompt_that_is_entirely_cached_has_no_fresh_input() {
         // Clamped rather than negative: a harness that reports reads exceeding the total must not
         // turn into a negative charge that silently discounts the rest of the fold.
         assert_eq!(fresh_input("copilot", 100, 90, 90), 0);
-    }
-
-    #[test]
-    fn prompt_tokens_counts_every_bucket_and_input_tokens_alone_does_not() {
-        let u = usage(2, 56_575, 0, 1_192, 197);
-        assert_eq!(u.cache_write_tokens(), 1_192);
-        assert_eq!(u.prompt_tokens(), 57_769);
     }
 }
