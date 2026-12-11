@@ -1,6 +1,6 @@
 //! The stuck-lane shape: "is this in-flight lane wedged, and on what?".
 //!
-//! Split out of `supervise.rs` (the live-fleet view) so both stay under the 1000-line ratchet.
+//! Split out of `supervise.rs` (the live-fleet view).
 //! This is the controller-actionable subset of agent health, kept separate from the broader
 //! `AgentHealth` idle thresholds and from the orchestrator's own recovery states.
 //!

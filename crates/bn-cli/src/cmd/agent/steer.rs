@@ -1,7 +1,6 @@
 //! `workspan agent send` — the steer channels and their delivery logic.
 //!
-//! Split out of `cmd/agent.rs` so the file-size ratchet leaves room for the supervision commands
-//! and so the two delivery channels live together:
+//! Split out of `cmd/agent.rs` so the two delivery channels live together:
 //!
 //!   * **resume** — one `-p --resume` turn in the agent's worktree. Reliable and it returns the
 //!     agent's reply, but it is a *separate* headless turn, not the live session you are watching.

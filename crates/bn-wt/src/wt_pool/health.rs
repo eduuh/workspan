@@ -1,7 +1,7 @@
 //! Pool health: the warm stamps that say which slots have a completed build behind them, and the
 //! `pool metrics` health report that names every slot failing the "instant lease" promise.
 //!
-//! Split out of `wt_pool.rs` under the 1000-line ratchet.
+//! Split out of `wt_pool.rs`.
 use super::*;
 
 // --- warm stamps (<pool_dir>/warm/<n>.json) --------------------------------

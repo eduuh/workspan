@@ -2,8 +2,7 @@
 //! rescuing, how to rescue it, and when it is already finished and needs nothing.
 //!
 //! Split out of [`super`] because it is a self-contained decision layer sitting between the
-//! pane-state machine and the persisted queue, and because the never-grow file-size ratchet is
-//! satisfied by splitting a file, never by compressing it.
+//! pane-state machine and the persisted queue.
 //!
 //! Three pieces, in the order a supervision pass consults them:
 //!   - [`Liveness`] + [`idle_clean_action`] — is this quiet, clean-looking agent just-launched,

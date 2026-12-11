@@ -1,7 +1,6 @@
 //! The command section of the `workspan tat` sub-picker — the verbs, as rows, below the places.
 //!
-//! Split out of `tat.rs` rather than grown inside it (the 1000-line ratchet; see
-//! `.file-size-baseline`). The division is the same one the rows themselves draw: `tat.rs` answers
+//! Split out of `tat.rs` rather than grown inside it. The division is the same one the rows themselves draw: `tat.rs` answers
 //! "where can I go?", and this module answers "what can I do?". The roster of verbs lives further
 //! out still, in [`bn_core::wt_actions`], so the web board can render the same list.
 

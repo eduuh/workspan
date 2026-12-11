@@ -1,7 +1,7 @@
 //! `self-update` — keep the installed `workspan` in step with what is published, without ever going
 //! backwards.
 //!
-//! Split out of `jobs.rs` (at the 1000-line ratchet) when the guard below was added. The shape:
+//! Split out of `jobs.rs` when the guard below was added. The shape:
 //! fast-forward `bn/main`, and when HEAD has moved past the last install, run the repo's own
 //! `install.sh --core`, which downloads main's published release binaries and anchors them at the
 //! checkout. That is the only install path. It used to prefer a machine-local `publish-prod` job

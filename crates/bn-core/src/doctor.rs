@@ -20,7 +20,7 @@ pub use cron_health::CronFinding;
 mod setup_drift;
 pub use setup_drift::{skill_drift, stow_drift, SetupFinding};
 
-// The precomputed snapshot, split out to keep this file under the 1000-line ratchet. Re-exported
+// The precomputed snapshot, split out into its own module. Re-exported
 // flat so every `doctor::cached_or_compute(..)` / `doctor::read_cache()` call site is unchanged.
 mod cache;
 pub use cache::*;

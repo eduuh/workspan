@@ -1,4 +1,4 @@
-//! Split from `agent.rs` under the file-size ratchet.
+//! Split from `agent.rs`.
 use super::*;
 
 #[test]

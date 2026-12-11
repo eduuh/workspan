@@ -1,8 +1,7 @@
 //! Seed-assembly guardrails for `workspan dispatch`.
 //!
 //! Its own `tests.rs` rather than an inline module: the repo's structure gates read production
-//! `.rs` for stray prompt text and hold every file to a never-grow line ratchet, and a test that
-//! must assert on real seed wording trips the first while spending the headroom of the second.
+//! `.rs` for stray prompt text, and a test that must assert on real seed wording would trip them.
 //!
 //! What it covers: assemble the full dispatch seed for every routing combination and assert which
 //! envelope was chosen and that the suppression slots behaved. This is the test that would have

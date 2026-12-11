@@ -1,7 +1,6 @@
 //! Automation and orchestration commands: everything that drives agents rather than notes.
 //!
-//! Split out of [`crate::cli`] so this group can gain subcommands without pushing `cli.rs` further
-//! past the 1000-line ratchet (see `.file-size-baseline`).
+//! Split out of [`crate::cli`] so this group can gain subcommands without growing `cli.rs`.
 use crate::*;
 
 #[derive(Subcommand, Debug)]

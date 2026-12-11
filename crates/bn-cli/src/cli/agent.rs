@@ -1,7 +1,7 @@
 //! `workspan agent …` — the clap surface for the agent-supervision commands.
 //!
-//! Split out of `cli.rs` so the file-size ratchet leaves room for the supervision commands
-//! (`prompt`, `answer`, `instruct`) to grow. Re-exported by `cli.rs`, so `AgentCmd` resolves
+//! Split out of `cli.rs` so the supervision commands (`prompt`, `answer`, `instruct`) can grow
+//! in one place. Re-exported by `cli.rs`, so `AgentCmd` resolves
 //! exactly as before.
 
 use crate::*;

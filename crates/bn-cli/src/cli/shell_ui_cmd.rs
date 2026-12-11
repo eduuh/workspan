@@ -1,7 +1,7 @@
 //! `workspan`'s shell and tmux surface — the commands the tmux config, the status bar and the shell
 //! wrappers call, plus the note-editing verbs a person types by hand.
 //!
-//! Split out of `cli.rs` under the 1000-line ratchet, following the one-subcommand-enum-per-file
+//! Split out of `cli.rs`, following the one-subcommand-enum-per-file
 //! convention its siblings already use.
 use crate::*;
 

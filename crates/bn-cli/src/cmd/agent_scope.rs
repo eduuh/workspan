@@ -1,7 +1,7 @@
 //! Where a launched agent may look — the harness argv that fixes its allowed working set, and the
 //! directories workspan widens that set with.
 //!
-//! Split from `agent.rs` under the file-size ratchet, but the seam is a real one: everything here
+//! Split from `agent.rs` along a real seam: everything here
 //! is a pure function from a [`LaunchPlan`] to argv, with no process, tmux or lease work, which is
 //! what makes the scoping rules testable without launching anything.
 //!

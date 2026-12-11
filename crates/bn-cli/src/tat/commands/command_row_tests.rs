@@ -1,4 +1,4 @@
-//! Tests for the command section — split out of `commands.rs` for the 1000-line ratchet.
+//! Tests for the command section — split out of `commands.rs`.
 use super::*;
 
 fn kinds(rows: &str) -> Vec<&str> {

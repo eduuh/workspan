@@ -1,8 +1,8 @@
 //! Launching a pipeline's sub-agents: the sub-investigator fan-out and the planner handoff.
 //!
 //! Both put an agent in a worktree and hand it a seed, which is a different job from deciding
-//! *whether* a stage should advance — that stays in `pipeline.rs`. Split out because the ratchet
-//! caps that file, and this is the half that grows whenever a harness gains a flag.
+//! *whether* a stage should advance — that stays in `pipeline.rs`. Split out because this is
+//! the half that grows whenever a harness gains a flag.
 use crate::*;
 use bn_core::pipeline::investigate::plan_packet;
 use super::plan_gate::append_plan_gate_seed;

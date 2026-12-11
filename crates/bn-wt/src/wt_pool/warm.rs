@@ -1,6 +1,6 @@
 //! Pool warming — the `workspan wt pool warm` command and the `pool-warm` cron behind it.
 //!
-//! Split out of `wt_pool.rs` under the 1000-line ratchet. The seam is deliberate rather than
+//! Split out of `wt_pool.rs`. The seam is deliberate rather than
 //! arbitrary: warming is the one pool operation that *builds* (fetch, checkout/advance per slot,
 //! then `workspan build` in each), and it is the only one with a cron entry point, so it carries its own
 //! resolution rules and its own failure semantics. Slot classification, leasing, prune/destroy and

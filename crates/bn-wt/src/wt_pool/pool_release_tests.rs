@@ -1,5 +1,5 @@
 //! Pool **release** integration tests: `wt-cleanup` handing a merged slot back. Split out of
-//! `pool_acquire_tests` at the 1000-line ratchet; the git helpers live in `git_integration_tests`.
+//! `pool_acquire_tests`; the git helpers live in `git_integration_tests`.
 
 use super::super::git_integration_tests::build_repo_into;
 use super::super::*;

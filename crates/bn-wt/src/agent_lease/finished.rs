@@ -1,5 +1,5 @@
 //! "Is everyone in this slot finished?" — the one question [`super::any_live_pane_in`] cannot
-//! answer, split out of `agent_lease.rs` for the 1000-line ratchet.
+//! answer, split out of `agent_lease.rs`.
 use std::path::Path;
 
 /// Whether everyone in `worktree` has finished: at least one live pane sits there, and every one

@@ -1,7 +1,6 @@
 //! The agent-pane state machine (#340) — the pure classifier half of `workspan orchestrate`.
 //!
-//! Split out of `orchestrate.rs` so both halves stay under the 1000-line ratchet and so the
-//! pane vocabulary (states, marker tables, the numbered-menu reader) has one home. The persisted
+//! Split out of `orchestrate.rs` so the pane vocabulary (states, marker tables, the numbered-menu reader) has one home. The persisted
 //! queue model stays in the parent module; everything here is pure over a captured pane tail —
 //! no tmux, no git, no clock.
 //!

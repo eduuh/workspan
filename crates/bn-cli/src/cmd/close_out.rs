@@ -5,8 +5,7 @@
 //! then find a proposal it believed still needed starting, and start work that had already
 //! shipped. This is the write that prevents that.
 //!
-//! Its own module because it is a distinct concern from reporting a completion, and because
-//! `cmd/agent.rs` is over the size ratchet and may not grow.
+//! Its own module because it is a distinct concern from reporting a completion.
 //!
 //! # With the Forge provider
 //!

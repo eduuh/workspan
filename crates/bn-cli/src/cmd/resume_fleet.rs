@@ -286,8 +286,7 @@ fn claim_auto_run() -> bool {
 ///
 /// Derived from the path rather than read from `leases.json`, so it stays correct for a slot whose
 /// lease was already reclaimed — which, after a reboot, is most of them. Duplicated in miniature
-/// rather than borrowed from `wt_pool::slot_parts` because that file sits at its size ratchet and
-/// may not gain the `pub(crate)` line.
+/// rather than borrowed from `wt_pool::slot_parts`, which is not exported.
 fn pool_slot_of(worktree: &std::path::Path) -> Option<u32> {
     let n: u32 = worktree.file_name()?.to_string_lossy().parse().ok()?;
     (worktree.parent()?.file_name()? == "_pool").then_some(n)

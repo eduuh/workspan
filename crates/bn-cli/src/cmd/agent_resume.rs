@@ -1,7 +1,7 @@
 //! Resume-or-fresh: is there a harness session in this worktree worth resuming, and did resuming it
 //! actually work?
 //!
-//! Split out of `cmd/agent.rs` for the 1000-line ratchet. One question, asked twice for two
+//! Split out of `cmd/agent.rs`. One question, asked twice for two
 //! harnesses that answer it in completely different places — Copilot keeps a session index this can
 //! query, Claude leaves transcripts on disk under an encoded cwd — and then asked a third time
 //! *after* the attempt, because Copilot reports a session that no longer exists as an ordinary

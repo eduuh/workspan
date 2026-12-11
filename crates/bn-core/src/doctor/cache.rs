@@ -6,7 +6,7 @@
 //! Kept warm alongside the `next` cache by the `attention-sync` cron, self-heals on a miss/stale
 //! read, and ctrl-r forces a live recompute + rewrite.
 //!
-//! Split out of `doctor.rs` to keep it under the 1000-line ratchet (see `.file-size-baseline`).
+//! Split out of `doctor.rs`.
 //! Everything here is re-exported flat from `doctor`, so `doctor::cache_path()`,
 //! `doctor::cached_or_compute(..)` and friends keep resolving unchanged.
 

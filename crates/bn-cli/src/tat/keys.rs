@@ -1,7 +1,6 @@
 //! The sub-picker's guarded key bindings — `ctrl-d` delete, `ctrl-w` warm, `ctrl-r` release.
 //!
-//! Split out of `tat.rs` along the seam the bindings already draw (the 1000-line ratchet; see
-//! `.file-size-baseline`): `tat.rs` paints the list and routes a selection, and this module holds
+//! Split out of `tat.rs` along the seam the bindings already draw: `tat.rs` paints the list and routes a selection, and this module holds
 //! what a key does to the focused row *without* leaving the list. Each handler is guarded the same
 //! way, and for the same reason: fzf fires a binding on whatever happens to be focused, so a stage
 //! that trusts its payload will one day be handed the wrong row — or, once, the repo's `main`

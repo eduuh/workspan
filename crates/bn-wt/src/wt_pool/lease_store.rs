@@ -1,5 +1,5 @@
 //! The lease store's records — what `leases.json` holds for each leased slot. Split out of
-//! `wt_pool.rs` under the file-size ratchet; the store's I/O (`read_leases`, `write_leases`, the
+//! `wt_pool.rs`; the store's I/O (`read_leases`, `write_leases`, the
 //! lock) stays with the pool.
 
 use serde::{Deserialize, Serialize};

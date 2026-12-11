@@ -2,8 +2,7 @@
 //! context (fresh worktree, plan-approval gate, verify gate) into the single prompt
 //! the harness starts on.
 //!
-//! Split out of `dispatch.rs` under the file-size ratchet, which asks for a split rather than
-//! growth. The seam is a real one: everything here is *text assembly* from Markdown prompts, with
+//! Split out of `dispatch.rs` along a real seam: everything here is *text assembly* from Markdown prompts, with
 //! no git, tmux, lease or process work — which is also why it is the half `workspan agent run` can reuse
 //! to seed a worktree with something other than a skill.
 //!

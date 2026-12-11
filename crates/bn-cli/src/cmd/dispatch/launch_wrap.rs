@@ -2,7 +2,7 @@
 //! completion report, and the one-shot window close. Each takes the assembled command and returns
 //! a new one that runs it, so they compose in the order `run_dispatch` applies them.
 //!
-//! Split from `dispatch.rs` under the file-size ratchet; the seam is real: these are pure string
+//! Split from `dispatch.rs` along a real seam: these are pure string
 //! builders (bar the `systemd-run` probe), testable without tmux or a harness.
 
 use crate::wt::shq;

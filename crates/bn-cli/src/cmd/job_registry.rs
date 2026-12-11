@@ -2,8 +2,7 @@
 //! the cadence clusters that fold several jobs behind one timer.
 //!
 //! Split out of [`crate::cmd::jobs`] so the table can grow without the implementations file
-//! growing with it — `jobs.rs` is at the 1000-line ratchet's mercy (see `.file-size-baseline`),
-//! and a registry is exactly the kind of thing that gains a line per feature. The job *bodies*
+//! growing with it: a registry is exactly the kind of thing that gains a line per feature. The job *bodies*
 //! stay where they are; only the lookup moved.
 use crate::*;
 
