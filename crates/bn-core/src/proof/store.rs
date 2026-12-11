@@ -244,6 +244,11 @@ pub fn add(cfg: &Config, ctx: &Resolved, new: &NewProof, now: &str) -> Result<Pr
         source: new.source.clone(),
         cmd: new.cmd.clone(),
         exit: new.exit,
+        verification: new.verification.clone().map(|mut run| {
+            run.log_ref = attachment.clone();
+            run.truncated = new.truncated;
+            run
+        }),
         attachment,
         bytes,
         truncated: new.truncated,

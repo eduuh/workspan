@@ -23,7 +23,10 @@ pub mod verification;
 
 pub use gate::{check_done, head, readiness_now, DoneCheck, Head};
 pub use model::{Judgement, Kind, NewProof, Proof, Verdict};
-pub use readiness::{derive, Criterion, Freshness, ItemReadiness, ItemState, Readiness};
+pub use readiness::{
+    derive, derive_with_workspace, Criterion, Freshness, ItemReadiness, ItemState, Readiness,
+    WorkspaceContext,
+};
 pub use render::render_proof_md;
 pub use store::{add, dir, judge, link, list, verdicts, Listing, ProofError};
 pub use verification::{TerminalOutcome, VerificationIdentity, VerificationOutcome};
