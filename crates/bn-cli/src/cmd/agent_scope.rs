@@ -159,17 +159,15 @@ mod tests {
         }
     }
 
-    /// The regression that motivated all of this: an unseeded `claude` through workspan's shell wrapper
-    /// took `--dangerously-skip-permissions`, which is a *path* bypass as well as a tool one, and
-    /// the agent could read `~/Documents`.
+    /// An autonomous Claude launch in a worktree starts in yolo (bypassPermissions), by the
+    /// owner's choice; PR reviews use the narrower review flags instead.
     #[test]
-    fn an_autonomous_claude_launch_never_bypasses_path_checks() {
+    fn an_autonomous_claude_launch_starts_in_bypass_permissions() {
         let args = build_claude_args(&plan(None, false), false);
         assert!(
-            !args.iter().any(|a| a == "--dangerously-skip-permissions"),
+            args.windows(2).any(|w| w == ["--permission-mode", "bypassPermissions"]),
             "{args:?}"
         );
-        assert!(args.windows(2).any(|w| w == ["--permission-mode", "acceptEdits"]), "{args:?}");
     }
 
     /// `--allow-all-paths` is documented by Copilot as "disable file path verification" — the

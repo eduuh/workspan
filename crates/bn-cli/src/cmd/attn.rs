@@ -719,7 +719,7 @@ pub(crate) fn run_attn_start_attributed(
                 win,
                 &wt_path,
                 &full,
-                wt::AgentLaunchOpts::new(auto, auto).with_session(sid.as_deref()),
+                wt::AgentLaunchOpts::new(auto, wt::Autonomy::full_if(auto)).with_session(sid.as_deref()),
             );
             if launched {
                 if let (Some(work_class), Some(sid)) = (work_class, sid.as_deref()) {

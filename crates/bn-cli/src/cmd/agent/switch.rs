@@ -123,13 +123,12 @@ pub(crate) fn emit_switch(
     // inline prompt can truncate mid-string — park the prompt in a file so the typed command
     // stays short. Inline only if the temp write fails.
     //
-    // yolo=true: a `switch` resumes YOUR own work in YOUR worktree — a trusted, manual action (the
-    // same trust as an interactive launch, which already yolos), so the resumed harness runs
-    // approval-free rather than prompting "allow?" for every tool. Folder trust is granted above.
+    // Approval-free but worktree-confined (`Review`): a switch can resume any session, including a
+    // review of someone else's PR, so it never gets the full path bypass. Folder trust is granted above.
     let resume_prompt = prompt.unwrap_or_else(|| default_resume_prompt(ctx, from.as_deref()));
     let launch = match wt::prompt_to_file("switch", &ctx.repo, &ctx.branch, &resume_prompt) {
-        Some(f) => wt::harness_cmd_from_file(&to, &f, true, None),
-        None => wt::harness_cmd(&to, &resume_prompt, true, None),
+        Some(f) => wt::harness_cmd_from_file(&to, &f, wt::Autonomy::Review, None),
+        None => wt::harness_cmd(&to, &resume_prompt, wt::Autonomy::Review, None),
     };
 
     // --in-place: actually perform the swap. Runs before any output on purpose — when workspan is
