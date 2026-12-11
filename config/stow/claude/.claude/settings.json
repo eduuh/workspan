@@ -32,14 +32,13 @@
       "wt:*",
       "git:*",
       "gh:*",
-      "ssh:*",
-      "nvim:*",
-      "docker:*"
+      "ssh:*"
     ],
     "filesystem": {
       "allowWrite": [
         "~/projects",
-        "~/.cargo",
+        "~/.cargo/registry",
+        "~/.cargo/git",
         "~/.rustup",
         "~/.cache",
         "~/.npm",
