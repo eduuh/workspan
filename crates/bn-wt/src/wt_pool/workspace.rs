@@ -251,6 +251,7 @@ fn to_json(ws: &Workspace) -> Value {
 
 /// Lease a worktree in every repo of `specs` for workspace `name`, all or nothing. Re-running is
 /// idempotent (same paths back) and adds any repo not yet in the workspace.
+#[allow(clippy::too_many_arguments)]
 pub fn create(
     cfg: &Config,
     name: &str,

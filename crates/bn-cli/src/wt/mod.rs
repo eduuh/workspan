@@ -31,6 +31,7 @@ mod gate;
 mod sweep;
 pub(crate) mod merge;
 mod review;
+mod workspace_mesh;
 
 pub(crate) use gate::*;
 pub(crate) use merge::*;
@@ -41,6 +42,23 @@ pub fn run(cfg: &Config, action: WtCmd, json: bool) {
     // `run_code` is also the native cron entry point, which has no `--json` to honour; the one
     // read-only verb that has a machine form is split out here rather than threaded through it.
     // The machine forms below never prompt: they answer with one JSON envelope or a named error.
+    // A workspace with a repo on another machine goes through the mesh layer; the rest stay here.
+    let action = match action {
+        WtCmd::Workspace { action } if workspace_mesh::handles(&action) => {
+            let result = workspace_mesh::dispatch(cfg, action);
+            if json {
+                json_exit("wt-workspace", result);
+            }
+            match result {
+                Ok(v) => {
+                    println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+                    std::process::exit(0)
+                }
+                Err((_, msg)) => crate::fail(&msg),
+            }
+        }
+        other => other,
+    };
     let action = match (json, action) {
         (true, WtCmd::List) => std::process::exit(i32::from(!cmd_list_json(cfg))),
         (true, WtCmd::Clone { url, name }) => {
