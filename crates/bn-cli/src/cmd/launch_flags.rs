@@ -33,19 +33,16 @@ pub(crate) fn target_profile(
 fn validate_catalog(
     model: &str,
     models: &[String],
-    authoritative: bool,
+    fresh_discovered: bool,
     allow_unverified: bool,
-) -> Result<(), String> {
-    if authoritative {
-        if !models.iter().any(|id| id == model) {
-            return Err(format!(
-                "model '{model}' is unsupported by the fresh CLI catalog"
-            ));
-        }
-    } else if !allow_unverified {
-        return Err("model catalog is unknown/stale; explicitly pass --allow-unverified-model to launch this unchanged selection".into());
+) -> Result<bool, String> {
+    let verified = fresh_discovered && models.iter().any(|id| id == model);
+    if !verified && !allow_unverified {
+        return Err(format!(
+            "CLI catalog does not verify model '{model}' (missing, stale, or unlisted); explicitly pass --allow-unverified-model to launch this unchanged selection"
+        ));
     }
-    Ok(())
+    Ok(verified)
 }
 
 fn validate_selection(
@@ -53,7 +50,7 @@ fn validate_selection(
     harness: &str,
     catalog: &HarnessCatalog,
     allow_unverified: bool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let native = bn_core::mcp::Harness::parse(harness)
         .ok_or_else(|| format!("unknown harness '{harness}'"))?;
     if native.model_arg(&profile.model).is_none() {
@@ -110,15 +107,16 @@ pub(crate) fn preflight(
     profile.harness = Some(harness.into());
     let catalog =
         crate::cmd::harness_models::launch_catalog(harness, bn_core::util::now_epoch_secs());
-    if let Err(error) = validate_selection(&profile, harness, &catalog, allow_unverified) {
-        return Err(format!(
-            "{error}; selection={}, evidence={}; account/runtime availability is unverified",
-            serde_json::to_string(&profile).unwrap_or_default(),
-            serde_json::to_string(&catalog).unwrap_or_default(),
-        ));
-    }
+    let verified =
+        validate_selection(&profile, harness, &catalog, allow_unverified).map_err(|error| {
+            format!(
+                "{error}; selection={}, evidence={}; account/runtime availability is unverified",
+                serde_json::to_string(&profile).unwrap_or_default(),
+                serde_json::to_string(&catalog).unwrap_or_default(),
+            )
+        })?;
     let selection = ValidatedLaunch {
-        unverified_catalog_accepted: !catalog.fresh,
+        unverified_catalog_accepted: !verified,
         profile,
         harness,
         catalog,
@@ -155,12 +153,11 @@ mod tests {
     use bn_core::pipeline::stage::Stage;
 
     #[test]
-    fn model_preflight_rejects_unsupported_and_requires_unknown_opt_in() {
+    fn model_preflight_unknown_catalog_requires_opt_in() {
         let models = vec!["supported".to_string()];
-        assert!(validate_catalog("retired", &models, true, true).is_err());
         assert!(validate_catalog("chosen", &models, false, false).is_err());
-        assert!(validate_catalog("chosen", &models, false, true).is_ok());
-        assert!(validate_catalog("supported", &models, true, false).is_ok());
+        assert!(!validate_catalog("chosen", &models, false, true).unwrap());
+        assert!(validate_catalog("supported", &models, true, false).unwrap());
     }
 
     #[test]
@@ -174,6 +171,34 @@ mod tests {
         let error = preflight(&cfg, profile, Some("claude"), true).unwrap_err();
         assert!(error.contains("disabled"), "{error}");
         assert_eq!(cfg.default_harness.as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn model_preflight_fresh_unlisted_custom_id_requires_opt_in_and_stays_unverified() {
+        let _lock = bn_core::test_support::env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let _state = bn_core::test_support::EnvGuard::set("BN_STATE_DIR", dir.path());
+        let cfg = bn_core::test_support::config(dir.path());
+        let mut profile = target_profile(&cfg, "demo", Stage::Execute, None);
+        profile.model = "custom-local-model".into();
+        profile.effort = "high".into();
+        let catalog = serde_json::json!([{
+            "harness": "copilot", "models": ["catalog-model"], "efforts": ["high"],
+            "discovered": true, "efforts_discovered": true,
+            "fetched_at": bn_core::util::now_epoch_secs()
+        }]);
+        std::fs::write(dir.path().join("harness-models.json"), catalog.to_string()).unwrap();
+        assert!(preflight(&cfg, profile.clone(), Some("copilot"), false).is_err());
+        let selected = preflight(&cfg, profile, Some("copilot"), true).unwrap();
+        assert!(selected.catalog.fresh);
+        assert!(selected.unverified_catalog_accepted);
+        assert_eq!(
+            agent_model_suffix(&selected, &[]),
+            " -- --model 'custom-local-model' --reasoning-effort 'high'"
+        );
+        let mut invalid = selected.profile;
+        invalid.effort = "invalid-effort".into();
+        assert!(preflight(&cfg, invalid, Some("copilot"), true).is_err());
     }
 
     #[test]
@@ -234,7 +259,7 @@ mod tests {
                 cfg.pipeline.stages.insert(
                     stage,
                     bn_core::resolver::StageConfig {
-                        model: Some("unsupported-model".into()),
+                        model: Some("unlisted-model".into()),
                         effort: Some("high".into()),
                         harness: Some("copilot".into()),
                         ..Default::default()
@@ -281,7 +306,7 @@ mod tests {
                     &[],
                     None,
                     None,
-                    true,
+                    false,
                     true,
                 ),
                 "critic" => crate::cmd::critic::run_critic_dispatch(
@@ -293,7 +318,7 @@ mod tests {
                     "main",
                     Some("copilot"),
                     false,
-                    true,
+                    false,
                     true,
                 ),
                 "pipeline" => crate::cmd::pipeline::emit_pipeline_investigate_finish(
@@ -304,7 +329,7 @@ mod tests {
                     &[],
                     None,
                     false,
-                    true,
+                    false,
                     true,
                 ),
                 "fanout" => crate::cmd::pipeline::emit_pipeline_investigate_finish(
@@ -315,12 +340,12 @@ mod tests {
                     &["focused question".into()],
                     None,
                     false,
-                    true,
+                    false,
                     true,
                 ),
                 _ => panic!("unknown test entry"),
             }
-            panic!("unsupported selection reached launch allocation");
+            panic!("unverified selection reached launch allocation without opt-in");
         }
         for entry in ["dispatch", "critic", "pipeline", "fanout"] {
             let root = tempfile::tempdir().unwrap();
@@ -338,7 +363,7 @@ mod tests {
             assert!(!output.status.success(), "{entry} unexpectedly launched");
             let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(
-                stdout.contains("unsupported by the fresh CLI catalog"),
+                stdout.contains("CLI catalog does not verify model"),
                 "{entry}: stdout={stdout}, stderr={}",
                 String::from_utf8_lossy(&output.stderr)
             );
