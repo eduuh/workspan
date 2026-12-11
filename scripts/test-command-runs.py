@@ -16,11 +16,14 @@ import tempfile
 import termios
 import time
 import unittest
+from unittest import mock
+import runpy
 
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "config/cmds/run.sh"
 INSPECTOR = ROOT / "config/cmds/runs.sh"
+RUNS = runpy.run_path(str(ROOT / "config/cmds/runs.py"))
 
 
 class RunTestCase(unittest.TestCase):
@@ -74,6 +77,42 @@ class RunTestCase(unittest.TestCase):
 
 
 class RunTests(RunTestCase):
+    def test_timeout_record_api_preserves_metadata_and_rerun_budget(self):
+        args = type("Args", (), {
+            "command": ["true"], "label": "gate", "interval": 60,
+            "idle_after": 180, "timeout": 12,
+        })()
+        with mock.patch.dict(os.environ, self.env), mock.patch(
+            "os.getcwd", return_value=str(self.workspace),
+        ):
+            record = RUNS["RunRecord"](args, self.root / "output.log")
+        try:
+            record.update(1)
+            self.assertEqual(self.records()[0]["timeout_seconds"], 12)
+            record.update(12, 124, True, timed_out=True, signal=15, cleanup_complete=False)
+            result = self.records()[0]
+            self.assertEqual(result["state"], "timed_out")
+            self.assertEqual(result["signal"], 15)
+            self.assertIs(result["cleanup_complete"], False)
+            self.assertIn("gate TIMEOUT 124", self.inspect("--status").stdout)
+            self.assertIn("TIMEOUT", self.inspect("--badge").stdout)
+            with mock.patch("subprocess.run") as execute:
+                execute.return_value.returncode = 0
+                with mock.patch.dict(RUNS["rerun"].__globals__, {
+                    "workspace_path": lambda _: Path(result["workspace"]),
+                }):
+                    RUNS["rerun"](result)
+                self.assertIn("--timeout", execute.call_args.args[0])
+                self.assertIn("12", execute.call_args.args[0])
+            before = record.path.read_bytes()
+            with self.assertRaises(ValueError):
+                record.update(13, 124, timed_out=True, cleanup_complete="yes")
+            self.assertEqual(record.path.read_bytes(), before)
+            record.update(14, 124, timed_out=True, cleanup_complete=True)
+            self.assertIs(self.records()[0]["cleanup_complete"], True)
+        finally:
+            record.close()
+
     def test_failure_persists_with_exit_status_and_private_log(self):
         result = self.command("print('failure details'); raise SystemExit(37)")
         self.assertEqual(result.returncode, 37, result.stderr)
