@@ -228,6 +228,7 @@ class HeartbeatTests(unittest.TestCase):
             "parse = runner['parse_groups']\n"
             "assert parse('12 Ss\\n123 Z+\\n', 123) is False\n"
             "assert parse('12 Ss\\n123 R+\\n', 123) is True\n"
+            "assert parse('12 S?\\n123 Z+\\n', 123) is False\n"
             "for data in ('', '123 ?\\n', '123 Z extra\\n', '123 Zbad\\n', 'denied\\n', '9'*5000+' Z\\n'):\n"
             " assert parse(data, 123) is None\n"
             "assert parse('123 Z\\n'*200000, 123) is None\n"

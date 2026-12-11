@@ -66,13 +66,17 @@ def parse_groups(data, pgid):
     alive = False
     for line in data.splitlines():
         fields = line.split()
-        if (len(fields) != 2 or len(fields[0]) > 10 or not fields[0].isascii() or not fields[0].isdecimal()
-                or not fields[1] or fields[1][0] not in "RSDTtIZXUWPK"
+        if len(fields) != 2 or len(fields[0]) > 10 or not fields[0].isascii() or not fields[0].isdecimal():
+            return None
+        group = int(fields[0])
+        if group > 2147483647:
+            return None
+        if group != pgid:
+            continue
+        if (not fields[1] or fields[1][0] not in "RSDTtIZXUWPK"
                 or any(c not in "<>+NLslXEVW" for c in fields[1][1:])):
             return None
-        if int(fields[0]) > 2147483647:
-            return None
-        if int(fields[0]) == pgid and fields[1][0] not in "ZX":
+        if fields[1][0] not in "ZX":
             alive = True
     return alive
 

@@ -115,6 +115,9 @@ fn parse_groups(bytes: &[u8], pgid: i32) -> Option<bool> {
             return None;
         }
         let group = fields[0].parse::<i32>().ok()?;
+        if group != pgid {
+            continue;
+        }
         let state = fields[1].as_bytes();
         if !matches!(
             state.first().copied()?,
@@ -123,7 +126,7 @@ fn parse_groups(bytes: &[u8], pgid: i32) -> Option<bool> {
         {
             return None;
         }
-        alive |= group == pgid && !matches!(state[0], b'Z' | b'X');
+        alive |= !matches!(state[0], b'Z' | b'X');
     }
     Some(alive)
 }
@@ -531,6 +534,7 @@ mod tests {
     fn observation_rejects_malformed_failed_oversized_and_timed_out_metadata() {
         assert_eq!(parse_groups(b"12 Ss\n123 Z+\n", 123), Some(false));
         assert_eq!(parse_groups(b"12 Ss\n123 R+\n", 123), Some(true));
+        assert_eq!(parse_groups(b"12 S?\n123 Z+\n", 123), Some(false));
         for bytes in [
             b"".as_slice(),
             b"123 ?\n",
