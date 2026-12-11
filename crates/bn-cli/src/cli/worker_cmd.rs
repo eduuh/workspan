@@ -21,10 +21,16 @@ pub(crate) enum WorkerCmd {
         /// The agent's exit status to record on the attempt.
         #[arg(long)]
         exit_code: Option<i64>,
+        #[arg(long, requires = "generation")]
+        attempt_id: Option<String>,
+        #[arg(long, requires = "attempt_id")]
+        generation: Option<String>,
+        #[arg(long, requires = "attempt_id")]
+        cleanup_complete: bool,
     },
     /// Worker-authoritative atomic admission (#720, epic #707 M1). Opens the registry with
     /// `BEGIN IMMEDIATE`, re-reads `MemAvailable` inside the txn, self-heals dead reservations,
-    /// enforces the memory guard (`estimate + 512MB`) and the single M1 slot, then records the
+    /// enforces held-memory accounting and machine.worker_slots (default one), then records the
     /// `RUNNING` reservation BEFORE any worktree/tmux side effect. Prints the verdict
     /// (`accepted` / `already_exists` / `rejected_capacity`); exit 0 accepted or already_exists,
     /// 1 rejected, 2 internal error.
@@ -57,9 +63,32 @@ pub(crate) enum WorkerCmd {
         #[arg(long)]
         request_id: String,
         #[arg(long)]
+        generation: String,
+        #[arg(long)]
+        registry: std::path::PathBuf,
+        #[arg(long)]
         memory_ceiling_mb: u64,
         #[arg(last = true, required = true)]
         command: Vec<String>,
+    },
+    /// Final generation-fenced payload boundary, after dispatch has prepared its launch command.
+    #[command(hide = true)]
+    Execute {
+        #[arg(long)]
+        attempt_id: String,
+        #[arg(long)]
+        generation: String,
+        #[arg(long)]
+        registry: std::path::PathBuf,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+    #[command(hide = true)]
+    Stop {
+        #[arg(long)]
+        attempt_id: String,
+        #[arg(long)]
+        generation: String,
     },
     /// Sweep RUNNING reservations and clear the orphaned ones — a manual counterpart to the
     /// self-heal step of `start`. Run after a reboot to release attempts whose tmux session/pid is

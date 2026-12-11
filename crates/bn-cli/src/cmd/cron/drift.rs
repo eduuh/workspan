@@ -171,6 +171,7 @@ mod tests {
         let profile = bn_core::resolver::MachineProfile {
             repos: vec!["*".to_string()],
             cron: true,
+            ..Default::default()
         };
         let (cfg, _cfg_dir) = seed_manifest(temp.path(), &["alpha", "beta"], Some(profile));
 
