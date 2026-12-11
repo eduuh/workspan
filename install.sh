@@ -288,7 +288,7 @@ if [ -f "$bindir/tmux" ] && grep -q "refuse destructive kill verbs" "$bindir/tmu
   echo "Removed the retired tmux guard from $bindir"
 fi
 
-# Stable binary anchor: the tmux status bar (and tmux-lib) call workspan by absolute path because
+# Stable binary anchor: the tmux status bar calls workspan by absolute path because
 # the tmux server's PATH lacks $bindir. $cfgdir/workspan is bindir-independent, so the config never
 # hardcodes ~/.bin vs ~/.local/bin. Created in the core path too, so `workspan cron` and
 # `workspan tmux-status` badges work on a core-only (no-tmux) box. workspan_install_links refuses

@@ -256,8 +256,8 @@ impl Config {
         self.personal_root.join(self.machine()).join("state")
     }
 
-    /// The bare-repos dir, sibling of the worktree dir (`$PROJECT_ROOT/{bare,worktree}`;
-    /// lib: config/scripts/tmux-lib.zsh:9-10). A repo is worktree-managed iff `<bare_dir>/<repo>.git` exists —
+    /// The bare-repos dir, sibling of the worktree dir (`$PROJECT_ROOT/{bare,worktree}`).
+    /// A repo is worktree-managed iff `<bare_dir>/<repo>.git` exists —
     /// the guard `prune` uses so it only auto-closes notes for repos backed by a bare clone.
     pub fn bare_dir(&self) -> PathBuf {
         self.worktree_dir
