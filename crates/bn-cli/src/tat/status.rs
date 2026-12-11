@@ -149,73 +149,76 @@ mod tests {
     const RESET: &str = "\u{1b}[0m";
 
     #[test]
-    fn plain_text_survives_untouched() {
-        assert_eq!(tmux_to_ansi("all quiet", Ink::always()), "all quiet");
+    fn tmux_to_ansi_translates_directives() {
+        let on = Ink::always();
+        for (label, input, ink, expected) in [
+            (
+                "plain text survives",
+                "all quiet",
+                on,
+                "all quiet".to_string(),
+            ),
+            (
+                "named colour paints the run",
+                "#[fg=red]12",
+                on,
+                format!("{RED}12{RESET}"),
+            ),
+            (
+                "default clears the tint",
+                "#[fg=red]12#[default] ok",
+                on,
+                format!("{RED}12{RESET} ok"),
+            ),
+            ("hex maps to danger", "#[fg=#f7768e]x", on, on.danger("x")),
+            ("colourN maps to warn", "#[fg=colour214]x", on, on.warn("x")),
+            ("hex maps to meta", "#[fg=#565f89]x", on, on.meta("x")),
+            (
+                "background-only drops the tint",
+                "#[bg=#1f2335]x",
+                on,
+                "x".to_string(),
+            ),
+            (
+                "unterminated directive is literal",
+                "a#[fg=red",
+                on,
+                "a#[fg=red".to_string(),
+            ),
+            (
+                "adjacent directives emit no empty pair",
+                "#[fg=red]#[default]x",
+                on,
+                "x".to_string(),
+            ),
+            (
+                "ink off strips every escape",
+                "#[fg=red]12 #[fg=green]ok",
+                Ink::never(),
+                "12 ok".to_string(),
+            ),
+        ] {
+            assert_eq!(tmux_to_ansi(input, ink), expected, "{label}");
+        }
     }
 
     #[test]
-    fn a_named_colour_paints_the_run_after_it() {
-        assert_eq!(
-            tmux_to_ansi("#[fg=red]12", Ink::always()),
-            format!("{RED}12{RESET}")
-        );
-    }
-
-    #[test]
-    fn default_clears_the_tint() {
-        assert_eq!(
-            tmux_to_ansi("#[fg=red]12#[default] ok", Ink::always()),
-            format!("{RED}12{RESET} ok")
-        );
-    }
-
-    #[test]
-    fn hex_and_colour_n_map_onto_the_palette() {
-        let ink = Ink::always();
-        assert_eq!(tmux_to_ansi("#[fg=#f7768e]x", ink), ink.danger("x"));
-        assert_eq!(tmux_to_ansi("#[fg=colour214]x", ink), ink.warn("x"));
-        assert_eq!(tmux_to_ansi("#[fg=#565f89]x", ink), ink.meta("x"));
-    }
-
-    #[test]
-    fn a_background_only_directive_drops_the_tint_rather_than_painting() {
-        assert_eq!(tmux_to_ansi("#[bg=#1f2335]x", Ink::always()), "x");
-    }
-
-    #[test]
-    fn an_unterminated_directive_is_taken_literally() {
-        assert_eq!(tmux_to_ansi("a#[fg=red", Ink::always()), "a#[fg=red");
-    }
-
-    #[test]
-    fn adjacent_directives_emit_no_empty_escape_pair() {
-        assert_eq!(tmux_to_ansi("#[fg=red]#[default]x", Ink::always()), "x");
-    }
-
-    #[test]
-    fn ink_off_strips_every_escape() {
-        assert_eq!(
-            tmux_to_ansi("#[fg=red]12 #[fg=green]ok", Ink::never()),
-            "12 ok"
-        );
-    }
-
-    #[test]
-    fn the_attention_fragments_trailing_divider_goes() {
-        // exactly what `render_attn_badge` emits for "2 raised, nothing waiting"
-        assert_eq!(
-            trim_trailing_divider("#[fg=colour214]2\u{f0f3} #[fg=#3b4261]\u{b7} "),
-            "#[fg=colour214]2\u{f0f3}"
-        );
-    }
-
-    #[test]
-    fn a_fragment_without_a_divider_is_only_right_trimmed() {
-        assert_eq!(trim_trailing_divider("#[fg=red]12 "), "#[fg=red]12");
-    }
-
-    #[test]
-    fn a_divider_not_preceded_by_a_directive_still_goes() {
-        assert_eq!(trim_trailing_divider("12 \u{b7} "), "12");
+    fn trim_trailing_divider_drops_only_the_divider() {
+        for (label, input, expected) in [
+            // exactly what `render_attn_badge` emits for "2 raised, nothing waiting"
+            (
+                "attention fragment",
+                "#[fg=colour214]2\u{f0f3} #[fg=#3b4261]\u{b7} ",
+                "#[fg=colour214]2\u{f0f3}",
+            ),
+            (
+                "no divider is only right-trimmed",
+                "#[fg=red]12 ",
+                "#[fg=red]12",
+            ),
+            ("divider without a directive", "12 \u{b7} ", "12"),
+        ] {
+            assert_eq!(trim_trailing_divider(input), expected, "{label}");
+        }
     }
 }

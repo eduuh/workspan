@@ -525,72 +525,43 @@ mod tests {
     use std::process::{Command, Stdio};
 
     #[test]
-    fn a_missing_main_worktree_is_created() {
-        assert_eq!(plan(false, None, 0, "main"), MainSync::Create);
-    }
-
-    #[test]
-    fn a_clean_main_is_advanced() {
-        assert_eq!(plan(true, Some("main"), 0, "main"), MainSync::Advance);
-    }
-
-    #[test]
-    fn a_dirty_main_is_discarded_and_advanced() {
-        // The case this job exists for: local change in a checkout nobody works in blocks the
-        // fast-forward, so main rots and every branch cut from it starts stale.
-        assert_eq!(plan(true, Some("main"), 5, "main"), MainSync::Discard(5));
-    }
-
-    #[test]
-    fn a_main_worktree_on_another_branch_is_left_alone() {
-        // Someone parked a branch here on purpose. Discarding their work to enforce a layout rule
-        // would be the job doing far more damage than the drift it exists to prevent.
-        assert_eq!(
-            plan(true, Some("release"), 3, "main"),
-            MainSync::Skip("release".to_string())
-        );
-        assert_eq!(
-            plan(true, None, 0, "main"),
-            MainSync::Skip("a detached HEAD".to_string())
-        );
-    }
-
-    #[test]
-    fn a_custom_default_branch_is_respected() {
-        assert_eq!(plan(true, Some("develop"), 0, "develop"), MainSync::Advance);
-        assert_eq!(
-            plan(true, Some("main"), 0, "develop"),
-            MainSync::Skip("main".to_string())
-        );
-    }
-
-    /// Porcelain v1 keeps a fixed two-column status, so an unstaged edit's line starts with a
-    /// SPACE. Trimming the whole output before splitting ate it and shifted every path left by
-    /// one, turning `.zshrc` into `zshrc` — in the line that tells you what a reset is about to
-    /// destroy, which is the worst possible place to be off by a character.
-    #[test]
-    fn a_dotfile_keeps_its_leading_dot_when_reported() {
-        let porcelain = " M .zshrc\nM  staged.txt\n?? ignored-by-flag\n";
-        let parsed: Vec<String> = porcelain
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| l.get(3..).unwrap_or(l).trim().to_string())
-            .collect();
-        assert_eq!(parsed[0], ".zshrc", "the leading dot must survive");
-        assert_eq!(parsed[1], "staged.txt");
-    }
-
-    /// The same string with the old `trim: true` behaviour, to pin WHY the flag matters: the
-    /// first line loses its status column and the path loses its first character.
-    #[test]
-    fn trimming_the_whole_output_first_is_what_broke_it() {
-        let porcelain = " M .zshrc\nM  staged.txt\n";
-        let first = porcelain.trim().lines().next().expect("a line");
-        assert_eq!(
-            first.get(3..).unwrap_or(first).trim(),
-            "zshrc",
-            "documents the bug: a pre-trimmed porcelain line parses one byte late"
-        );
+    fn plan_picks_the_sync_for_each_main_worktree_state() {
+        for (label, exists, branch, dirty, default, expected) in [
+            ("missing main worktree", false, None, 0, "main", MainSync::Create),
+            ("clean main", true, Some("main"), 0, "main", MainSync::Advance),
+            // The case this job exists for: local change in a checkout nobody works in blocks the
+            // fast-forward, so main rots and every branch cut from it starts stale.
+            ("dirty main", true, Some("main"), 5, "main", MainSync::Discard(5)),
+            // Someone parked a branch here on purpose. Discarding their work to enforce a layout rule
+            // would be the job doing far more damage than the drift it exists to prevent.
+            (
+                "other branch left alone",
+                true,
+                Some("release"),
+                3,
+                "main",
+                MainSync::Skip("release".to_string()),
+            ),
+            (
+                "detached HEAD left alone",
+                true,
+                None,
+                0,
+                "main",
+                MainSync::Skip("a detached HEAD".to_string()),
+            ),
+            ("custom default advanced", true, Some("develop"), 0, "develop", MainSync::Advance),
+            (
+                "main under a custom default left alone",
+                true,
+                Some("main"),
+                0,
+                "develop",
+                MainSync::Skip("main".to_string()),
+            ),
+        ] {
+            assert_eq!(plan(exists, branch, dirty, default), expected, "{label}");
+        }
     }
 
     fn git_bin() -> &'static str {

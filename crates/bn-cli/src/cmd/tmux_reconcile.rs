@@ -299,66 +299,65 @@ mod tests {
         ))
     }
 
-    /// The ordinary case: the window is named after the branch its pane is on.
-    #[test]
-    fn a_window_whose_name_matches_its_cwd_is_stamped() {
-        let d = decide(
-            "using-workflows-test",
-            "using-workflows-test",
-            hint("bn", "using-workflows-test"),
-        );
-        assert!(matches!(d, Decision::Stamp(id) if id.repo == "bn"));
+    fn stamp(repo: &str, branch: &str) -> Decision {
+        Decision::Stamp(Identity {
+            repo: repo.to_string(),
+            branch: branch.to_string(),
+            worktree: format!("/wt/{branch}"),
+        })
     }
 
-    /// A slashed branch reaches us already normalized (`perf/lazy-nvm` → `perf-lazy-nvm`), which is
-    /// also how the window is named and how the stamp stores it. A comparison against the raw
-    /// branch would call this real, settled window a conflict.
     #[test]
-    fn a_sanitised_slash_in_the_branch_still_counts_as_agreement() {
-        let d = decide("perf-lazy-nvm", "perf-lazy-nvm", hint("dotfiles", "perf-lazy-nvm"));
-        assert!(matches!(d, Decision::Stamp(_)), "{d:?}");
-    }
-
-    /// The case that makes cwd alone unsafe: this pane is in `main`, but the window represents a
-    /// feature branch. Writing `main` here would be a confident lie in the field every consumer
-    /// trusts, so it must be reported instead.
-    #[test]
-    fn a_pane_sitting_in_another_worktree_is_reported_not_guessed() {
-        let d = decide(
-            "bn-working-with-nvim",
-            "bn-working-with-nvim",
-            hint("bn", "main"),
-        );
-        assert_eq!(
-            d,
-            Decision::Conflict {
-                claimed: "bn-working-with-nvim".to_string(),
-                actual: "main".to_string(),
-            }
-        );
-    }
-
-    /// A shell window that merely happens to be sitting inside a checkout claims nothing, so it is
-    /// skipped rather than reported. Reporting every `zsh` in a repo would bury the real drift.
-    #[test]
-    fn a_shell_window_inside_a_repo_is_not_a_conflict() {
-        assert_eq!(
-            decide("r", "using-workflows-test", hint("bn", "fix-jobpath-test-env-race")),
-            Decision::Skip
-        );
-    }
-
-    /// An unnamed window cannot be claiming a branch either.
-    #[test]
-    fn an_unnamed_window_is_skipped() {
-        assert_eq!(decide("", "arena", hint("arena", "main")), Decision::Skip);
-    }
-
-    /// Plain shells and the machine session's `keep-warm` windows resolve to no worktree at all.
-    /// They are skipped silently — they are not broken, they are simply not worktree windows.
-    #[test]
-    fn a_window_outside_any_worktree_is_skipped_silently() {
-        assert_eq!(decide("keep-warm", "home", None), Decision::Skip);
+    fn decide_classifies_each_window() {
+        for (label, name, dir_name, found, expected) in [
+            // The ordinary case: the window is named after the branch its pane is on.
+            (
+                "name matches cwd",
+                "using-workflows-test",
+                "using-workflows-test",
+                hint("bn", "using-workflows-test"),
+                stamp("bn", "using-workflows-test"),
+            ),
+            // A slashed branch reaches us already normalized (`perf/lazy-nvm` → `perf-lazy-nvm`), which
+            // is also how the window is named and how the stamp stores it. A comparison against the raw
+            // branch would call this real, settled window a conflict.
+            (
+                "sanitised slash agrees",
+                "perf-lazy-nvm",
+                "perf-lazy-nvm",
+                hint("dotfiles", "perf-lazy-nvm"),
+                stamp("dotfiles", "perf-lazy-nvm"),
+            ),
+            // The case that makes cwd alone unsafe: this pane is in `main`, but the window represents a
+            // feature branch. Writing `main` here would be a confident lie in the field every consumer
+            // trusts, so it must be reported instead.
+            (
+                "pane in another worktree",
+                "bn-working-with-nvim",
+                "bn-working-with-nvim",
+                hint("bn", "main"),
+                Decision::Conflict {
+                    claimed: "bn-working-with-nvim".to_string(),
+                    actual: "main".to_string(),
+                },
+            ),
+            // A shell window that merely happens to be sitting inside a checkout claims nothing, so it
+            // is skipped rather than reported. Reporting every `zsh` in a repo would bury the real drift.
+            (
+                "shell window inside a repo",
+                "r",
+                "using-workflows-test",
+                hint("bn", "fix-jobpath-test-env-race"),
+                Decision::Skip,
+            ),
+            // An unnamed window cannot be claiming a branch either.
+            ("unnamed window", "", "arena", hint("arena", "main"), Decision::Skip),
+            // Plain shells and the machine session's `keep-warm` windows resolve to no worktree at all.
+            // They are skipped silently — they are not broken, they are simply not worktree windows.
+            ("outside any worktree", "keep-warm", "home", None, Decision::Skip),
+        ] {
+            assert_eq!(decide(name, dir_name, found), expected, "{label}");
+        }
     }
 
     /// The sweep must be a no-op once it has run: a window already carrying the right values emits
@@ -412,11 +411,7 @@ mod tests {
                 "@1", "@bn_branch", "main", ";", "set-option", "-w", "-t", "@7", "@bn_todos", "2",
             ]
         );
-    }
-
-    #[test]
-    fn nothing_pending_means_no_tmux_call_at_all() {
-        assert!(batch(&[]).is_empty());
+        assert!(batch(&[]).is_empty(), "nothing pending means no tmux call at all");
     }
 
     /// Rows are tab-separated with empty fields preserved — a window with no options set still has

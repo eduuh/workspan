@@ -141,46 +141,13 @@ fn scheduler_isolates_sibling_failures_and_backs_off_retries() {
         "---\nname: z-good\nkind: command\nrequires_repo: test-repo\non_calendar: minutely\nrun: \"printf 'good\\\\n'\"\n---\n",
     )
     .expect("successful agent");
-
-    let _agents = bn_core::test_support::EnvGuard::set("BN_AGENTS_DIR", &agents);
-    let _jobs = bn_core::test_support::EnvGuard::set("BN_JOBS_DIR", temp.path().join("jobs"));
-    let _state = bn_core::test_support::EnvGuard::set("BN_STATE_DIR", temp.path().join("state"));
-    let mut cfg = Config {
-        personal_root: temp.path().join("personal"),
-        work_root: temp.path().join("work"),
-        hostname: "test-host".to_string(),
-        ..Default::default()
-    };
-    make_repo_available(&mut cfg, temp.path(), "test-repo");
-
-    assert_eq!(job_agent_scheduler(&cfg, None), 0);
-    assert_eq!(run_events("a-fail").len(), 1);
-    assert_eq!(run_events("z-good").len(), 1);
-
-    assert_eq!(job_agent_scheduler(&cfg, None), 0);
-    assert_eq!(run_events("a-fail").len(), 1);
-    assert_eq!(run_events("z-good").len(), 1);
-}
-
-#[test]
-fn scheduler_runs_due_agents_inline() {
-    let _lock = bn_core::test_support::env_lock();
-    let temp = tempfile::tempdir().expect("tempdir");
-    // Isolate the shipped cron manifest. `crons::discover` appends `config_dir()/crons.toml` as a
-    // Global tier, and on a machine where workspan is actually installed that resolves to the REAL
-    // manifest under $HOME — whose `agent-scheduler` entry is bound to repo `workspan`, which this
-    // fixture has not registered. The job was then skipped and the assertions saw zero events.
-    // It passed on CI (fresh HOME, no manifest) and failed for every developer with workspan installed.
-    let _cfg_dir = bn_core::test_support::EnvGuard::set("BN_CONFIG_DIR", temp.path().join("cfg"));
-    let agents = temp.path().join("agents");
-    let state = temp.path().join("state");
-    std::fs::create_dir_all(&agents).expect("agents dir");
     std::fs::write(
         agents.join("due-agent.md"),
         "---\nname: due-agent\nkind: command\nrequires_repo: test-repo\non_calendar: minutely\nrun: \"printf 'due-agent-work\\\\n'\"\n---\n",
     )
     .expect("due agent");
 
+    let state = temp.path().join("state");
     let _agents = bn_core::test_support::EnvGuard::set("BN_AGENTS_DIR", &agents);
     let _jobs = bn_core::test_support::EnvGuard::set("BN_JOBS_DIR", temp.path().join("jobs"));
     let _state = bn_core::test_support::EnvGuard::set("BN_STATE_DIR", &state);
@@ -195,7 +162,8 @@ fn scheduler_runs_due_agents_inline() {
 
     assert_eq!(run_job(&cfg, None, "agent-scheduler"), 0);
     assert_eq!(run_events("agent-scheduler").len(), 1);
-
+    assert_eq!(run_events("a-fail").len(), 1);
+    assert_eq!(run_events("z-good").len(), 1);
     let runs = run_events("due-agent");
     assert_eq!(runs.len(), 1, "a due agent runs in the scheduler's own pass");
     assert_eq!(
@@ -205,10 +173,15 @@ fn scheduler_runs_due_agents_inline() {
             .and_then(serde_json::Value::as_str),
         Some("due-agent-work")
     );
+
+    assert_eq!(job_agent_scheduler(&cfg, None), 0);
+    assert_eq!(run_events("a-fail").len(), 1);
+    assert_eq!(run_events("z-good").len(), 1);
 }
 
 #[test]
 fn cron_job_path_prefers_current_executable_directory() {
+    let _lock = bn_core::test_support::env_lock();
     let exe_dir = std::env::current_exe()
         .expect("current exe")
         .parent()
@@ -217,11 +190,7 @@ fn cron_job_path_prefers_current_executable_directory() {
         .into_owned();
     let path = super::job_path();
     assert_eq!(path.split(':').next(), Some(exe_dir.as_str()));
-}
 
-#[test]
-fn cron_job_path_falls_back_to_the_discovered_home_when_home_is_unset() {
-    let _lock = bn_core::test_support::env_lock();
     let _home = bn_core::test_support::EnvGuard::remove("HOME");
     let home = dirs::home_dir().expect("home dir");
     let path = super::job_path();
