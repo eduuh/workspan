@@ -754,8 +754,8 @@ fn goto_session(target: &str) {
     warn_unreachable("tat", tmux_run_try(&[verb, "-t", &target]));
 }
 
-/// Create `ref`'s session (detached, a `main` window at `start`) if missing; record frecency.
-fn ensure_session(r: &str, start: &Path) {
+/// Create `ref`'s session (detached, first window `window` at `start`) if missing; record frecency.
+fn ensure_session(r: &str, window: &str, start: &Path) {
     if has_session(r) {
         return;
     }
@@ -766,7 +766,7 @@ fn ensure_session(r: &str, start: &Path) {
         "-s",
         &ref_session(r),
         "-n",
-        "main",
+        window,
         "-c",
     ]);
     warn_unreachable("tat", tmux_status(cmd.arg(start)));
@@ -901,7 +901,7 @@ fn open_worktree(cfg: &Config, roots: &Roots, r: &str, branch: &str) {
     // normal path only when the repo has no main slot (opted out of pooling, or no bare clone).
     if crate::main_slot::is_main_selection(branch) {
         let landing = bare_repo_main_path(roots, r);
-        ensure_session(r, &landing);
+        ensure_session(r, &sanitized, &landing);
         open_or_select_window(&sess, &sanitized, &landing);
         goto_session(&sess);
         return;
@@ -909,7 +909,7 @@ fn open_worktree(cfg: &Config, roots: &Roots, r: &str, branch: &str) {
 
     // Already a normal worktree on disk → just open/select its window.
     if wt_path.is_dir() {
-        ensure_session(r, &bare_repo_main_path(roots, r));
+        ensure_session(r, &sanitized, &wt_path);
         open_or_select_window(&sess, &sanitized, &wt_path);
         goto_session(&sess);
         return;
@@ -922,7 +922,7 @@ fn open_worktree(cfg: &Config, roots: &Roots, r: &str, branch: &str) {
     if pool_eligible(roots, r) {
         match crate::wt_pool::lease_for_direct_open(cfg, repo, branch) {
             crate::wt_pool::DirectLease::Leased(slot) => {
-                ensure_session(r, &bare_repo_main_path(roots, r));
+                ensure_session(r, &sanitized, &slot);
                 open_or_select_window(&sess, &sanitized, &slot);
                 goto_session(&sess);
                 return;
@@ -956,7 +956,7 @@ fn open_worktree(cfg: &Config, roots: &Roots, r: &str, branch: &str) {
         crate::picker::hold();
         return;
     }
-    ensure_session(r, &bare_repo_main_path(roots, r));
+    ensure_session(r, &sanitized, &wt_path);
     open_or_select_window(&sess, &sanitized, &wt_path);
     goto_session(&sess);
 }
@@ -1004,12 +1004,10 @@ fn open_project_step(cfg: &Config, roots: &Roots, name: &str) -> Step {
     let sess = ref_session(name);
     let repo = ref_repo(name);
     let bare = is_bare_repo(roots, name);
-    let start = if bare {
-        bare_repo_main_path(roots, name)
-    } else {
-        resolve_project_path(roots, name)
-    };
-    ensure_session(name, &start);
+    // A bare repo's session starts on whatever gets picked, never on the main checkout.
+    if !bare {
+        ensure_session(name, "main", &resolve_project_path(roots, name));
+    }
 
     // Build the rows once, in-process, for the initial paint; a post-action `reload()` re-runs the
     // identical builder via `--pick-stage sublist` so the list refreshes in place. Identical means
@@ -1043,7 +1041,7 @@ fn open_project_step(cfg: &Config, roots: &Roots, name: &str) -> Step {
         return Step::Done;
     }
     let Some(row) = picked.row else {
-        goto_session(&sess);
+        has_session(name).then(|| goto_session(&sess));
         return Step::Done;
     };
     let payload = row.payload();
@@ -1076,11 +1074,13 @@ fn open_project_step(cfg: &Config, roots: &Roots, name: &str) -> Step {
             };
             match branch {
                 Some(b) if !b.trim().is_empty() => open_worktree(cfg, roots, name, b.trim()),
-                _ => goto_session(&sess),
+                _ if has_session(name) => goto_session(&sess),
+                _ => {}
             }
         }
         SubRow::Worktree(branch) => {
             let wt_path = worktree_dir.join(repo).join(&branch);
+            ensure_session(name, &branch, &wt_path);
             open_or_select_window(&sess, &branch, &wt_path);
             goto_session(&sess);
         }
