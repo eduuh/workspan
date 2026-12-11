@@ -4,41 +4,48 @@ const NOW: i64 = 1_700_000_000;
 
 #[test]
 fn a_missing_stamp_reads_as_now_not_the_epoch() {
-    // The regression: `#{window_created}` is not a tmux variable, so this field arrived empty
-    // for every window and every agent was stamped "acquired in 1970" — which is never within
-    // the starting grace, so a launching agent had none.
-    assert_eq!(stamped_since("", NOW), NOW);
-    assert_eq!(stamped_since("   ", NOW), NOW);
-    assert_eq!(stamped_since("not-a-number", NOW), NOW);
-    // A zero on disk is the old bug's own output; treat it as unknown rather than the epoch.
-    assert_eq!(stamped_since("0", NOW), NOW);
-}
-
-#[test]
-fn a_real_stamp_is_kept() {
-    assert_eq!(stamped_since("1699999000", NOW), 1_699_999_000);
+    for (label, raw, expected) in [
+        // The regression: `#{window_created}` is not a tmux variable, so this field arrived empty
+        // for every window and every agent was stamped "acquired in 1970" — which is never within
+        // the starting grace, so a launching agent had none.
+        ("empty", "", NOW),
+        ("blank", "   ", NOW),
+        ("not a number", "not-a-number", NOW),
+        // A zero on disk is the old bug's own output; treat it as unknown rather than the epoch.
+        ("zero", "0", NOW),
+        ("a real stamp is kept", "1699999000", 1_699_999_000),
+    ] {
+        assert_eq!(stamped_since(raw, NOW), expected, "{label}");
+    }
 }
 
 #[test]
 fn an_observed_window_keeps_its_grace_when_unstamped() {
     // Nine tab-separated fields then the stamp and pane_dead: an agent window workspan marked before
     // `@bn_agent_since` was written carries no stamp at all.
-    let row = "@7\tbn:feat\tbn\tfeat\t/wt/bn/feat\t/wt/bn/feat\tworking\ts-1\tdispatch\t\t0";
-    let observed = parse_observed_agent_windows(row, NOW);
-    assert_eq!(observed.len(), 1);
-    assert_eq!(observed[0].lease.acquired_at, NOW);
+    for (label, stamp, expected) in [
+        ("unstamped", "", NOW),
+        (
+            "a stamped window reports its real age",
+            "1699999000",
+            1_699_999_000,
+        ),
+    ] {
+        let row = format!(
+            "@7\tbn:feat\tbn\tfeat\t/wt/bn/feat\t/wt/bn/feat\tworking\ts-1\tdispatch\t{stamp}\t0"
+        );
+        let observed = parse_observed_agent_windows(&row, NOW);
+        assert_eq!(observed.len(), 1, "{label}");
+        assert_eq!(observed[0].lease.acquired_at, expected, "{label}");
+    }
+    let observed = parse_observed_agent_windows(
+        "@7\tbn:feat\tbn\tfeat\t/wt/bn/feat\t/wt/bn/feat\tworking\ts-1\tdispatch\t\t0",
+        NOW,
+    );
     assert_eq!(observed[0].created_at, NOW);
     // The point of the fix: it lands inside the starting grace, so a lease reserved moments
     // ago is authoritative until its window is observable.
     assert!(NOW - observed[0].lease.acquired_at < bn_core::agent::AGENT_LEASE_STARTING_GRACE_SECS);
-}
-
-#[test]
-fn a_stamped_window_reports_its_real_age() {
-    let row =
-        "@7\tbn:feat\tbn\tfeat\t/wt/bn/feat\t/wt/bn/feat\tworking\ts-1\tdispatch\t1699999000\t0";
-    let observed = parse_observed_agent_windows(row, NOW);
-    assert_eq!(observed[0].lease.acquired_at, 1_699_999_000);
 }
 
 #[test]
@@ -91,7 +98,7 @@ fn a_version_titled_claude_pane_is_an_occupant() {
 }
 
 #[test]
-fn an_nvim_hosted_harness_is_an_occupant() {
+fn nvim_host() {
     let rows = parse_harness_pane_rows(
         "bn:feat\t/wt/bn/feat\tnvim\t\t0\t101",
         Path::new("/wt/bn/feat"),
@@ -104,66 +111,41 @@ fn an_nvim_hosted_harness_is_an_occupant() {
             name: "term://...:zsh".to_string(),
         }],
     };
-    let procs = vec![
-        crate::reap::Proc {
-            pid: 200,
-            ppid: 10,
-            command: "zsh".to_string(),
-        },
-        crate::reap::Proc {
-            pid: 210,
-            ppid: 200,
-            command: "/opt/bin/copilot --resume abc".to_string(),
-        },
-    ];
-    let occupant = nvim_host_occupant_from(&rows, &probe, &procs).expect("occupant");
-    assert_eq!(occupant.tmux_target, "bn:feat");
-    assert_eq!(occupant.kind, "copilot");
-    assert_eq!(occupant.since, NOW);
-}
-
-#[test]
-fn a_shell_only_nvim_terminal_is_not_an_occupant() {
-    let rows = parse_harness_pane_rows(
-        "bn:feat\t/wt/bn/feat\tnvim\t\t0\t101",
-        Path::new("/wt/bn/feat"),
-        NOW,
-    );
-    let probe = NvimHostProbe {
-        pid: 101,
-        terminals: vec![NvimTerminal {
-            pid: 200,
-            name: "term://...:zsh".to_string(),
-        }],
+    let proc = |pid: i32, ppid: i32, command: &str| crate::reap::Proc {
+        pid,
+        ppid,
+        command: command.to_string(),
     };
-    let procs = vec![crate::reap::Proc {
-        pid: 200,
-        ppid: 10,
-        command: "zsh".to_string(),
-    }];
-    assert!(nvim_host_occupant_from(&rows, &probe, &procs).is_none());
-}
-
-#[test]
-fn a_version_titled_descendant_counts_as_claude_inside_nvim() {
-    let probe = NvimHostProbe {
-        pid: 101,
-        terminals: vec![NvimTerminal {
-            pid: 200,
-            name: "term://...:zsh".to_string(),
-        }],
-    };
-    let procs = vec![
-        crate::reap::Proc {
-            pid: 200,
-            ppid: 10,
-            command: "zsh".to_string(),
-        },
-        crate::reap::Proc {
-            pid: 210,
-            ppid: 200,
-            command: "2.1.226".to_string(),
-        },
-    ];
-    assert_eq!(nvim_host_harness(&probe, &procs), Some("claude"));
+    for (label, procs, expected) in [
+        (
+            "an nvim-hosted harness is an occupant",
+            vec![
+                proc(200, 10, "zsh"),
+                proc(210, 200, "/opt/bin/copilot --resume abc"),
+            ],
+            Some("copilot"),
+        ),
+        (
+            "a shell-only nvim terminal is not an occupant",
+            vec![proc(200, 10, "zsh")],
+            None,
+        ),
+        (
+            "a version-titled descendant counts as claude inside nvim",
+            vec![proc(200, 10, "zsh"), proc(210, 200, "2.1.226")],
+            Some("claude"),
+        ),
+    ] {
+        assert_eq!(nvim_host_harness(&probe, &procs), expected, "{label}");
+        let occupant = nvim_host_occupant_from(&rows, &probe, &procs);
+        assert_eq!(
+            occupant.as_ref().map(|o| o.kind.as_str()),
+            expected,
+            "{label}"
+        );
+        if let Some(occupant) = occupant {
+            assert_eq!(occupant.tmux_target, "bn:feat", "{label}");
+            assert_eq!(occupant.since, NOW, "{label}");
+        }
+    }
 }

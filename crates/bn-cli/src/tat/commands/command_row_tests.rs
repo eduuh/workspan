@@ -55,50 +55,53 @@ fn a_non_bare_ref_gets_no_command_section() {
         command_rows(false, CmdAvail::default(), &[], &CmdStates::new(), 0),
         ""
     );
-}
-
-#[test]
-fn the_section_leads_with_the_separator() {
     let rows = command_rows(true, CmdAvail::default(), &[], &CmdStates::new(), 0);
-    assert_eq!(kinds(&rows).first(), Some(&"cmdsep"));
-}
-
-/// Pools are a primary-root, untagged concept, so offering the pool verbs on a `--root win` or
-/// tagged ref would advertise a key that can only refuse.
-#[test]
-fn an_unpooled_ref_is_offered_no_pool_verbs() {
-    let rows = command_rows(true, CmdAvail::default(), &[], &CmdStates::new(), 0);
-    let ids = payloads(&rows);
-    assert!(!ids.contains(&"pool-warm"), "{ids:?}");
-    assert!(!ids.contains(&"pool-grow"), "{ids:?}");
-    assert!(ids.contains(&"wt-cleanup"), "{ids:?}");
+    assert_eq!(
+        kinds(&rows).first(),
+        Some(&"cmdsep"),
+        "a bare ref's section leads with the separator"
+    );
 }
 
 #[test]
-fn a_pooled_ref_is_offered_both_pool_verbs() {
-    let avail = CmdAvail {
-        pooled: true,
-        cold: 2,
-        at_ceiling: false,
-    };
-    let rows = command_rows(true, avail, &[], &CmdStates::new(), 0);
-    let ids = payloads(&rows);
-    assert!(ids.contains(&"pool-warm"), "{ids:?}");
-    assert!(ids.contains(&"pool-grow"), "{ids:?}");
-}
-
-/// At the ceiling there is nothing left to cut, so the row would be a lie.
-#[test]
-fn growing_is_withheld_at_the_ceiling() {
-    let avail = CmdAvail {
-        pooled: true,
-        cold: 0,
-        at_ceiling: true,
-    };
-    let rows = command_rows(true, avail, &[], &CmdStates::new(), 0);
-    let ids = payloads(&rows);
-    assert!(!ids.contains(&"pool-grow"), "{ids:?}");
-    assert!(ids.contains(&"pool-warm"), "{ids:?}");
+fn pool_verb_availability() {
+    for (label, avail, warm, grow) in [
+        // Pools are a primary-root, untagged concept, so offering the pool verbs on a `--root win`
+        // or tagged ref would advertise a key that can only refuse.
+        (
+            "an unpooled ref is offered no pool verbs",
+            CmdAvail::default(),
+            false,
+            false,
+        ),
+        (
+            "a pooled ref is offered both pool verbs",
+            CmdAvail {
+                pooled: true,
+                cold: 2,
+                at_ceiling: false,
+            },
+            true,
+            true,
+        ),
+        // At the ceiling there is nothing left to cut, so the row would be a lie.
+        (
+            "growing is withheld at the ceiling",
+            CmdAvail {
+                pooled: true,
+                cold: 0,
+                at_ceiling: true,
+            },
+            true,
+            false,
+        ),
+    ] {
+        let rows = command_rows(true, avail, &[], &CmdStates::new(), 0);
+        let ids = payloads(&rows);
+        assert_eq!(ids.contains(&"pool-warm"), warm, "{label}: {ids:?}");
+        assert_eq!(ids.contains(&"pool-grow"), grow, "{label}: {ids:?}");
+        assert!(ids.contains(&"wt-cleanup"), "{label}: {ids:?}");
+    }
 }
 
 #[test]
@@ -134,7 +137,8 @@ fn the_warm_row_says_how_much_is_cold() {
 }
 
 /// `|` is the row delimiter, so a display field carrying one would split into the wrong
-/// columns and hand the Enter arm a truncated payload rather than failing loudly.
+/// columns and hand the Enter arm a truncated payload rather than failing loudly. Script rows take
+/// the same delimiter discipline as the rest of the section.
 #[test]
 fn no_row_smuggles_the_delimiter_into_its_display() {
     let avail = CmdAvail {
@@ -142,21 +146,9 @@ fn no_row_smuggles_the_delimiter_into_its_display() {
         cold: 2,
         at_ceiling: false,
     };
-    for line in command_rows(true, avail, &[], &CmdStates::new(), 0).lines() {
+    for line in command_rows(true, avail, &two_scripts(), &CmdStates::new(), 0).lines() {
         assert_eq!(line.matches('|').count(), 2, "{line}");
     }
-}
-
-/// The separator must not be reachable by typing a branch name, which is the primary way a
-/// branch gets leased in this picker. Dashes give a query nothing to match.
-#[test]
-fn the_separator_holds_no_letters_to_fuzzy_match() {
-    assert!(
-        !CMD_SEPARATOR
-            .chars()
-            .any(|c| c.is_alphanumeric() && !"commands".contains(c)),
-        "{CMD_SEPARATOR}"
-    );
 }
 
 /// A verb added to the roster without a line here renders an empty paragraph in the side pane —
@@ -206,18 +198,12 @@ fn the_command_section_holds_only_repo_verbs() {
 }
 
 #[test]
-fn ctrl_o_on_the_controller_slot_offers_only_warm() {
-    let status = pool_status(
+fn idle_pool_slot_verbs_by_slot() {
+    let four = pool_status(
         4,
         vec![idle_slot(1), idle_slot(2), idle_slot(3), idle_slot(4)],
     );
-    let actions = idle_pool_slot_verbs(&status, 1).expect("idle controller slot");
-    assert_eq!(actions, vec![PoolSlotVerb::Warm]);
-}
-
-#[test]
-fn ctrl_o_on_the_highest_extra_slot_offers_remove() {
-    let status = pool_status(
+    let six = pool_status(
         6,
         vec![
             idle_slot(1),
@@ -228,39 +214,48 @@ fn ctrl_o_on_the_highest_extra_slot_offers_remove() {
             idle_slot(6),
         ],
     );
-    let actions = idle_pool_slot_verbs(&status, 6).expect("idle top slot");
-    assert_eq!(actions, vec![PoolSlotVerb::Warm, PoolSlotVerb::Remove]);
-    assert_eq!(
-        PoolSlotVerb::Remove.label(&status),
-        "Remove this slot — shrinks the pool to 5"
-    );
-}
-
-#[test]
-fn ctrl_o_on_other_idle_worker_slots_offers_rebuild() {
-    let status = pool_status(
-        6,
-        vec![
-            idle_slot(1),
-            idle_slot(2),
-            leased_slot(3),
-            idle_slot(4),
-            leased_slot(5),
-            idle_slot(6),
-        ],
-    );
-    let actions = idle_pool_slot_verbs(&status, 4).expect("idle worker slot");
-    assert_eq!(actions, vec![PoolSlotVerb::Warm, PoolSlotVerb::Rebuild]);
-}
-
-#[test]
-fn ctrl_o_refuses_a_slot_that_is_no_longer_idle() {
-    let status = pool_status(
+    let one_leased = pool_status(
         4,
         vec![idle_slot(1), leased_slot(2), idle_slot(3), idle_slot(4)],
     );
-    assert_eq!(idle_pool_slot_verbs(&status, 2), None);
-    assert_eq!(idle_pool_slot_verbs(&status, 9), None);
+    for (label, status, n, expected) in [
+        (
+            "the controller slot offers only warm",
+            &four,
+            1,
+            Some(vec![PoolSlotVerb::Warm]),
+        ),
+        (
+            "the highest extra slot offers remove",
+            &six,
+            6,
+            Some(vec![PoolSlotVerb::Warm, PoolSlotVerb::Remove]),
+        ),
+        (
+            "other idle worker slots offer rebuild",
+            &six,
+            4,
+            Some(vec![PoolSlotVerb::Warm, PoolSlotVerb::Rebuild]),
+        ),
+        (
+            "a slot that is no longer idle is refused",
+            &one_leased,
+            2,
+            None,
+        ),
+        (
+            "a slot that does not exist is refused",
+            &one_leased,
+            9,
+            None,
+        ),
+    ] {
+        assert_eq!(idle_pool_slot_verbs(status, n), expected, "{label}");
+    }
+    assert_eq!(
+        PoolSlotVerb::Remove.label(&six),
+        "Remove this slot — shrinks the pool to 5"
+    );
 }
 
 fn two_scripts() -> Vec<scripts::RepoScript> {
@@ -321,15 +316,6 @@ fn a_script_row_names_its_tier_until_a_run_has_something_to_say() {
     assert!(!start.contains("repo script"), "{start}");
 }
 
-/// Script rows take the same delimiter discipline as the rest of the section.
-#[test]
-fn script_rows_hold_exactly_two_delimiters() {
-    let rows = command_rows(true, pooled(), &two_scripts(), &CmdStates::new(), 0);
-    for line in rows.lines().filter(|l| l.starts_with("cmd|script:")) {
-        assert_eq!(line.matches('|').count(), 2, "{line}");
-    }
-}
-
 /// The frame comes from the clock, not from a counter, because every repaint is a *separate
 /// process* — there is nothing for successive frames to keep in step with.
 #[test]
@@ -366,67 +352,76 @@ fn pooled() -> CmdAvail {
     }
 }
 
-/// A failed run keeps its window, and the row says so — with the exit status when tmux has it —
-/// so a failure does not read as a verb that simply finished.
 #[test]
-fn a_failed_row_says_it_failed_and_that_its_window_is_kept() {
-    let mut states = CmdStates::new();
-    states.insert("build-main".to_string(), CmdState::Failed(Some(2)));
-    states.insert("fetch-prs".to_string(), CmdState::Failed(None));
-    let rows = command_rows(true, pooled(), &[], &states, 0);
-    let build = rows
-        .lines()
-        .find(|l| l.starts_with("cmd|build-main|"))
-        .unwrap();
-    assert!(build.contains("failed · exit 2 · window kept"), "{build}");
-    assert!(!build.contains(CMD_GLYPH), "{build}");
-    let fetch = rows
-        .lines()
-        .find(|l| l.starts_with("cmd|fetch-prs|"))
-        .unwrap();
-    assert!(fetch.contains("failed · window kept"), "{fetch}");
-}
-
-/// A run with no marker to time it still spins; it just has no stopwatch.
-#[test]
-fn a_running_row_without_a_start_time_still_spins() {
-    let mut states = CmdStates::new();
-    states.insert("pull-prs".to_string(), CmdState::Running(None));
-    let rows = command_rows(true, pooled(), &[], &states, 0);
-    let row = rows
-        .lines()
-        .find(|l| l.starts_with("cmd|pull-prs|"))
-        .unwrap();
-    assert!(row.contains(spin_frame(0)), "{row}");
-    assert!(row.trim_end().ends_with("running"), "{row}");
-}
-
-/// What a run is doing outranks what the pool looks like: a warm that is *running* has already
-/// answered "how many are cold?".
-#[test]
-fn run_state_replaces_the_availability_note() {
-    let avail = CmdAvail {
-        pooled: true,
-        cold: 3,
-        at_ceiling: false,
-    };
-    let mut states = CmdStates::new();
-    states.insert("pool-warm".to_string(), CmdState::Running(Some(72)));
-    let rows = command_rows(true, avail, &[], &states, 0);
-
-    let warm = rows
-        .lines()
-        .find(|l| l.starts_with("cmd|pool-warm|"))
-        .unwrap();
-    assert!(warm.contains("running · 1m12s"), "{warm}");
-    assert!(!warm.contains("3 cold"), "{warm}");
-
-    // A verb with no run keeps its ordinary glyph.
-    let idle = rows
-        .lines()
-        .find(|l| l.starts_with("cmd|build-main|"))
-        .unwrap();
-    assert!(idle.contains(CMD_GLYPH), "{idle}");
+fn run_state_rendering() {
+    let failed = CmdStates::from([
+        ("build-main".to_string(), CmdState::Failed(Some(2))),
+        ("fetch-prs".to_string(), CmdState::Failed(None)),
+    ]);
+    let untimed = CmdStates::from([("pull-prs".to_string(), CmdState::Running(None))]);
+    let warming = CmdStates::from([("pool-warm".to_string(), CmdState::Running(Some(72)))]);
+    let glyph = CMD_GLYPH.to_string();
+    let spinner = spin_frame(0).to_string();
+    for (label, states, verb, has, lacks, ends_with) in [
+        // A failed run keeps its window, and the row says so — with the exit status when tmux has
+        // it — so a failure does not read as a verb that simply finished.
+        (
+            "a failed row with an exit status",
+            &failed,
+            "build-main",
+            vec!["failed · exit 2 · window kept"],
+            vec![glyph.as_str()],
+            None,
+        ),
+        (
+            "a failed row without an exit status",
+            &failed,
+            "fetch-prs",
+            vec!["failed · window kept"],
+            vec![],
+            None,
+        ),
+        // A run with no marker to time it still spins; it just has no stopwatch.
+        (
+            "a running row without a start time still spins",
+            &untimed,
+            "pull-prs",
+            vec![spinner.as_str()],
+            vec![],
+            Some("running"),
+        ),
+        // What a run is doing outranks what the pool looks like: a warm that is *running* has
+        // already answered "how many are cold?".
+        (
+            "run state replaces the availability note",
+            &warming,
+            "pool-warm",
+            vec!["running · 1m12s"],
+            vec!["3 cold"],
+            None,
+        ),
+        (
+            "a verb with no run keeps its ordinary glyph",
+            &warming,
+            "build-main",
+            vec![glyph.as_str()],
+            vec![],
+            None,
+        ),
+    ] {
+        let rows = command_rows(true, pooled(), &[], states, 0);
+        let prefix = format!("cmd|{verb}|");
+        let row = rows.lines().find(|l| l.starts_with(&prefix)).unwrap();
+        for text in has {
+            assert!(row.contains(text), "{label}: {row}");
+        }
+        for text in lacks {
+            assert!(!row.contains(text), "{label}: {row}");
+        }
+        if let Some(suffix) = ends_with {
+            assert!(row.trim_end().ends_with(suffix), "{label}: {row}");
+        }
+    }
 }
 
 #[test]

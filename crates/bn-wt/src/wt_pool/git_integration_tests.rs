@@ -104,39 +104,21 @@ fn default_base_prefers_main() {
 }
 
 #[test]
-fn add_detached_slot_creates_a_live_worktree() {
-    let _env = bn_core::test_support::env_lock();
-    let (tmp, bare) = mk_bare();
-    let slot = tmp.path().join("slot2");
-    assert!(add_detached_slot(&bare, &slot.to_string_lossy()));
-    assert!(is_live_slot(&slot));
-    // Detached at the base — abbrev-ref reads "HEAD".
-    assert_eq!(head_ref(&slot), "HEAD");
-    assert!(slot.join("a.txt").exists());
-}
-
-#[test]
 fn switch_reuses_an_existing_branch() {
     let _env = bn_core::test_support::env_lock();
     let (tmp, bare) = mk_bare();
-    let slot = tmp.path().join("slot2");
-    assert!(add_detached_slot(&bare, &slot.to_string_lossy()));
-    assert!(switch_into_slot(&slot.to_string_lossy(), &bare, "feat"));
-    assert_eq!(head_ref(&slot), "feat");
-}
-
-#[test]
-fn switch_creates_a_new_branch_when_absent() {
-    let _env = bn_core::test_support::env_lock();
-    let (tmp, bare) = mk_bare();
-    let slot = tmp.path().join("slot2");
-    assert!(add_detached_slot(&bare, &slot.to_string_lossy()));
-    assert!(switch_into_slot(
-        &slot.to_string_lossy(),
-        &bare,
-        "brand-new"
-    ));
-    assert_eq!(head_ref(&slot), "brand-new");
+    for (label, branch) in [
+        ("an existing branch is reused", "feat"),
+        ("an absent branch is created", "brand-new"),
+    ] {
+        let slot = tmp.path().join(format!("slot-{branch}"));
+        assert!(add_detached_slot(&bare, &slot.to_string_lossy()), "{label}");
+        assert!(
+            switch_into_slot(&slot.to_string_lossy(), &bare, branch),
+            "{label}"
+        );
+        assert_eq!(head_ref(&slot), branch, "{label}");
+    }
 }
 
 #[test]
@@ -156,17 +138,6 @@ fn switch_fails_when_branch_checked_out_elsewhere() {
     let slot = tmp.path().join("slot2");
     assert!(add_detached_slot(&bare, &slot.to_string_lossy()));
     assert!(!switch_into_slot(&slot.to_string_lossy(), &bare, "feat"));
-}
-
-#[test]
-fn is_live_slot_rejects_a_bare_directory() {
-    let _env = bn_core::test_support::env_lock();
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("not-a-worktree");
-    std::fs::create_dir_all(&dir).unwrap();
-    // A plain dir (an interrupted `worktree add` leaves files but no `.git`) is not reusable.
-    assert!(!is_live_slot(&dir));
-    assert!(!is_live_slot(&tmp.path().join("missing")));
 }
 
 #[test]

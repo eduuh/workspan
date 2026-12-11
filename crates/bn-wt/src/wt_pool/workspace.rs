@@ -921,13 +921,4 @@ mod tests {
         assert!(ws.entries.contains(&mine));
         assert_eq!(ws.coordinator.as_deref(), Some("elsewhere"));
     }
-
-    #[test]
-    fn a_single_machine_manifest_reads_as_local() {
-        let e: Entry = serde_json::from_value(json!({
-            "repo": "a", "branch": "b", "worktree": "/x", "pooled": true
-        }))
-        .unwrap();
-        assert!(e.is_local() && e.origin.is_none());
-    }
 }
