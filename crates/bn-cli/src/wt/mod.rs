@@ -31,6 +31,7 @@ mod gate;
 mod sweep;
 pub(crate) mod merge;
 mod review;
+mod workspace_mesh;
 
 pub(crate) use gate::*;
 pub(crate) use merge::*;
@@ -41,6 +42,23 @@ pub fn run(cfg: &Config, action: WtCmd, json: bool) {
     // `run_code` is also the native cron entry point, which has no `--json` to honour; the one
     // read-only verb that has a machine form is split out here rather than threaded through it.
     // The machine forms below never prompt: they answer with one JSON envelope or a named error.
+    // A workspace with a repo on another machine goes through the mesh layer; the rest stay here.
+    let action = match action {
+        WtCmd::Workspace { action } if workspace_mesh::handles(&action) => {
+            let result = workspace_mesh::dispatch(cfg, action);
+            if json {
+                json_exit("wt-workspace", result);
+            }
+            match result {
+                Ok(v) => {
+                    println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+                    std::process::exit(0)
+                }
+                Err((_, msg)) => crate::fail(&msg),
+            }
+        }
+        other => other,
+    };
     let action = match (json, action) {
         (true, WtCmd::List) => std::process::exit(i32::from(!cmd_list_json(cfg))),
         (true, WtCmd::Clone { url, name }) => {
@@ -76,6 +94,19 @@ pub fn run(cfg: &Config, action: WtCmd, json: bool) {
             };
             json_exit("wt-pool-get", result)
         }
+        (
+            true,
+            WtCmd::Pool {
+                action: PoolCmd::Return { target, force },
+            },
+        ) => json_exit(
+            "wt-pool-return",
+            crate::wt_pool::workspace::return_json(cfg, target, force),
+        ),
+        (true, WtCmd::Workspace { action }) => json_exit(
+            "wt-workspace",
+            crate::wt_pool::workspace::dispatch(cfg, action),
+        ),
         (json, WtCmd::BaseCheck { update }) => std::process::exit(base_check::run(update, json)),
         (_, WtCmd::Noreply { args }) => std::process::exit(noreply::run(args)),
         (json, WtCmd::StowCheck) => std::process::exit(stow_check::run(json)),
@@ -183,6 +214,7 @@ pub fn run_code(cfg: &Config, action: WtCmd) -> i32 {
         WtCmd::StowCheck => return stow_check::run(false),
         WtCmd::Sweep { apply, windows } => sweep::cmd_sweep(cfg, apply, windows),
         WtCmd::Pool { action } => crate::wt_pool::run(cfg, action),
+        WtCmd::Workspace { action } => crate::wt_pool::workspace::run(cfg, action),
     };
     if ok {
         0

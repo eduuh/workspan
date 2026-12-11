@@ -491,8 +491,8 @@ fn adopt_occupied_slots_in(
 
 pub mod get_json;
 pub mod health;
+pub mod workspace;
 pub use health::*;
-
 mod idle;
 mod orphans;
 pub mod slot_lock;
