@@ -9,6 +9,10 @@
 //!
 //! The manifest lives in the machine's state dir, not the synced task doc: worktree paths belong
 //! to the machine that leased them.
+//!
+//! A workspace may span machines (the CLI's `workspace_mesh` places repos over ssh). Every
+//! machine in it holds the same full manifest, and every entry names its `host` and its repo's
+//! `origin`, so any machine decides done-ness from GitHub alone and releases only its own entries.
 use super::get_json::get_worktree;
 use super::*;
 use serde::Deserialize;
@@ -20,6 +24,21 @@ pub struct Entry {
     pub branch: String,
     pub worktree: PathBuf,
     pub pooled: bool,
+    /// The machine holding the worktree; absent in a single-machine manifest, read as this one.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// The repo's origin URL, so its PR can be looked up from any machine.
+    #[serde(default)]
+    pub origin: Option<String>,
+}
+
+impl Entry {
+    /// Whether this machine holds the entry's worktree.
+    pub fn is_local(&self) -> bool {
+        self.host
+            .as_deref()
+            .is_none_or(|h| h.eq_ignore_ascii_case(&bn_core::resolver::machine_name()))
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
@@ -29,7 +48,18 @@ pub struct Workspace {
     pub task: Option<String>,
     #[serde(default)]
     pub base: Option<String>,
+    /// The machine that created it: the one that closes the task once every PR is finished.
+    #[serde(default)]
+    pub coordinator: Option<String>,
     pub entries: Vec<Entry>,
+}
+
+impl Workspace {
+    fn coordinated_here(&self) -> bool {
+        self.coordinator
+            .as_deref()
+            .is_none_or(|c| c.eq_ignore_ascii_case(&bn_core::resolver::machine_name()))
+    }
 }
 
 /// One `--repo` argument: `repo` or `repo:branch`.
@@ -90,9 +120,10 @@ fn save(ws: &Workspace) -> std::io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
-/// Write `ws`, or drop its manifest once nothing is left in it.
+/// Write `ws`, or drop its manifest once this machine holds nothing in it: the other machines'
+/// entries are theirs to release.
 fn store(ws: &Workspace) {
-    if ws.entries.is_empty() {
+    if !ws.entries.iter().any(Entry::is_local) {
         let _ = std::fs::remove_file(manifest_path(&ws.name));
     } else {
         let _ = save(ws);
@@ -129,7 +160,7 @@ fn member_of(wt_path: &Path) -> Option<(Workspace, Entry)> {
         let entry = ws
             .entries
             .iter()
-            .find(|e| path.starts_with(canon(&e.worktree)))?
+            .find(|e| e.is_local() && path.starts_with(canon(&e.worktree)))?
             .clone();
         Some((ws, entry))
     })
@@ -140,12 +171,26 @@ fn finished(state: &str) -> bool {
     matches!(state, "MERGED" | "CLOSED")
 }
 
-/// The live PR state for an entry's branch, the same lookup `reap_reason` makes.
+/// The live PR state for an entry's branch, from its recorded origin (any machine can ask) or,
+/// in a manifest that predates it, from the local bare repo as `reap_reason` does.
 fn entry_pr_state(e: &Entry) -> String {
-    match wt::find_bare_repo(&e.worktree) {
-        Some(bare) => wt::pr_state(&wt::remote_for(&bare), &e.branch),
-        None => "NONE".to_string(),
-    }
+    let remote = match (&e.origin, wt::find_bare_repo(&e.worktree)) {
+        (Some(url), _) => wt::parse_remote(url),
+        (None, Some(bare)) => wt::remote_for(&bare),
+        (None, None) => return "NONE".to_string(),
+    };
+    wt::pr_state(&remote, &e.branch)
+}
+
+fn origin_of(worktree: &Path) -> Option<String> {
+    let bare = wt::find_bare_repo(worktree)?;
+    wt::git_out(&[
+        "--git-dir",
+        &bare.to_string_lossy(),
+        "remote",
+        "get-url",
+        "origin",
+    ])
 }
 
 fn pending_with(ws: &Workspace, pr: &impl Fn(&Entry) -> String) -> Vec<String> {
@@ -199,6 +244,7 @@ fn to_json(ws: &Workspace) -> Value {
         "name": ws.name,
         "task": ws.task,
         "base": ws.base,
+        "coordinator": ws.coordinator,
         "entries": ws.entries,
     })
 }
@@ -213,6 +259,7 @@ pub fn create(
     base: Option<&str>,
     task: Option<&str>,
     cold: bool,
+    coordinator: Option<&str>,
 ) -> Result<Value, Failure> {
     if !valid_name(name) {
         return Err((
@@ -232,13 +279,15 @@ pub fn create(
     });
     ws.base = base.map(str::to_string).or(ws.base);
     ws.task = task.map(str::to_string).or(ws.task);
+    ws.coordinator = coordinator.map(str::to_string).or(ws.coordinator);
+    let here = bn_core::resolver::machine_name();
     let holder = format!("workspace:{name}");
     let mut leased_now: Vec<PathBuf> = Vec::new();
     for spec in specs {
         let known = ws
             .entries
             .iter()
-            .find(|e| e.repo.eq_ignore_ascii_case(&spec.repo));
+            .find(|e| e.is_local() && e.repo.eq_ignore_ascii_case(&spec.repo));
         let br = spec
             .branch
             .clone()
@@ -258,17 +307,20 @@ pub fn create(
                 return Err((code, format!("{}: {msg}", spec.repo)));
             }
         };
+        let worktree = PathBuf::from(got["worktree"].as_str().unwrap_or_default());
         let entry = Entry {
             repo: got["repo"].as_str().unwrap_or(&spec.repo).to_string(),
             branch: br,
-            worktree: PathBuf::from(got["worktree"].as_str().unwrap_or_default()),
+            origin: origin_of(&worktree),
+            worktree,
             pooled: got["pooled"].as_bool().unwrap_or(false),
+            host: Some(here.clone()),
         };
         if entry.pooled && got["created"].as_bool() == Some(true) {
             leased_now.push(entry.worktree.clone());
         }
         ws.entries
-            .retain(|e| !e.repo.eq_ignore_ascii_case(&entry.repo));
+            .retain(|e| !(e.is_local() && e.repo.eq_ignore_ascii_case(&entry.repo)));
         ws.entries.push(entry);
     }
     if let Err(e) = save(&ws) {
@@ -279,6 +331,7 @@ pub fn create(
         ));
     }
     let mut out = to_json(&ws);
+    out["leased_now"] = json!(leased_now);
     if let (Some(task), Some(primary)) = (ws.task.as_deref(), ws.entries.first()) {
         let claimed =
             bn_core::task_store::claim(cfg, task, &primary.repo, &primary.branch).unwrap_or(false);
@@ -294,7 +347,34 @@ fn rollback(cfg: &Config, slots: &[PathBuf]) {
     }
 }
 
+/// Replace the manifest of `incoming.name` with the coordinator's full view, keeping this machine's
+/// own entries as it recorded them.
+pub fn adopt(incoming: Workspace) -> Result<Value, Failure> {
+    if !valid_name(&incoming.name) {
+        return Err((
+            "invalid",
+            format!("workspace name '{}' is not a plain name", incoming.name),
+        ));
+    }
+    let mine: Vec<Entry> = load(&incoming.name)
+        .map(|ws| ws.entries.into_iter().filter(Entry::is_local).collect())
+        .unwrap_or_default();
+    let mut ws = incoming;
+    if !mine.is_empty() {
+        ws.entries.retain(|e| !e.is_local());
+        ws.entries.extend(mine);
+    }
+    save(&ws).map_err(|e| {
+        (
+            "write_failed",
+            format!("could not save workspace {}: {e}", ws.name),
+        )
+    })?;
+    Ok(to_json(&ws))
+}
+
 /// The manifest plus each entry's PR, dirty and ahead counts, and whether the workspace is done.
+/// Entries on other machines carry only what this one can see: their host and PR.
 pub fn status(name: &str) -> Result<Value, Failure> {
     let ws = load(name).ok_or_else(|| ("not_found", format!("no workspace named '{name}'")))?;
     let mut pending = Vec::new();
@@ -306,8 +386,19 @@ pub fn status(name: &str) -> Result<Value, Failure> {
             if !finished(&pr) {
                 pending.push(e.repo.clone());
             }
+            if !e.is_local() {
+                return json!({
+                    "repo": e.repo,
+                    "branch": e.branch,
+                    "worktree": e.worktree,
+                    "host": e.host,
+                    "pooled": e.pooled,
+                    "pr": pr,
+                });
+            }
             let exists = e.worktree.is_dir();
             json!({
+                "host": e.host,
                 "repo": e.repo,
                 "branch": e.branch,
                 "worktree": e.worktree,
@@ -323,6 +414,7 @@ pub fn status(name: &str) -> Result<Value, Failure> {
         "name": ws.name,
         "task": ws.task,
         "base": ws.base,
+        "coordinator": ws.coordinator,
         "entries": entries,
         "done": pending.is_empty(),
         "pending": pending,
@@ -345,12 +437,16 @@ pub fn finish(cfg: &Config, name: &str, force: bool) -> Result<Value, Failure> {
     Ok(release_all(cfg, ws, force))
 }
 
-/// Reclaim every entry through the one reclaim path. Entries that refuse (a dirty tree) stay in
-/// the manifest; once it is empty the manifest goes, the task is closed and one notice is raised.
+/// Reclaim this machine's entries through the one reclaim path. Entries that refuse (a dirty
+/// tree) stay in the manifest; once none of this machine's remain the manifest goes and, on the
+/// coordinating machine, the task is closed and one notice is raised.
 pub(crate) fn release_all(cfg: &Config, mut ws: Workspace, force: bool) -> Value {
     let (_, worktree_dir) = wt::layout(cfg);
     let (mut released, mut kept) = (Vec::new(), Vec::new());
     ws.entries.retain(|e| {
+        if !e.is_local() {
+            return true;
+        }
         let gone = !e.worktree.is_dir()
             || crate::wt::reclaim_one(cfg, &e.worktree, &worktree_dir, force).is_ok();
         if gone {
@@ -361,8 +457,8 @@ pub(crate) fn release_all(cfg: &Config, mut ws: Workspace, force: bool) -> Value
         !gone
     });
     store(&ws);
-    let done = ws.entries.is_empty();
-    if done {
+    let done = !ws.entries.iter().any(Entry::is_local);
+    if done && ws.coordinated_here() {
         if let Some(task) = ws.task.as_deref() {
             close_task(cfg, task);
         }
@@ -405,6 +501,7 @@ pub fn dispatch(cfg: &Config, action: wt::WorkspaceCmd) -> Result<Value, Failure
             base,
             task,
             cold,
+            coordinator,
         } => {
             let specs: Vec<RepoSpec> = repos.iter().map(|r| RepoSpec::parse(r)).collect();
             create(
@@ -415,7 +512,16 @@ pub fn dispatch(cfg: &Config, action: wt::WorkspaceCmd) -> Result<Value, Failure
                 base.as_deref(),
                 task.as_deref(),
                 cold,
+                coordinator.as_deref(),
             )
+        }
+        wt::WorkspaceCmd::Adopt => {
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+                .map_err(|e| ("invalid", format!("could not read the manifest: {e}")))?;
+            let ws: Workspace = serde_json::from_str(&text)
+                .map_err(|e| ("invalid", format!("not a workspace manifest: {e}")))?;
+            adopt(ws)
         }
         wt::WorkspaceCmd::Status { name } => status(&name),
         wt::WorkspaceCmd::List => Ok(list()),
@@ -526,6 +632,7 @@ mod tests {
             None,
             None,
             false,
+            None,
         )
         .expect("create");
         let entries = first["entries"].as_array().unwrap();
@@ -542,6 +649,7 @@ mod tests {
             None,
             None,
             false,
+            None,
         )
         .expect("again");
         assert_eq!(again["entries"], first["entries"]);
@@ -564,6 +672,7 @@ mod tests {
             None,
             None,
             false,
+            None,
         )
         .unwrap_err();
         assert_eq!(err.0, "missing_repo");
@@ -587,6 +696,7 @@ mod tests {
             None,
             None,
             false,
+            None,
         )
         .unwrap();
         let ws = load("demo").unwrap();
@@ -626,6 +736,7 @@ mod tests {
             None,
             None,
             false,
+            None,
         )
         .unwrap();
 
@@ -651,6 +762,7 @@ mod tests {
             None,
             None,
             false,
+            None,
         )
         .unwrap();
         let ws = load("demo").unwrap();
@@ -677,6 +789,7 @@ mod tests {
             None,
             None,
             false,
+            None,
         )
         .unwrap();
         let one = load("demo").unwrap().entries[0].worktree.clone();
@@ -690,5 +803,130 @@ mod tests {
         assert!(crate::wt::cleanup_one(&cfg, &one, &tmp.path().join("worktree"), true).is_ok());
         assert_eq!(leased(&tmp.path().join("worktree/one/_pool")), 0);
         assert_eq!(load("demo").unwrap().entries.len(), 1);
+    }
+
+    fn remote_entry(repo: &str) -> Entry {
+        Entry {
+            repo: repo.into(),
+            branch: "demo".into(),
+            worktree: PathBuf::from("/elsewhere/_pool/1"),
+            pooled: true,
+            host: Some("elsewhere".into()),
+            origin: Some(format!("git@github.com:o/{repo}.git")),
+        }
+    }
+
+    #[test]
+    fn a_remote_sibling_with_an_open_pr_holds_the_local_members() {
+        let _g = env_lock();
+        let tmp = tempfile::tempdir().unwrap();
+        let _wt = EnvGuard::set("WT_ROOT", tmp.path());
+        let _st = EnvGuard::set("BN_STATE_DIR", tmp.path().join("state"));
+        let cfg = layout(tmp.path());
+        create(
+            &cfg,
+            "demo",
+            &specs(&["one"]),
+            None,
+            None,
+            None,
+            false,
+            None,
+        )
+        .unwrap();
+        let mut ws = load("demo").unwrap();
+        assert!(ws.entries[0].is_local());
+        ws.entries.push(remote_entry("far"));
+        adopt(ws).unwrap();
+        let one = load("demo")
+            .unwrap()
+            .entries
+            .into_iter()
+            .find(Entry::is_local)
+            .unwrap()
+            .worktree;
+
+        let far_open = |e: &Entry| if e.repo == "far" { "OPEN" } else { "MERGED" }.to_string();
+        assert_eq!(
+            gate_with(&one, &far_open),
+            Gate::Waiting {
+                name: "demo".into(),
+                pending: vec!["far".into()]
+            }
+        );
+        assert_eq!(
+            gate_with(Path::new("/elsewhere/_pool/1"), &far_open),
+            Gate::NotMember
+        );
+    }
+
+    #[test]
+    fn releasing_leaves_other_machines_entries_to_them() {
+        let _g = env_lock();
+        let tmp = tempfile::tempdir().unwrap();
+        let _wt = EnvGuard::set("WT_ROOT", tmp.path());
+        let _st = EnvGuard::set("BN_STATE_DIR", tmp.path().join("state"));
+        let cfg = layout(tmp.path());
+        create(
+            &cfg,
+            "demo",
+            &specs(&["one"]),
+            None,
+            None,
+            None,
+            false,
+            None,
+        )
+        .unwrap();
+        let mut ws = load("demo").unwrap();
+        ws.entries.push(remote_entry("far"));
+        adopt(ws).unwrap();
+
+        let out = release_all(&cfg, load("demo").unwrap(), false);
+        assert_eq!(out["done"], true, "{out}");
+        assert_eq!(out["released"], json!(["one"]));
+        assert_eq!(leased(&tmp.path().join("worktree/one/_pool")), 0);
+        assert!(load("demo").is_none(), "nothing of this machine's is left");
+    }
+
+    #[test]
+    fn adopting_keeps_this_machines_entries_as_recorded() {
+        let _g = env_lock();
+        let tmp = tempfile::tempdir().unwrap();
+        let _wt = EnvGuard::set("WT_ROOT", tmp.path());
+        let _st = EnvGuard::set("BN_STATE_DIR", tmp.path().join("state"));
+        let cfg = layout(tmp.path());
+        create(
+            &cfg,
+            "demo",
+            &specs(&["one"]),
+            None,
+            None,
+            None,
+            false,
+            None,
+        )
+        .unwrap();
+        let mine = load("demo").unwrap().entries[0].clone();
+
+        let mut incoming = load("demo").unwrap();
+        incoming.entries[0].worktree = PathBuf::from("/wrong");
+        incoming.entries.push(remote_entry("far"));
+        incoming.coordinator = Some("elsewhere".into());
+        adopt(incoming).unwrap();
+
+        let ws = load("demo").unwrap();
+        assert_eq!(ws.entries.len(), 2);
+        assert!(ws.entries.contains(&mine));
+        assert_eq!(ws.coordinator.as_deref(), Some("elsewhere"));
+    }
+
+    #[test]
+    fn a_single_machine_manifest_reads_as_local() {
+        let e: Entry = serde_json::from_value(json!({
+            "repo": "a", "branch": "b", "worktree": "/x", "pooled": true
+        }))
+        .unwrap();
+        assert!(e.is_local() && e.origin.is_none());
     }
 }

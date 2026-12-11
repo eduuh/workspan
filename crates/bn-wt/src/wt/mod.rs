@@ -324,7 +324,14 @@ pub enum WorkspaceCmd {
         /// Cut named worktrees instead of leasing pool slots.
         #[arg(long)]
         cold: bool,
+        /// The machine coordinating a cross-machine workspace (set by that machine over ssh).
+        #[arg(long, hide = true)]
+        coordinator: Option<String>,
     },
+    /// Replace this machine's copy of a workspace manifest with the JSON on stdin, keeping its
+    /// own entries (the coordinating machine sends it over ssh).
+    #[command(hide = true)]
+    Adopt,
     /// Each repo's worktree, PR state, dirty and ahead counts, and whether the workspace is done.
     Status { name: String },
     /// Every workspace on this machine.
