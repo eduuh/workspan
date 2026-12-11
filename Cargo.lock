@@ -260,7 +260,7 @@ dependencies = [
 
 [[package]]
 name = "bn-wt"
-version = "0.6.0"
+version = "0.6.3"
 dependencies = [
  "bn-core",
  "clap",
@@ -2350,11 +2350,11 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tmux-kit"
-version = "0.6.0"
+version = "0.6.3"
 
 [[package]]
 name = "tmux-tools"
-version = "0.6.0"
+version = "0.6.3"
 dependencies = [
  "tempfile",
  "tmux-kit",
@@ -2545,7 +2545,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "tui-picker"
-version = "0.6.0"
+version = "0.6.3"
 dependencies = [
  "crossterm",
  "nucleo-matcher",

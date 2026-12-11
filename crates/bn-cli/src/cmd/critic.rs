@@ -44,6 +44,7 @@ pub(crate) fn run_critic_dispatch(
     base: &str,
     agent: Option<&str>,
     no_tmux: bool,
+    allow_unverified_model: bool,
     json: bool,
 ) {
     // Resolve the target repo + bare (an explicit --repo from anywhere, else the cwd's repo).
@@ -71,61 +72,31 @@ pub(crate) fn run_critic_dispatch(
             &format!("workspan critic: no bare repo at {}", bare.display()),
         );
     }
-    // Harness precedence mirrors `workspan dispatch`: an explicit `--agent` pin wins; else the Critique
-    // stage's configured harness (`[pipeline.stages.critique].harness`); else copilot — then the
-    // machine capability gate degrades an unavailable harness to copilot (surfaced, never silent).
-    let model = cfg.pipeline_model(&repo, bn_core::pipeline::stage::Stage::Critique);
-    let agent_kind = {
-        let pinned = agent
-            .map(str::trim)
-            .filter(|a| !a.eq_ignore_ascii_case("auto"))
-            .map(|a| {
-                normalize_agent(a).unwrap_or_else(|| {
-                    fail_json(
-                        json,
-                        "critic",
-                        "bad-agent",
-                        "workspan critic: unknown --agent (use: copilot | claude)",
-                    )
-                })
-            });
-        let stage_harness = model
-            .harness
-            .as_deref()
-            .map(str::trim)
-            .filter(|h| !h.is_empty())
-            .map(|h| {
-                normalize_agent(h).unwrap_or_else(|| {
-                    fail_json(
-                        json,
-                        "critic",
-                        "bad-stage-harness",
-                        &format!(
-                            "workspan critic: unknown harness '{h}' in [pipeline.stages.critique] (use: copilot | claude)"
-                        ),
-                    )
-                })
-            });
-        let resolved = crate::cmd::dispatch::effective_launch_harness(cfg, pinned, stage_harness);
-        if let Some((from, reason)) = &resolved.fallback_from {
-            if !json {
-                eprintln!(
-                    "workspan critic: {from} unavailable ({reason}); falling back to {}",
-                    resolved.harness
-                );
-            }
-        }
-        resolved.harness
-    };
-
     // The execution lane under test — its note holds the done-when criteria (never the plan).
     let exec_sanitized = branch.replace('/', "-");
     let exec_ctx = Resolved {
         repo: repo.clone(),
         branch: exec_sanitized.clone(),
     };
-    let done_when: Vec<String> = bn_core::pipeline::gate::governing_task(cfg, &exec_ctx.repo, &exec_ctx.branch)
-        .and_then(|task| bn_core::task_doc::read(cfg, &task))
+    let task = bn_core::pipeline::gate::governing_task(cfg, &exec_ctx.repo, &exec_ctx.branch);
+    let selection = (!no_tmux).then(|| {
+        let profile = crate::cmd::launch_flags::target_profile(
+            cfg,
+            &repo,
+            bn_core::pipeline::stage::Stage::Critique,
+            task.as_ref(),
+        );
+        crate::cmd::launch_flags::preflight(
+            cfg,
+            profile,
+            agent.map(str::trim).filter(|a| !a.eq_ignore_ascii_case("auto")),
+            allow_unverified_model,
+        )
+        .unwrap_or_else(|error| fail_json(json, "critic", "model-preflight", &error))
+    });
+    let done_when: Vec<String> = task
+        .as_ref()
+        .and_then(|task| bn_core::task_doc::read(cfg, task))
         .map(|doc| doc.done_when().into_iter().map(|(_, text)| text).collect())
         .unwrap_or_default();
 
@@ -189,14 +160,23 @@ pub(crate) fn run_critic_dispatch(
     )
     .unwrap_or_else(|error| fail(&format!("workspan critic: {error}")));
     let mut agent_launched = false;
-    if !no_tmux {
+    if let Some(selected) = selection.as_ref() {
+        let agent_kind = selected.harness;
         let _ = apply_folder_trust(&wt_path.to_string_lossy(), agent_kind);
         let sid = gen_uuid();
-        crate::cmd::agent::record_launched_session(cfg, crate::cmd::agent::LaunchedSession {
-            ctx: &critic_ctx, harness: agent_kind, session_id: &sid,
-            worktree: &wt_path.to_string_lossy(), host: None,
-            work_class: bn_core::cost::WorkClass::Research, task_name: None, controller_id: None,
-        });
+        crate::cmd::agent::record_launched_session(
+            cfg,
+            crate::cmd::agent::LaunchedSession {
+                ctx: &critic_ctx,
+                harness: agent_kind,
+                session_id: &sid,
+                worktree: &wt_path.to_string_lossy(),
+                host: None,
+                work_class: bn_core::cost::WorkClass::Research,
+                task_name: None,
+                controller_id: None,
+            },
+        );
         let mut cmd = match wt::prompt_to_file("critic-seed", &repo, &critic_sanitized, &seed) {
             Some(f) => format!(
                 "{} {agent_kind} --yolo --fresh --session {sid} --seed-file {}",
@@ -216,8 +196,10 @@ pub(crate) fn run_critic_dispatch(
         } else {
             Vec::new()
         };
-        // `model` (Critique stage) was resolved up front alongside the harness — reuse it.
-        cmd.push_str(&crate::cmd::launch_flags::agent_model_suffix(agent_kind, &model, &suppressed));
+        cmd.push_str(&crate::cmd::launch_flags::agent_model_suffix(
+            selected,
+            &suppressed,
+        ));
         agent_launched = wt::open_worktree_window_cmd(
             &repo,
             &critic_sanitized,
@@ -238,6 +220,7 @@ pub(crate) fn run_critic_dispatch(
                 "pr": pr,
                 "done_when": done_when.len(),
                 "agent_launched": agent_launched,
+                "model_preflight": selection,
             }),
         );
         println!("{}", env.to_json());
@@ -428,6 +411,7 @@ pub(crate) fn run_critic_verdict(
                 None,
                 // No pre-composed seed: this lane renders the `execute` skill above.
                 None,
+                false,
                 json,
             );
             emit_verdict(

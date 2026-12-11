@@ -3,37 +3,25 @@
 //! Both put an agent in a worktree and hand it a seed, which is a different job from deciding
 //! *whether* a stage should advance — that stays in `pipeline.rs`. Split out because this is
 //! the half that grows whenever a harness gains a flag.
+use super::plan_gate::append_plan_gate_seed;
 use crate::*;
 use bn_core::pipeline::investigate::plan_packet;
-use super::plan_gate::append_plan_gate_seed;
 
-/// The harness pass-through for a pipeline sub-agent: the stage's model and effort, plus a
-/// `--disable-mcp-server <name>` for each of the repo's project MCP servers.
-///
-/// The MCP half is why this existed at all — a dispatched Copilot agent must never wedge at boot on
-/// a project MCP that fails to connect or wants interactive auth (#384). The model half is new.
-/// These two launchers used to pass the suppressions and *nothing else*, so the pipeline's
-/// sub-agents were the only agents in workspan running on the bare harness default: no `--model`, no
-/// `--effort`, `[pipeline.stages.*]` ignored entirely. That is backwards — fan-out is where the
-/// most agents run at once, so it is where an unpinned model costs the most.
-///
-/// `agent_model_suffix` emits the `--` boundary and drops any value this harness would reject, so
-/// a stage pinned to a model Copilot does not accept still launches on the default rather than
-/// dying on the command line.
 fn pipeline_agent_suffix(
-    cfg: &Config,
-    repo: &str,
-    stage: bn_core::pipeline::stage::Stage,
+    selection: &crate::cmd::launch_flags::ValidatedLaunch,
     wt_path: &std::path::Path,
 ) -> String {
-    let model = cfg.pipeline_model(repo, stage);
-    let disabled = bn_core::mcp::copilot_project_servers(wt_path);
-    crate::cmd::launch_flags::agent_model_suffix("copilot", &model, &disabled)
+    let disabled = if selection.harness == "copilot" {
+        bn_core::mcp::copilot_project_servers(wt_path)
+    } else {
+        Vec::new()
+    };
+    crate::cmd::launch_flags::agent_model_suffix(selection, &disabled)
 }
 
-fn pipeline_copilot_command(session_id: &str, seed_file: &std::path::Path) -> String {
+fn pipeline_agent_command(harness: &str, session_id: &str, seed_file: &std::path::Path) -> String {
     format!(
-        "{} copilot --fresh --yolo --session {session_id} --seed-file {}",
+        "{} {harness} --fresh --yolo --session {session_id} --seed-file {}",
         agent_launcher_bin(),
         wt::shq(&seed_file.to_string_lossy())
     )
@@ -58,6 +46,7 @@ pub(crate) fn stage_worktree(cfg: &Config, ctx: &Resolved) -> Option<std::path::
 pub(crate) fn launch_sub_investigator(
     cfg: &Config,
     ctx: &Resolved,
+    selection: &crate::cmd::launch_flags::ValidatedLaunch,
     token: &str,
     goal: &str,
     question: &str,
@@ -119,19 +108,14 @@ pub(crate) fn launch_sub_investigator(
     let sid = gen_uuid();
     let seed_file = wt::prompt_to_file("investigate-sub", &ctx.repo, token, &seed);
     let mut cmd = match seed_file {
-        Some(file) => pipeline_copilot_command(&sid, &file),
+        Some(file) => pipeline_agent_command(selection.harness, &sid, &file),
         None => {
             let _ =
                 crate::git::git_ok(&["--git-dir", &bare_s, "worktree", "remove", "--force", &wt_s]);
             return false;
         }
     };
-    cmd.push_str(&pipeline_agent_suffix(
-        cfg,
-        &ctx.repo,
-        bn_core::pipeline::stage::Stage::Investigate,
-        &wt_path,
-    ));
+    cmd.push_str(&pipeline_agent_suffix(selection, &wt_path));
     cmd.push_str(&format!(
         "; status=$?; cd /; git --git-dir {} worktree remove --force {}; exit $status",
         wt::shq(&bare_s),
@@ -144,7 +128,7 @@ pub(crate) fn launch_sub_investigator(
         branch: &ctx.branch,
         worktree: &wt_path,
         session_id: &sid,
-        harness: "copilot",
+        harness: selection.harness,
         kind: bn_core::agent::AgentLeaseKind::PipelineInvestigate,
         tmux_target: &tmux_target,
         replace: false,
@@ -159,19 +143,21 @@ pub(crate) fn launch_sub_investigator(
             return false;
         }
     };
-    crate::cmd::agent::record_launched_session(cfg, crate::cmd::agent::LaunchedSession {
-        ctx, harness: "copilot", session_id: &sid, worktree: &wt_s, host: None,
-        work_class: bn_core::cost::WorkClass::Research, task_name: None, controller_id: None,
-    });
+    crate::cmd::agent::record_launched_session(
+        cfg,
+        crate::cmd::agent::LaunchedSession {
+            ctx,
+            harness: selection.harness,
+            session_id: &sid,
+            worktree: &wt_s,
+            host: None,
+            work_class: bn_core::cost::WorkClass::Research,
+            task_name: None,
+            controller_id: None,
+        },
+    );
     let launched = if quiet {
-        wt::open_worktree_window_cmd_quiet(
-            &ctx.repo,
-            &window,
-            &wt_path,
-            false,
-            Some(&cmd),
-            true,
-        )
+        wt::open_worktree_window_cmd_quiet(&ctx.repo, &window, &wt_path, false, Some(&cmd), true)
     } else {
         wt::open_worktree_window_cmd(&ctx.repo, &window, &wt_path, false, Some(&cmd), true)
     };
@@ -188,6 +174,7 @@ pub(crate) fn launch_sub_investigator(
 pub(crate) fn launch_plan_agent(
     cfg: &Config,
     ctx: &Resolved,
+    selection: &crate::cmd::launch_flags::ValidatedLaunch,
     goal: &str,
     findings: &[String],
     quiet: bool,
@@ -231,8 +218,8 @@ pub(crate) fn launch_plan_agent(
     let Some(seed_file) = wt::prompt_to_file("pipeline-plan", &ctx.repo, &ctx.branch, &seed) else {
         return false;
     };
-    let mut cmd = pipeline_copilot_command(&sid, &seed_file);
-    cmd.push_str(&pipeline_agent_suffix(cfg, &ctx.repo, bn_core::pipeline::stage::Stage::Plan, &wt_path));
+    let mut cmd = pipeline_agent_command(selection.harness, &sid, &seed_file);
+    cmd.push_str(&pipeline_agent_suffix(selection, &wt_path));
     // The investigator issues this handoff from inside the window already holding the worktree's
     // dispatch lease, so the plan launch would otherwise refuse *itself* — `investigate finish` is
     // that agent saying it is done, so its lease goes with it. `Ours` means this window is the
@@ -248,7 +235,7 @@ pub(crate) fn launch_plan_agent(
         branch: &ctx.branch,
         worktree: &wt_path,
         session_id: &sid,
-        harness: "copilot",
+        harness: selection.harness,
         kind: bn_core::agent::AgentLeaseKind::PipelinePlan,
         tmux_target: &tmux_target,
         replace: false,
@@ -261,19 +248,21 @@ pub(crate) fn launch_plan_agent(
             return false;
         }
     };
-    crate::cmd::agent::record_launched_session(cfg, crate::cmd::agent::LaunchedSession {
-        ctx, harness: "copilot", session_id: &sid, worktree: &wt_path.to_string_lossy(), host: None,
-        work_class: bn_core::cost::WorkClass::Research, task_name: None, controller_id: None,
-    });
+    crate::cmd::agent::record_launched_session(
+        cfg,
+        crate::cmd::agent::LaunchedSession {
+            ctx,
+            harness: selection.harness,
+            session_id: &sid,
+            worktree: &wt_path.to_string_lossy(),
+            host: None,
+            work_class: bn_core::cost::WorkClass::Research,
+            task_name: None,
+            controller_id: None,
+        },
+    );
     let launched = if quiet {
-        wt::open_worktree_window_cmd_quiet(
-            &ctx.repo,
-            &window,
-            &wt_path,
-            false,
-            Some(&cmd),
-            true,
-        )
+        wt::open_worktree_window_cmd_quiet(&ctx.repo, &window, &wt_path, false, Some(&cmd), true)
     } else {
         wt::open_worktree_window_cmd(&ctx.repo, &window, &wt_path, false, Some(&cmd), true)
     };

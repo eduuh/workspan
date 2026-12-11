@@ -100,6 +100,9 @@ pub(crate) enum CmdIntake {
         /// `--agent claude` (aka claudecode) or `--agent copilot` pins it. Opens the repo's tmux session.
         #[arg(long, num_args = 0..=1, default_missing_value = "auto")]
         agent: Option<String>,
+        /// Launch the selected model unchanged when its CLI catalog support is unknown.
+        #[arg(long)]
+        allow_unverified_model: bool,
         /// Mark this a fleet **orchestrator** (#500): a long-lived supervisory agent that dispatches
         /// and monitors the wave itself and ships no PR. Attributes the run as `orchestration` work,
         /// so the dashboard pins it in the distinct Orchestrators tier (role comes from the agent

@@ -78,6 +78,9 @@ pub(crate) enum PipelineInvestigateCmd {
         /// Build the fan-out records and seeds without opening tmux agents.
         #[arg(long)]
         no_tmux: bool,
+        /// Acknowledge unknown catalog support for agents launched by this handoff only.
+        #[arg(long)]
+        allow_unverified_model: bool,
     },
     /// Submit one focused sub-investigator's answer back to the parent task.
     Contribute {
@@ -93,6 +96,9 @@ pub(crate) enum PipelineInvestigateCmd {
         /// Evidence-backed finding. Repeat once per finding.
         #[arg(long)]
         finding: Vec<String>,
+        /// Acknowledge unknown catalog support for the planner launched by this contribution.
+        #[arg(long)]
+        allow_unverified_model: bool,
         /// Why this focused question still requires a person's input.
         #[arg(long, conflicts_with = "finding")]
         blocked: Option<String>,

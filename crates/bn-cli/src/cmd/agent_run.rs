@@ -699,6 +699,7 @@ fn run_in_worktree(
         &[],
         None,
         seed_override,
+        false,
         json,
     );
 }

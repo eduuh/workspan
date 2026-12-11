@@ -26,6 +26,9 @@ pub(crate) enum CriticCmd {
         /// defaults to copilot; the Claude path is designed but inert until the org toggle flips.
         #[arg(long)]
         agent: Option<String>,
+        /// Launch the selected model unchanged when its CLI catalog support is unknown.
+        #[arg(long)]
+        allow_unverified_model: bool,
         /// Don't open a tmux window / launch the agent — just cut the worktree and prepare execution context.
         #[arg(long)]
         no_tmux: bool,
