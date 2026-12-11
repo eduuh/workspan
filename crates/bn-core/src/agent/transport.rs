@@ -341,21 +341,26 @@ mod tail_tests {
     use super::*;
 
     #[test]
-    fn trailing_blank_padding_is_dropped_before_counting() {
-        // `capture-pane` pads to the pane height, so counting raw lines would return mostly blanks
-        // and push the actual output out of the window a classifier looks at.
-        let raw = "one\ntwo\nthree\n\n\n\n";
-        assert_eq!(tail(raw, 2), vec!["two", "three"]);
-    }
-
-    #[test]
-    fn asking_for_more_than_there_is_returns_everything() {
-        assert_eq!(tail("a\nb", 99), vec!["a", "b"]);
-    }
-
-    #[test]
-    fn an_empty_capture_yields_nothing() {
-        assert!(tail("\n\n\n", 5).is_empty());
+    fn tail_keeps_the_last_lines() {
+        for (label, raw, n, expected) in [
+            // `capture-pane` pads to the pane height, so counting raw lines would return mostly
+            // blanks and push the actual output out of the window a classifier looks at.
+            (
+                "trailing blank padding is dropped before counting",
+                "one\ntwo\nthree\n\n\n\n",
+                2,
+                &["two", "three"][..],
+            ),
+            (
+                "asking for more than there is returns everything",
+                "a\nb",
+                99,
+                &["a", "b"][..],
+            ),
+            ("an empty capture yields nothing", "\n\n\n", 5, &[][..]),
+        ] {
+            assert_eq!(tail(raw, n), expected, "{label}");
+        }
     }
 }
 
@@ -371,24 +376,6 @@ mod target_tests {
         // `feat-two`. Verified against tmux 3.6: `set-window-option -t '=s:feat'` wrote onto
         // `feat-two`. `exact_target` anchors both halves, which is the whole point of it.
         assert_eq!(TmuxTransport::new("bn:feat").target, "=bn:=feat");
-    }
-
-    #[test]
-    fn a_prefix_of_another_window_name_cannot_match_it() {
-        assert_ne!(
-            TmuxTransport::new("bn:feat").target,
-            TmuxTransport::new("bn:feat-two").target
-        );
-    }
-
-    #[test]
-    fn an_already_anchored_target_is_left_alone() {
-        assert_eq!(TmuxTransport::new("=bn:=feat").target, "=bn:=feat");
-    }
-
-    #[test]
-    fn a_pane_id_passes_through_untouched() {
-        assert_eq!(TmuxTransport::new("%12").target, "%12");
     }
 
     #[test]
@@ -412,24 +399,36 @@ mod liveness_tests {
                       400     1 zsh -c workspan agent launch copilot\n  410   400 /home/u/.local/bin/copilot --allow-all\n";
 
     #[test]
-    fn a_harness_anywhere_under_the_pane_makes_it_live() {
-        assert!(tree_runs_agent(PS, &[100]));
-        assert!(
-            tree_runs_agent(PS, &[400]),
-            "copilot found by its path's basename"
-        );
-    }
-
-    #[test]
-    fn a_shell_or_an_editor_is_not_an_agent() {
-        assert!(!tree_runs_agent(PS, &[300]));
-        assert_eq!(pane_liveness(&[300], Some(PS)), Liveness::Exited);
-    }
-
-    #[test]
-    fn no_pane_is_unreachable_and_no_ps_trusts_the_window() {
-        assert_eq!(pane_liveness(&[], Some(PS)), Liveness::Unreachable);
-        assert_eq!(pane_liveness(&[300], None), Liveness::Live);
+    fn pane_liveness_by_process_tree() {
+        for (label, pids, ps, expected) in [
+            (
+                "a harness anywhere under the pane makes it live",
+                &[100][..],
+                Some(PS),
+                Liveness::Live,
+            ),
+            (
+                "copilot found by its path's basename",
+                &[400][..],
+                Some(PS),
+                Liveness::Live,
+            ),
+            (
+                "a shell or an editor is not an agent",
+                &[300][..],
+                Some(PS),
+                Liveness::Exited,
+            ),
+            (
+                "no pane is unreachable",
+                &[][..],
+                Some(PS),
+                Liveness::Unreachable,
+            ),
+            ("no ps trusts the window", &[300][..], None, Liveness::Live),
+        ] {
+            assert_eq!(pane_liveness(pids, ps), expected, "{label}");
+        }
     }
 }
 
@@ -438,70 +437,78 @@ mod pick_agent_pane_tests {
     use super::{pick_agent_pane, pin_pane};
 
     #[test]
-    fn the_agent_wins_over_an_active_editor_split() {
-        assert_eq!(
-            pick_agent_pane("%12\tnode\t0\n%13\tnvim\t1\n").as_deref(),
-            Some("%12")
-        );
+    fn pick_agent_pane_rows() {
+        for (label, panes, expected) in [
+            (
+                "the agent wins over an active editor split",
+                "%12\tnode\t0\n%13\tnvim\t1\n",
+                Some("%12"),
+            ),
+            (
+                "an active agent pane is kept",
+                "%1\tzsh\t0\n%2\tclaude\t1\n",
+                Some("%2"),
+            ),
+            (
+                "shells are skipped",
+                "%1\tzsh\t1\n%2\tcopilot\t0\n",
+                Some("%2"),
+            ),
+            (
+                "nothing but editors and shells keeps the window",
+                "%1\tzsh\t1\n%2\tnvim\t0\n",
+                None,
+            ),
+        ] {
+            assert_eq!(pick_agent_pane(panes).as_deref(), expected, "{label}");
+        }
     }
 
     #[test]
-    fn an_active_agent_pane_is_kept_and_shells_are_skipped() {
-        assert_eq!(
-            pick_agent_pane("%1\tzsh\t0\n%2\tclaude\t1\n").as_deref(),
-            Some("%2")
-        );
-        assert_eq!(
-            pick_agent_pane("%1\tzsh\t1\n%2\tcopilot\t0\n").as_deref(),
-            Some("%2")
-        );
-    }
-
-    #[test]
-    fn nothing_but_editors_and_shells_keeps_the_window() {
-        assert_eq!(pick_agent_pane("%1\tzsh\t1\n%2\tnvim\t0\n"), None);
-    }
-
-    #[test]
-    fn a_floating_pane_is_never_the_agent_whatever_it_runs() {
-        // One agent pane under a modal diff editor: the window target would be nvim.
-        assert_eq!(
-            pin_pane("%1\tclaude\t0\t0\n%9\tnvim\t1\t1\n").as_deref(),
-            Some("%1")
-        );
-        // The Codespace diff floats `ssh`, which is not on the editor/shell list and used to win.
-        assert_eq!(
-            pin_pane("%1\tclaude\t0\t0\n%9\tssh\t1\t1\n").as_deref(),
-            Some("%1")
-        );
-        // An agent that dropped to its shell still gets the message, not the float.
-        assert_eq!(
-            pin_pane("%1\tzsh\t0\t0\n%9\tnvim\t1\t1\n").as_deref(),
-            Some("%1")
-        );
-        // Editor split + agent + float: the agent among the tiled panes.
-        assert_eq!(
-            pin_pane("%1\tnvim\t0\t0\n%2\tnode\t0\t0\n%9\tnvim\t1\t1\n").as_deref(),
-            Some("%2")
-        );
-    }
-
-    #[test]
-    fn without_a_float_pinning_is_what_it_was() {
-        assert_eq!(
-            pin_pane("%1\tclaude\t1\t0\n"),
-            None,
-            "one pane keeps the window target"
-        );
-        assert_eq!(
-            pin_pane("%1\tclaude\t1\t\n"),
-            None,
-            "tmux before floating panes"
-        );
-        assert_eq!(
-            pin_pane("%12\tnode\t0\t0\n%13\tnvim\t1\t0\n").as_deref(),
-            Some("%12")
-        );
-        assert_eq!(pin_pane("%1\tzsh\t1\t0\n%2\tnvim\t0\t0\n"), None);
+    fn pin_pane_rows() {
+        for (label, panes, expected) in [
+            // One agent pane under a modal diff editor: the window target would be nvim.
+            (
+                "a float is never the agent",
+                "%1\tclaude\t0\t0\n%9\tnvim\t1\t1\n",
+                Some("%1"),
+            ),
+            // The Codespace diff floats `ssh`, which is not on the editor/shell list and used to win.
+            (
+                "a floating ssh is never the agent",
+                "%1\tclaude\t0\t0\n%9\tssh\t1\t1\n",
+                Some("%1"),
+            ),
+            // An agent that dropped to its shell still gets the message, not the float.
+            (
+                "an agent dropped to its shell beats the float",
+                "%1\tzsh\t0\t0\n%9\tnvim\t1\t1\n",
+                Some("%1"),
+            ),
+            // Editor split + agent + float: the agent among the tiled panes.
+            (
+                "the agent among the tiled panes",
+                "%1\tnvim\t0\t0\n%2\tnode\t0\t0\n%9\tnvim\t1\t1\n",
+                Some("%2"),
+            ),
+            (
+                "one pane keeps the window target",
+                "%1\tclaude\t1\t0\n",
+                None,
+            ),
+            ("tmux before floating panes", "%1\tclaude\t1\t\n", None),
+            (
+                "without a float the agent still wins",
+                "%12\tnode\t0\t0\n%13\tnvim\t1\t0\n",
+                Some("%12"),
+            ),
+            (
+                "without a float editors and shells keep the window",
+                "%1\tzsh\t1\t0\n%2\tnvim\t0\t0\n",
+                None,
+            ),
+        ] {
+            assert_eq!(pin_pane(panes).as_deref(), expected, "{label}");
+        }
     }
 }

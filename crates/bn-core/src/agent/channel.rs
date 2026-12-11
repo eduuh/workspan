@@ -587,17 +587,14 @@ mod endpoint_tests {
             ch.nvim.is_none(),
             "an unset option must read as no evidence"
         );
-    }
-
-    #[test]
-    fn a_window_that_stamped_a_socket_carries_it_on_the_channel() {
         let rows = parse_window_rows(&row("s1", "/run/bn/a.sock", "0"));
         let ch = hit(&rows[0], MatchTier::WindowSession);
         assert_eq!(
             ch.nvim,
             Some(NvimEndpoint {
                 sock: "/run/bn/a.sock".to_string()
-            })
+            }),
+            "a window that stamped a socket carries it on the channel"
         );
     }
 
@@ -613,30 +610,33 @@ mod endpoint_tests {
     }
 
     #[test]
-    fn an_ambiguous_channel_offers_no_endpoint_to_write_to() {
-        // The contract callers used to enforce by hand when they read `tmux_target` directly.
-        let ch = AgentChannel {
-            tmux_target: Some("bn:feat".into()),
-            ambiguous: true,
-            ..Default::default()
-        };
-        assert!(ch.endpoint().is_none());
-    }
-
-    #[test]
-    fn a_clean_channel_resolves_to_its_pane() {
-        let ch = AgentChannel {
-            tmux_target: Some("bn:feat".into()),
-            ..Default::default()
-        };
-        assert_eq!(
-            ch.endpoint(),
-            Some(AgentEndpoint::TmuxPane("bn:feat".to_string()))
-        );
-    }
-
-    #[test]
-    fn a_channel_that_found_nothing_offers_nothing() {
-        assert!(AgentChannel::default().endpoint().is_none());
+    fn endpoint() {
+        for (label, ch, expected) in [
+            // The contract callers used to enforce by hand when they read `tmux_target` directly.
+            (
+                "an ambiguous channel offers no endpoint to write to",
+                AgentChannel {
+                    tmux_target: Some("bn:feat".into()),
+                    ambiguous: true,
+                    ..Default::default()
+                },
+                None,
+            ),
+            (
+                "a clean channel resolves to its pane",
+                AgentChannel {
+                    tmux_target: Some("bn:feat".into()),
+                    ..Default::default()
+                },
+                Some(AgentEndpoint::TmuxPane("bn:feat".to_string())),
+            ),
+            (
+                "a channel that found nothing offers nothing",
+                AgentChannel::default(),
+                None,
+            ),
+        ] {
+            assert_eq!(ch.endpoint(), expected, "{label}");
+        }
     }
 }
