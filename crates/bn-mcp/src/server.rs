@@ -1,4 +1,4 @@
-//! The MCP server: commands, references and durable links, plus workflow prompts from every skill
+//! The MCP server: commands, references, blog reviews and durable links, plus prompts from every skill
 //! tier. Deliberately narrower than the CLI: cross-branch, whole-person, and explicit repo/branch
 //! targeting stay in `workspan` so an MCP-connected agent cannot discover or act on unrelated sessions.
 //! `workspan_repos` is the one cross-repo view: it reads which repos are cloned, and acts on none.
@@ -125,6 +125,28 @@ struct CmdArgs {
     timeout_secs: Option<u64>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct BlogArgs {
+    /// Maximum topic candidates, 1..20 (default 10).
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct BlogTrackArgs {
+    slug: String,
+    /// Repo documented by the post.
+    repo: String,
+    /// Commit SHA actually checked by the author, not an unchecked current tip.
+    reviewed_commit: String,
+    /// Literal repo-relative files/directories. Omit to keep existing coverage;
+    /// an empty list restores repo-wide coverage.
+    #[serde(default)]
+    paths: Option<Vec<String>>,
+}
+
 #[tool_router]
 impl BnServer {
     pub fn new(cfg: Config, worktree: PathBuf, skill_dirs: Vec<PathBuf>) -> Self {
@@ -136,7 +158,7 @@ impl BnServer {
         }
     }
 
-    /// The retained command, reference and link tool surface.
+    /// The repo-scoped tool surface and read-only repo inventory.
     fn all_tools() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
         Self::tool_router()
     }
@@ -168,6 +190,51 @@ impl BnServer {
             "dir": bn_core::repos::bare_dir(&self.cfg),
             "repos": bn_core::repos::inventory(&self.cfg),
         })))
+    }
+
+    #[tool(
+        name = "workspan_blog",
+        description = "Review blogs documenting this launch worktree's repo: linked posts/drafts, posts needing review with relevant commits, and evidence-backed new-topic candidates from uncovered files. Read-only; uses locally available default-branch history (latest 100 non-merge commits for suggestions), never fetches, rewrites, stamps, or publishes. Scoped posts track all commits touching their literal files/directories; legacy repo-wide posts retain feature/breaking-commit filtering. A candidate is not proof that a new article is needed."
+    )]
+    async fn workspan_blog(
+        &self,
+        Parameters(a): Parameters<BlogArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let repo = self.resolve()?.repo;
+        let limit = a.limit.unwrap_or(10);
+        if !(1..=20).contains(&limit) {
+            return Err(ErrorData::invalid_params("limit must be 1..20", None));
+        }
+        let report = bn_core::blog::review(&self.cfg, &repo, limit)
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        Ok(CallToolResult::structured(json!(report)))
+    }
+
+    #[tool(
+        name = "workspan_blog_track",
+        description = "Explicitly link or re-stamp an existing local blog post after user-approved review, with the repo commit actually checked and optional literal file/directory coverage. Only available when launched inside the configured blog repo. Writes frontmatter in this launch worktree only; never writes article bodies, commits, pushes, or publishes. Omitted paths preserve coverage; [] restores repo-wide coverage. Tracking becomes visible to review tools once merged into the configured blog branch."
+    )]
+    async fn workspan_blog_track(
+        &self,
+        Parameters(a): Parameters<BlogTrackArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if self.resolve()?.repo != self.cfg.blog.repo {
+            return Err(ErrorData::invalid_params(
+                "launch from a worktree of the configured blog repo to update tracking",
+                None,
+            ));
+        }
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let tracked = bn_core::blog::track(
+            &self.cfg,
+            &self.worktree,
+            &a.slug,
+            &a.repo,
+            &a.reviewed_commit,
+            a.paths.as_deref(),
+        )
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        Ok(CallToolResult::structured(json!(tracked)))
     }
 
     #[tool(
@@ -438,7 +505,10 @@ impl ServerHandler for BnServer {
              including PRs and work items; repeated saves update one entry without duplicates. \
              Never store credentials or secret-bearing URLs. Search workspan_links_search to retrieve saved links. \
              workspan_cmd lists and runs configured commands. \
-             workspan_repos lists the repos cloned on this machine."
+             workspan_repos lists the repos cloned on this machine. \
+             workspan_blog reviews this repo's linked posts and proposes new topics; \
+             workspan_blog_track updates approved tracking metadata only from a blog worktree. \
+             Never treat a stale signal as permission to rewrite or publish."
                 .to_string(),
         )
     }

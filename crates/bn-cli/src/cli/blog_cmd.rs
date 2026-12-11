@@ -14,13 +14,20 @@ pub(crate) enum BlogCmd {
         #[arg(long, value_name = "NAME")]
         repo: Option<String>,
     },
-    /// What has drifted: posts, drafts included, whose repo has user-facing commits (feat,
-    /// breaking, or not conventional; merges skipped) since the recorded commit, and READMEs whose generated block no longer
-    /// matches the posts.
+    /// Posts needing review and stale README links. Scoped posts track every commit touching
+    /// their files/directories; legacy repo-wide posts track user-facing non-merge commits.
     Stale {
         /// Only this repo.
         #[arg(long, value_name = "NAME")]
         repo: Option<String>,
+    },
+    /// Propose new posts from user-facing commits in files not covered by a post or draft.
+    /// Reads the latest 100 non-merge commits from locally available default-branch history.
+    Suggest {
+        #[arg(long, value_name = "NAME")]
+        repo: Option<String>,
+        #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u8).range(1..=20))]
+        limit: u8,
     },
     /// After refreshing a post, record each repo's current default-branch commit in it. Run
     /// inside a worktree of the blog repo.
@@ -35,6 +42,10 @@ pub(crate) enum BlogCmd {
         /// for linking a post written earlier, so the drift since then shows as stale.
         #[arg(long, value_name = "DATE")]
         as_of: Option<String>,
+        /// Literal repo-relative files/directories covered by this post (repeatable).
+        /// Requires exactly one --repo. Use `.` to restore repo-wide coverage.
+        #[arg(long = "path", value_name = "PATH")]
+        paths: Vec<String>,
     },
     /// Write the block of links to this repo's posts into the README of the worktree you are in,
     /// adding a `## Docs` section when it has none.
