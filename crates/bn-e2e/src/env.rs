@@ -53,6 +53,7 @@ pub fn contract(root: &Path, now: i64, today: &str) -> BTreeMap<String, String> 
     set("XDG_CONFIG_HOME", &home.join(".config"));
     set("XDG_DATA_HOME", &home.join(".local/share"));
     set("XDG_CACHE_HOME", &home.join(".cache"));
+    set("TMPDIR", &root.join("tmp"));
 
     // tmux: an isolated socket directory. Only effective with TMUX/TMUX_PANE removed.
     set("TMUX_TMPDIR", &root.join("tmux"));
