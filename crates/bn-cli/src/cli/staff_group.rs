@@ -1,6 +1,6 @@
 //! `workspan briefing`/`week`/`quarter`/`staff`/`dojo`/… — the staff-agent command group.
 //!
-//! Split out of [`super`] under the never-grow ratchet: `cli.rs` is the clap declaration for
+//! Split out of [`super`]: `cli.rs` is the clap declaration for
 //! every command, so a whole flattened group is the largest thing that can move without
 //! separating a command from its own flags. The group is still `#[command(flatten)]`-merged
 //! back in the same position, so the CLI surface is byte-identical.

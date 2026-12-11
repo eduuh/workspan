@@ -1,6 +1,6 @@
 //! The cron lane of `workspan doctor` — which failing cron jobs still count as broken.
 //!
-//! Split out of `doctor.rs` under the 1000-line ratchet, and it is the natural seam: every other
+//! Split out of `doctor.rs` along a natural seam: every other
 //! finding asks "is this note/item stale?", while this one has to answer a question none of them
 //! do — whether the failing name still *exists*. Getting that wrong is what kept a retired job
 //! alerting forever, so it earns its own file and its own tests.

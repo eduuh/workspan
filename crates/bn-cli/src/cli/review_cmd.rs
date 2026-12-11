@@ -1,6 +1,6 @@
 //! `workspan review` — the plan-review gate (#349).
 //!
-//! Split out of `cli.rs` under the never-grow file-size ratchet, like `critic_cmd.rs`.
+//! Split out of `cli.rs`, like `critic_cmd.rs`.
 use crate::*;
 
 /// The plan-review gate actions (#349). `submit`/`status` are the dispatched agent's write/poll

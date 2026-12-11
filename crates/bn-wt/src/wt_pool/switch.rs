@@ -1,6 +1,6 @@
 //! Switching a branch into a leased slot checkout in place.
 //!
-//! Split out of `wt_pool.rs` under the 1000-line ratchet.
+//! Split out of `wt_pool.rs`.
 use super::*;
 
 /// Switch `branch` into an existing slot checkout (reusing its warm deps). Mirrors the

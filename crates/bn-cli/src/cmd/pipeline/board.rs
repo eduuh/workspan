@@ -1,8 +1,7 @@
 //! The cross-branch pipeline board and the tmux badge — the two read-only views over recorded
 //! stages.
 //!
-//! Split out of `pipeline.rs` to keep it under the 1000-line ratchet (see `.file-size-baseline`).
-//! They form a natural unit: neither transitions anything, both answer "what stage is this in?" —
+//! Split out of `pipeline.rs`. They form a natural unit: neither transitions anything, both answer "what stage is this in?" —
 //! one for every active worktree at once, one for the worktree under the cursor.
 
 use super::*;

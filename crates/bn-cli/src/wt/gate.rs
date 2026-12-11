@@ -1,5 +1,5 @@
 //! The no-mistake pre-land gate: `workspan gate` and the [`gate_head`] core `workspan wt merge` blocks on.
-//! Split out of [`super::merge`] under the never-grow ratchet.
+//! Split out of [`super::merge`].
 
 use super::*;
 

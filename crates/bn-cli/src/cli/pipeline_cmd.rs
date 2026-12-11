@@ -1,7 +1,6 @@
 //! `workspan pipeline` — the per-worktree stage machine's clap surface.
 //!
-//! Its own file rather than another block in `cli.rs`, which is over the size ratchet and may not
-//! grow.
+//! Its own file rather than another block in `cli.rs`.
 use clap::Subcommand;
 
 #[derive(Subcommand, Debug)]

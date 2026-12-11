@@ -1,5 +1,5 @@
 //! Keeping this machine's timers matching the crons it declares, so `workspan cron register` is never a
-//! step anyone has to remember. Split out of `cron.rs` under the 1000-line ratchet.
+//! step anyone has to remember. Split out of `cron.rs`.
 use crate::*;
 
 /// The workspan a generated timer runs: the bindir-independent `<config_dir>/workspan` anchor install.sh keeps

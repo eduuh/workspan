@@ -1,7 +1,6 @@
 //! What the `workspan tat` rows *are* — typed for the native picker, and flattened only for fzf.
 //!
-//! Split out of `tat.rs` rather than grown inside it (the 1000-line ratchet; see
-//! `.file-size-baseline`), along the seam the module already had: `tat.rs` drives the picker,
+//! Split out of `tat.rs` rather than grown inside it, along the seam the module already had: `tat.rs` drives the picker,
 //! `discovery.rs` answers where the data comes from, `commands.rs` holds the verbs, and this holds
 //! the places — live windows, idle worktrees, open PRs, codespaces and warm pool slots.
 use super::commands::{command_rows, CmdAvail};

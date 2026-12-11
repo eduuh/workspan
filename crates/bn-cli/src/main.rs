@@ -15,8 +15,8 @@ pub(crate) use clap_complete::Shell;
 /// is not painting.
 ///
 /// The `wt` commands wrap a whole message in one colour run rather than calling a helper per
-/// fragment, and rewriting 180-odd of those into `style::danger(&format!(…))` would both churn the
-/// diff and push `wt/merge.rs` past the file-size ratchet. Gating at the sink keeps the readable
+/// fragment, and rewriting 180-odd of those into `style::danger(&format!(…))` would churn the
+/// diff. Gating at the sink keeps the readable
 /// shape and still honours NO_COLOR: format with escapes, then strip them when nobody can see them.
 macro_rules! cprintln {
     ($($arg:tt)*) => {

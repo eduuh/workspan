@@ -1,7 +1,7 @@
 //! `workspan task add --body/--link/--attach` and `workspan task attach` — the CLI half of rich capture
 //! (#1006, EPIC #993).
 //!
-//! Split from `cmd/task.rs`, which is at the file-size ratchet's door.
+//! Split from `cmd/task.rs`.
 //!
 //! # Why the CLI captures at all
 //!

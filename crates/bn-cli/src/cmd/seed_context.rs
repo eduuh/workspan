@@ -18,7 +18,7 @@
 //! in `.bn/context.toml` (a `ship` profile there replaces the built-in one). Each seed
 //! is logged as served — which is not the same as read.
 //!
-//! Kept out of `dispatch.rs`, which is at its file-size ratchet and cannot grow.
+//! Kept out of `dispatch.rs`.
 
 use bn_core::resolver::{Config, Resolved};
 

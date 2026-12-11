@@ -1,8 +1,8 @@
 //! Fold-level tests for the cost surface: the event → [`RunSample`] normalization and the
 //! groupings [`fold`] builds from it. Pricing itself is tested next door in `price.rs`.
 //!
-//! Split into its own file rather than an inline `#[cfg(test)]` module because `mod.rs` sits
-//! close to the 1000-line ratchet, and tests are the part that should be free to grow.
+//! Split into its own file rather than an inline `#[cfg(test)]` module because tests are the
+//! part that should be free to grow.
 
 use super::*;
 use serde_json::json;

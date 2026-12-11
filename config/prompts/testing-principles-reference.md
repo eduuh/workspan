@@ -269,13 +269,15 @@ The appropriate approach depends on project environment and CI/CD capabilities.
 - Test return values, outputs, exceptions
 - Test side effects (database, files, logs)
 
-### Test Edge Cases
+### Pick Few Cases
 
-Always test:
-- **Boundary conditions**: Min/max values, empty collections
-- **Error cases**: Invalid input, null values, missing data
-- **Edge cases**: Special characters, extreme values
-- **Happy path**: Normal, expected usage
+Do not write a test for every scenario. Start with the happy path of the changed behavior, then
+add a case only when it is likely to break and costly if it does:
+- **Boundary conditions**: only where the code has an off-by-one-prone boundary
+- **Error cases**: only errors a caller can actually trigger and must handle
+- **Edge cases**: only ones the change specifically handles
+
+Several similar inputs belong in one table-driven test, not one test each.
 
 ## Test Quality Criteria
 
@@ -302,12 +304,8 @@ These criteria ensure reliable, maintainable tests.
 
 ### Boundary Value Testing
 
-Test at boundaries of valid input ranges:
-- Minimum valid value
-- Maximum valid value
-- Just below minimum (invalid)
-- Just above maximum (invalid)
-- Empty input (where applicable)
+When a boundary is the point of the change, test the value on each side of it. Do not test
+every boundary of every input.
 
 ## Verification Requirements
 
@@ -316,7 +314,6 @@ Test at boundaries of valid input ranges:
 - ✓ Relevant checks pass; report unrelated baseline failures rather than silently expanding scope
 - ✓ No unexplained new skips or commented-out tests; preserve existing intentional skips
 - ✓ No debug code left in tests
-- ✓ Test coverage meets standards
 - ✓ Changed tests are deterministic; report unrelated flakes
 - ✓ Changed tests meet the repository's performance requirements
 
@@ -391,10 +388,9 @@ Speed targets are under Test Characteristics.
 
 ### Prevent Regressions
 
-- Add test for every bug fix
-- Maintain comprehensive test suite
-- Run full suite regularly
-- Keep all tests unless the tested functionality is removed
+- Add a regression test for a bug fix when the bug could plausibly return
+- Prefer one test that proves the behavior over many that restate it
+- Remove tests made redundant by a newer, broader test
 
 ### Legacy Code
 
@@ -429,7 +425,7 @@ Speed targets are under Test Characteristics.
 - Mock dependencies via abstraction layers
 - Test polymorphic behavior carefully
 
-**Common principle:** Adapt testing strategy to leverage language strengths while ensuring comprehensive coverage
+**Common principle:** Adapt testing strategy to leverage language strengths with as few tests as prove the behavior
 
 ## Documentation and Communication
 

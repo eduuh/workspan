@@ -1,8 +1,6 @@
 //! The discovery cache's freshness and round-trip rules.
 //!
-//! Out of line from `tat.rs`, which sits on the 1000-line ratchet's grandfathered list and may not
-//! gain a line: the rule is that a file needing to grow is split, and a test module is the half
-//! that moves without touching behaviour. `#[path]` keeps it a child of `tat` so it still reaches
+//! Out of line from `tat.rs`: a test module is the half that moves without touching behaviour. `#[path]` keeps it a child of `tat` so it still reaches
 //! the private items it asserts on.
 use super::codespaces::{cs_cache_fresh, cs_raw};
 use super::discovery::{

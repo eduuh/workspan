@@ -1,7 +1,6 @@
 //! `ensure-tmux` — hold a repository's tmux session open so WSL does not idle out.
 //!
-//! Split out of `jobs.rs` under the 1000-line ratchet, and a natural seam rather than an arbitrary
-//! one: this is the only job whose whole purpose is a tmux session, and it is the one place the
+//! Split out of `jobs.rs` along a natural seam: this is the only job whose whole purpose is a tmux session, and it is the one place the
 //! "every session is a repository" rule is enforced against a knob a person can set.
 use crate::*;
 

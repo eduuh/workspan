@@ -18,7 +18,7 @@ test reports a failed expectation; the workspace-wide deny targets production co
 //! * a measured stage with no baseline line, or a baseline line for a stage no longer measured →
 //!   the lane fails, so the file stays honest;
 //! * `BN_E2E_TIMING_UPDATE=1` rewrites the baseline from this run. Commit the diff when a stage
-//!   legitimately changed cost, the way `.file-size-baseline` is regenerated after a split.
+//!   legitimately changed cost.
 //!
 //! The baseline is recorded with a **debug** build (what the CI lane runs); a release binary is
 //! faster and always passes. What is *not* here: the interactive path through fzf itself (keys,

@@ -1,8 +1,6 @@
 //! `workspan attn badge` — the attention lanes, as one status fragment.
 //!
-//! Its own module rather than a section of `cmd/attn.rs`, which sits on the 1000-line ratchet's
-//! grandfathered list and may not gain a line (`.file-size-baseline`). Splitting it out is also
-//! honest about what it became: no longer a status-bar-only renderer, but the one assembly of
+//! Its own module rather than a section of `cmd/attn.rs`, because of what it became: no longer a status-bar-only renderer, but the one assembly of
 //! "everything that wants you" shared by the `workspan attn badge` command and `workspan tat`'s header (#1349).
 use crate::*;
 

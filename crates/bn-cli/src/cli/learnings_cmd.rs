@@ -1,4 +1,4 @@
-//! `workspan learnings promote|dismiss` — split out of `cli.rs` under the file-size ratchet.
+//! `workspan learnings promote|dismiss` — split out of `cli.rs`.
 use crate::*;
 
 #[derive(Subcommand, Debug)]

@@ -3,7 +3,7 @@
 //! `Cli` parser struct and the dispatch `match`. Glob-re-exported by `main.rs`.
 use crate::*;
 
-/// `workspan dispatch`'s value enums: under the never-grow ratchet, a command's args move out first.
+/// `workspan dispatch`'s value enums.
 mod dispatch_args;
 pub(crate) use dispatch_args::OnPoolFull;
 

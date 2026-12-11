@@ -1,7 +1,7 @@
 //! Applying the auto-approval policy to a live lane, and recording every decision it makes.
 //!
-//! [`bn_core::agent::approval`] decides; this realizes. Kept out of `cmd/orchestrate.rs` (which is
-//! at its file-size ratchet) so the supervisor's arm stays a few lines, and so the *same* policy
+//! [`bn_core::agent::approval`] decides; this realizes. Kept out of `cmd/orchestrate.rs` so the
+//! supervisor's arm stays a few lines, and so the *same* policy
 //! path is reachable from outside an orchestrate wave — an agent started by a plain `workspan dispatch`
 //! used to get no policy at all.
 //!

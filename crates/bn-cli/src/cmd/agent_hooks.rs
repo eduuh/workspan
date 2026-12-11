@@ -1,5 +1,5 @@
 //! The hooks `workspan agent launch` hands a harness: the controller's turn-end guard and the tmux
-//! activity badge. Split out of `agent.rs` under the 1000-line ratchet.
+//! activity badge. Split out of `agent.rs`.
 use crate::*;
 
 /// Whether this launch gets the controller turn-end hook: `BN_CONTROLLER_ID` is set and

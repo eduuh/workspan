@@ -1,7 +1,7 @@
 //! The canonical argv builder for agent-bearing `workspan dispatch` invocations.
 //!
-//! Its own module because `dispatch.rs` is at the file-size ratchet's mercy: the tests that guard the
-//! command shape belong beside the builder, not wedged into the file it is trying not to grow.
+//! Its own module so the tests that guard the command shape sit beside the builder rather than
+//! inside `dispatch.rs`.
 
 /// Canonical argv builder for agent-bearing `workspan dispatch` invocations.
 ///

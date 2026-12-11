@@ -1,7 +1,7 @@
 //! What a pool slot sheds once a reset leaves it idle again: Rust incremental caches under
 //! `target/`, and the dirty mark that kept warm away from it.
 //!
-//! Split out of `wt_pool.rs` under the 1000-line ratchet.
+//! Split out of `wt_pool.rs`.
 use super::*;
 
 /// Finish a reset: drop the slot's incremental caches, then clear its dirty mark.

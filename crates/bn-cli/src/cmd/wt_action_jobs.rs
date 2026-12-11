@@ -4,7 +4,7 @@
 //! missing was a *runnable job name* for it, because a picker row runs its verb as `workspan run <job>`
 //! in a window it can watch ([`crate::cmd::wt_action_run`]). So the bodies here reuse
 //! [`crate::wt::run_code`] and the existing job functions rather than reimplementing anything, and
-//! the file earns its place by keeping the wrappers out of `jobs.rs`, which is at the size ratchet.
+//! the file earns its place by keeping the wrappers out of `jobs.rs`.
 //!
 //! Two of the roster's seven verbs needed no wrapper at all — `pool-warm` and `wt-cleanup` were
 //! already in the registry. That is the shape to aim for: a new verb should usually be a row and a

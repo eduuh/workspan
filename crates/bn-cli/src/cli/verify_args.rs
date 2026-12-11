@@ -1,5 +1,5 @@
 //! Verification arguments: common gate flags plus verify-only preflight.
-//! Split out of [`super`] under the never-grow ratchet.
+//! Split out of [`super`].
 use clap::Args;
 
 #[derive(Args, Debug)]

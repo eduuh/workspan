@@ -1,6 +1,6 @@
 //! Pool **acquire / lease** integration tests — the half of the git-backed suite that exercises
 //! `acquire_slot` and the lease ledger rather than raw slot mechanics. Split out of
-//! `git_integration_tests` when that file crossed the 1000-line ratchet; the helpers and the
+//! `git_integration_tests` when that file grew too large; the helpers and the
 //! reasoning about `env_lock` live there and are shared from here.
 
 use super::git_integration_tests::{build_repo_into, git, head_ref, mk_bare};
@@ -979,6 +979,6 @@ fn acquire_resets_a_dirty_idle_slot_and_retries_the_switch() {
     assert_eq!(wt::dirty_count(&slot_s), 0);
 }
 
-/// The merged-slot release tests (`wt-cleanup`), split out at the 1000-line ratchet.
+/// The merged-slot release tests (`wt-cleanup`), split out into their own file.
 #[path = "pool_release_tests.rs"]
 mod release;
