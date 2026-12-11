@@ -29,16 +29,13 @@ macro_rules! require_tmux {
     };
 }
 
-/// Script both harnesses identically.
-///
-/// `--agent claude` is a *preference*, not a guarantee: dispatch resolves the final harness as
-/// pin > stage default > copilot and then degrades an unavailable one to copilot (dispatch.rs
-/// ~1444). Pinning the behaviour of both keeps this test about the tmux workflow rather than about
-/// which harness the capability gate happened to pick.
-fn script_both_harnesses(sb: &Sandbox, behavior: &Behavior) -> anyhow::Result<()> {
-    sb.fake_agent("claude", behavior)?;
-    sb.fake_agent("copilot", behavior)?;
-    Ok(())
+fn sandbox_with_claude_profile() -> anyhow::Result<Sandbox> {
+    let sb = Sandbox::new()?;
+    std::fs::write(
+        sb.path("home/.bn/config/config.toml"),
+        "[machine]\nrepos = [\"repo\"]\n\n[pipeline.stages.execute]\nmodel = \"sonnet\"\neffort = \"medium\"\n",
+    )?;
+    Ok(sb)
 }
 
 /// The happy path: dispatch creates a worktree, a branch, and a tmux window running the agent.
@@ -46,12 +43,19 @@ fn script_both_harnesses(sb: &Sandbox, behavior: &Behavior) -> anyhow::Result<()
 #[ignore = "e2e: needs a built workspan binary (cargo build --workspace)"]
 fn dispatch_opens_a_tmux_window_running_the_agent() -> anyhow::Result<()> {
     require_tmux!();
-    let sb = Sandbox::new()?;
+    let sb = sandbox_with_claude_profile()?;
     sb.seed_bare_repo("repo")?;
     // Long-running, so the window is still alive when the assertions run.
-    script_both_harnesses(&sb, &Behavior::Hang)?;
+    sb.fake_agent("claude", &Behavior::Hang)?;
 
-    let run = sb.workspan(["dispatch", "add a readme", "--agent", "claude", "--yolo"])?;
+    let run = sb.workspan([
+        "dispatch",
+        "add a readme",
+        "--agent",
+        "claude",
+        "--allow-unverified-model",
+        "--yolo",
+    ])?;
     run.expect_success()?;
 
     // The window workspan reports is the window that exists — on the sandbox server.
@@ -67,6 +71,18 @@ fn dispatch_opens_a_tmux_window_running_the_agent() -> anyhow::Result<()> {
         "dispatch should open exactly one session, named for the repo"
     );
     assert_eq!(sb.tmux_windows()?, vec![window.to_string()]);
+    let command = sb.tmux(&[
+        "display-message",
+        "-p",
+        "-t",
+        window,
+        "#{pane_start_command}",
+    ])?;
+    let command = String::from_utf8_lossy(&command.stdout);
+    assert!(
+        command.contains(sb.path("tmp").to_string_lossy().as_ref()),
+        "seed transport must stay inside the sandbox, got: {command}"
+    );
 
     // The agent really started inside the pane — not merely that a window was created. The fake
     // agent prints this banner, so seeing it proves PATH resolution reached the shim.
@@ -87,6 +103,15 @@ fn dispatch_opens_a_tmux_window_running_the_agent() -> anyhow::Result<()> {
         .into_iter()
         .find(|(bin, _, _)| bin == "claude" || bin == "copilot")
         .ok_or_else(|| anyhow::anyhow!("no agent harness was invoked: {:?}", sb.shim_calls()))?;
+    assert_eq!(
+        launched.0, "claude",
+        "dispatch must preserve the pinned provider"
+    );
+    assert!(
+        launched.2.contains("--model sonnet --effort medium"),
+        "dispatch must preserve the selected model/effort, got: {}",
+        launched.2
+    );
     assert_eq!(
         launched.1,
         worktree.to_string_lossy(),
@@ -131,15 +156,16 @@ fn dispatch_opens_a_tmux_window_running_the_agent() -> anyhow::Result<()> {
 #[ignore = "e2e: needs a built workspan binary (cargo build --workspace)"]
 fn an_orchestrator_lands_in_its_repos_session_like_everything_else() -> anyhow::Result<()> {
     require_tmux!();
-    let sb = Sandbox::new()?;
+    let sb = sandbox_with_claude_profile()?;
     sb.seed_bare_repo("repo")?;
-    script_both_harnesses(&sb, &Behavior::Hang)?;
+    sb.fake_agent("claude", &Behavior::Hang)?;
 
     let run = sb.workspan([
         "dispatch",
         "watch the wave",
         "--agent",
         "claude",
+        "--allow-unverified-model",
         "--orchestrator",
         "--yolo",
     ])?;
@@ -163,15 +189,16 @@ fn an_orchestrator_lands_in_its_repos_session_like_everything_else() -> anyhow::
 #[ignore = "e2e: needs a built workspan binary (cargo build --workspace)"]
 fn a_crashed_agent_leaves_a_dead_pane_carrying_its_exit_status() -> anyhow::Result<()> {
     require_tmux!();
-    let sb = Sandbox::new()?;
+    let sb = sandbox_with_claude_profile()?;
     sb.seed_bare_repo("repo")?;
-    script_both_harnesses(&sb, &Behavior::Fail(42))?;
+    sb.fake_agent("claude", &Behavior::Fail(42))?;
 
     sb.workspan([
         "dispatch",
         "handle the error",
         "--agent",
         "claude",
+        "--allow-unverified-model",
         "--yolo",
     ])?
     .expect_success()?;
@@ -200,12 +227,19 @@ fn a_crashed_agent_leaves_a_dead_pane_carrying_its_exit_status() -> anyhow::Resu
 #[ignore = "e2e: needs a built workspan binary (cargo build --workspace)"]
 fn an_unscripted_agent_is_a_loud_failure_not_a_silent_pass() -> anyhow::Result<()> {
     require_tmux!();
-    let sb = Sandbox::new()?;
+    let sb = sandbox_with_claude_profile()?;
     sb.seed_bare_repo("repo")?;
     // Deliberately no fake_agent call.
 
-    sb.workspan(["dispatch", "unscripted", "--agent", "claude", "--yolo"])?
-        .expect_success()?;
+    sb.workspan([
+        "dispatch",
+        "unscripted",
+        "--agent",
+        "claude",
+        "--allow-unverified-model",
+        "--yolo",
+    ])?
+    .expect_success()?;
 
     sb.wait_for(
         "the default shim to refuse",

@@ -86,6 +86,7 @@ impl Sandbox {
             "state",
             "notes",
             "worktrees",
+            "tmp",
             "tmux",
             "shims",
             "repo",
