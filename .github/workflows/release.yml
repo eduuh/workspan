@@ -357,7 +357,7 @@ jobs:
               printf -- '- `%s`\n' "$(basename "$asset")"
             done
             printf '\nInstall or update:\n\n'
-            printf '    curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | sh\n\n' \
+            printf '    curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | bash\n\n' \
               "$GITHUB_REPOSITORY"
             printf 'Machines never compile workspan — `install.sh` downloads these assets from `releases/latest`.\n'
           } > "$notes"

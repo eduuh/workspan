@@ -25,6 +25,25 @@ for c in "git push origin feature" "git reset --soft HEAD~1" "git branch -d foo"
   check "copilot: $c" allow "$(copilot "$c")"
 done
 
+# Flag clusters, subshells, absolute paths, long options and remote deletes.
+for c in "git push -uf origin x" "git push -fu" "(git push -f)" "echo \$(git push -f)" \
+  "/usr/bin/git push --force" "sh -c 'git push --force'" "x & git push -f" "git push --mirror" \
+  "git push origin --delete x" "git push origin :x" "git push -d origin x" "git clean -Xdf" \
+  "git clean --force" "git branch -d -f x" "git branch --delete --force x" "git branch -Df x" \
+  "git checkout HEAD -- ." "git restore --staged --worktree ." "git restore ." "git checkout -f main" \
+  "git stash -u" "git stash push -u" "git add -A ." "git add -v ."; do
+  check "claude: $c" deny "$(claude "$c")"
+done
+
+for c in "git commit -m \"never git push -f here\"" "git push -u origin feat" "git push --follow-tags" \
+  "git push git@github.com:a/b.git main" "git push origin HEAD:refs/heads/x" "git branch -f x origin/main" \
+  "git restore --staged ." "git checkout -b feat" "git checkout main" "git stash push -u -m tag" \
+  "git stash push -m \"wip x\"" "git stash show -p" "git stash apply abc123" "git add src/a.rs" \
+  "git add -u" "git clean -n" "git push --dry-run origin x" "make 2>&1 | tail" \
+  "git -C /x push origin feat" "git fetch origin main:main" "git status && git diff"; do
+  check "claude: $c" allow "$(claude "$c")"
+done
+
 # tmux sessions must be named: an unnamed one gets a number instead of its repo.
 for c in "tmux" "tmux new -d" "tmux new-session -d -c /tmp" "tmux -L x new-session -d" \
   "env -u TMUX tmux new-session -d" "cd x && tmux new -d" "bash -c \"tmux new-session -d\"" \

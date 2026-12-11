@@ -12,6 +12,8 @@ set -u
 GO=
 [ "${1:-}" = --go ] && { GO=1; shift; }
 here=$(cd "$(dirname "$0")" && pwd)
+# origin/main is this repo's: from cron or another checkout, git would read and push the wrong one.
+cd "$here/../.." || exit 1
 hosts=${*:-$(awk '/^# >>> bn tunnel /{print $5}' "$HOME/.ssh/config" 2>/dev/null)}
 [ -n "$hosts" ] || { echo "machine-upgrade: no tunnel hosts (see workspan machine tunnels)" >&2; exit 2; }
 

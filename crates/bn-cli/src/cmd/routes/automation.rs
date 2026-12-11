@@ -184,6 +184,11 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
                 crate::cmd::agent::wire::emit_ask(&target, &text, from.as_deref(), wait, json)
             }
             Some(AgentCmd::Reply { id, text }) => crate::cmd::agent::wire::emit_reply(cfg, &id, &text, json),
+            Some(AgentCmd::Finish {
+                summary,
+                title,
+                attn,
+            }) => std::process::exit(crate::cmd::agent_finish::run(summary, title, attn)),
             Some(AgentCmd::Done {
                 summary,
                 pr,

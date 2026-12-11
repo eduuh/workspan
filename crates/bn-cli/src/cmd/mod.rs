@@ -4,6 +4,7 @@
 //! thin per-CLI-group dispatch matches that delegate into those handlers.
 
 pub(crate) mod agent;
+pub(crate) mod agent_finish;
 pub(crate) mod agent_resume;
 pub(crate) mod close_out;
 pub(crate) mod ensure_tmux;
@@ -37,6 +38,9 @@ pub(crate) mod main_sync;
 pub(crate) mod daily;
 pub(crate) mod dispatch;
 pub(crate) mod discover;
+pub(crate) mod hook;
+pub(crate) mod pr_draft;
+pub(crate) mod pr_packet;
 pub(crate) mod doctor;
 pub(crate) mod findings;
 pub(crate) mod forge;
