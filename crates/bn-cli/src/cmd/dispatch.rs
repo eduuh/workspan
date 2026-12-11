@@ -120,7 +120,7 @@ pub(crate) fn is_executable(p: &std::path::Path) -> bool {
 pub(crate) use bn_wt::branch_fork::create_worktree;
 
 
-/// Run the post-create lifecycle hook (mirrors lib/tmux-lib.zsh): `~/.config/bn/hooks/post-create`
+/// Run the post-create lifecycle hook: `~/.config/bn/hooks/post-create`
 /// then `<wt>/.bn/hooks/post-create`, both if present, with cwd = the worktree and BN_WORKTREE_PATH
 /// / BN_BRANCH / BN_REPO / BN_MAIN_PATH set. A non-zero hook is reported but never fails dispatch.
 pub(crate) fn run_post_create_hook(

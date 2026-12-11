@@ -1,19 +1,12 @@
 #!/usr/bin/env bash
-# claude-statusline.sh — Claude Code statusLine: model and Git worktree identity.
-#
-# Inside tmux it also copies the model and context use onto the calling pane (`@bn_model`,
-# `@bn_ctx`), which the split-window pane border draws beside the agent state. A field the
-# payload lacks is left empty, so the border just omits it.
-set -u
-model="" ctx=""
-if command -v jq >/dev/null 2>&1; then
-  IFS=$'\t' read -r model ctx < <(jq -r '[.model.display_name // "", (.context_window.used_percentage // "" | tostring | split(".")[0])] | @tsv' 2>/dev/null)
-else
-  cat >/dev/null
+# claude-statusline.sh — Claude Code statusLine: model and Git worktree identity, plus the model and
+# context use on the tmux pane. The logic is `workspan hook statusline`; a binary without it exits
+# non-zero, and the shell version runs instead.
+payload=$(cat)
+ws="$HOME/.config/bn/workspan"
+[ -x "$ws" ] || ws=workspan
+if out=$(printf '%s' "$payload" | "$ws" hook statusline 2>/dev/null); then
+  printf '%s' "$out"
+  exit 0
 fi
-if [ -n "${TMUX_PANE:-}" ]; then
-  tmux set -p -t "$TMUX_PANE" @bn_model "$model" \; set -p -t "$TMUX_PANE" @bn_ctx "$ctx" 2>/dev/null || true
-fi
-repo=$(git rev-parse --show-toplevel 2>/dev/null || true)
-branch=$(git branch --show-current 2>/dev/null || true)
-printf '%s%s%s' "${model:+[$model] }" "$(basename "${repo:-$PWD}")" "${branch:+:$branch}"
+printf '%s' "$payload" | exec bash "$(dirname "$0")/claude-statusline-legacy.sh"

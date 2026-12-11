@@ -112,6 +112,11 @@ pub(crate) enum CmdMisc {
         #[command(subcommand)]
         action: WorkerCmd,
     },
+    /// Agent hooks (guard-git, …) behind the config/workflow/bin shims. Reads the payload on stdin.
+    Hook {
+        #[command(subcommand)]
+        action: HookCmd,
+    },
     /// Work Forge activities assigned to an agent member. On automatically when ~/.claude.json has
     /// a Forge MCP server with an agent `fam_` key (`[forge_agent] enabled = false` turns it off);
     /// the `forge-agent` job runs a tick every five minutes: heartbeat or report held runs, then

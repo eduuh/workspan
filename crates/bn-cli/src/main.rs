@@ -257,6 +257,11 @@ fn main() {
         cmd::discover::emit_discover(&Config::load(), task, cli.json);
         return;
     }
+    // Hooks run before every agent tool call: none of the startup work below belongs on that path.
+    if let Some(Command::Misc(CmdMisc::Hook { action })) = cli.command {
+        cmd::hook::run(action);
+        return;
+    }
     // The first workspan after the upgrade moves an old `config.toml` into the notes tree, before
     // anything reads config. Every later run costs one failed stat.
     if let Some(report) = bn_core::config_migrate::run() {

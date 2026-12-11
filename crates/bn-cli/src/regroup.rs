@@ -20,6 +20,8 @@ pub(crate) const ROUTES: &[(&str, &str, &[&str])] = &[
     ("review", "queue", &["reviews"]),
     ("review", "critic", &["critic"]),
     ("wt", "repos", &["repos"]),
+    ("pr", "draft", &["pr-draft"]),
+    ("pr", "packet", &["pr-packet"]),
     ("task", "q", &["q"]),
     ("agent", "registry", &["sessions"]),
     ("agent", "resume", &["resume"]),
@@ -90,7 +92,7 @@ const NEW_GROUPS: &[(&str, &str)] = &[
 
 /// Commands kept callable but off `workspan --help` because only a hook, job or maintainer runs them.
 /// `gap ingest` is how the meetings cron fills the cache `workspan next --fit` reads.
-const HIDDEN: &[&str] = &["release", "open", "gap"];
+const HIDDEN: &[&str] = &["release", "open", "gap", "hook"];
 
 /// Routes that exist for hooks and jobs and stay out of group help.
 const QUIET_ROUTES: &[(&str, &str)] = &[("stats", "event"), ("fleet", "watch")];

@@ -40,6 +40,9 @@ class ScriptTest(unittest.TestCase):
         self.fake(
             "workspan",
             """#!/bin/sh
+# Commands ported to Rust answer as an older binary would (unknown, exit 2), so these tests
+# cover the shims' shell fallback; the Rust side has its own tests.
+case "$1 $2" in "wt stow-check"|pr-packet*) exit 2 ;; esac
 printf '%s\\n' "$*" >> "$CALLS"
 case "$1 $2" in
   "discover "*|"discover") printf 'r/b: thing\\n  task context: x\\nnext: workspan task doc t7\\n' ;;
@@ -94,6 +97,12 @@ exit 0
 
 
 class GitNoreplyTests(ScriptTest):
+    # The logic is tested in Rust (wt/noreply.rs); with a binary that predates `wt noreply`, these
+    # cover the shim's fallback to the shell version.
+    def setUp(self):
+        super().setUp()
+        self.fake("workspan", "#!/bin/sh\nexit 2\n")
+
     def test_commits_carry_the_noreply_address_and_check_passes(self):
         work = self.repo()
         r = self.run_([str(BIN / "git-noreply"), "commit", "-q", "--allow-empty", "-m", "x"], cwd=work,
@@ -150,6 +159,11 @@ class FinishTests(ScriptTest):
         self.scripts = self.root / "scripts"
         self.scripts.mkdir()
         shutil.copy(BIN / "finish.sh", self.scripts / "finish.sh")
+        shutil.copy(BIN / "finish-legacy.sh", self.scripts / "finish-legacy.sh")
+        # The logic is tested in Rust (cmd/agent_finish.rs); with a binary that predates
+        # `agent finish`, these cover the shim's fallback to the shell version.
+        self.fake("workspan", '#!/bin/sh\ncase "$1 $2" in "agent finish") exit 2 ;; esac\n'
+                  'printf \'%s\\n\' "$*" >> "$CALLS"\n')
         (self.scripts / "draft-pr.sh").write_text(
             "#!/bin/sh\necho 'draft-pr: https://github.com/x/y/pull/9'\n")
         (self.scripts / "draft-pr.sh").chmod(0o755)
@@ -229,6 +243,12 @@ class PrPacketTests(ScriptTest):
 
 
 class GuardGitTests(ScriptTest):
+    # The rules are tested in Rust (cmd/hook/guard_tests.rs). Here the binary is one that predates
+    # `hook` (clap exits 2), so these cover the shim's fallback to the shell guard.
+    def setUp(self):
+        super().setUp()
+        self.fake("workspan", "#!/bin/sh\nexit 2\n")
+
     def decide(self, command):
         payload = '{"tool_name":"Bash","tool_input":{"command":%s}}' % __import__("json").dumps(command)
         r = subprocess.run(["bash", str(BIN / "guard-git.sh")], input=payload, env=self.env,

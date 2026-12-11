@@ -107,6 +107,19 @@ pub(crate) enum AgentCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// The mechanical end of a code-changing task: refuse uncommitted work, push, find or open the
+    /// draft PR, then `agent done --pr` (or with --attn, `attn done --link`; without commits,
+    /// `attn done --notes`). Without commits and without --attn it refuses.
+    Finish {
+        /// One-line summary of what was done.
+        summary: String,
+        /// PR title when one is opened (a conventional-commit line). Default: the branch name.
+        #[arg(long)]
+        title: Option<String>,
+        /// Close this attention item instead of reporting to the orchestrator.
+        #[arg(long)]
+        attn: Option<String>,
+    },
     /// Signal completion back to the orchestrator (the agent runs this when it finishes) — the
     /// event-driven push. Raises a durable, keyed attention item (source `agent`, carrying repo/
     /// branch/PR link) that surfaces in `workspan next` / the orchestrator's attention read, sets the
