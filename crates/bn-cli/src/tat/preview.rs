@@ -76,6 +76,12 @@ pub(super) fn preview(roots: &Roots, project: &str) {
     if project.is_empty() {
         return;
     }
+    if let Some(host) = project.strip_prefix("mesh:") {
+        println!("{}\n", title(&format!("━━━ {host} (mesh) ━━━")));
+        println!("Enter: SSH into the machine's persistent tmux session.");
+        println!("Remote tmux handles the keys; F12 returns to the local session.");
+        return;
+    }
     // The codespace auth-fix row.
     if project == "cs-auth" {
         let acct = cs_account();

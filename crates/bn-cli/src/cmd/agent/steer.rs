@@ -591,6 +591,7 @@ pub(crate) fn emit_agent_msg(
     text: &str,
     from: Option<&str>,
     wire: wire::Wire,
+    fanout: bool,
     as_json: bool,
 ) {
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -604,6 +605,21 @@ pub(crate) fn emit_agent_msg(
         Ok(sender) => sender,
         Err((code, msg)) => fail_msg(code, &msg, as_json),
     };
+    // Only the machine the sender runs on judges fan-out; a relay or an outbox retry already passed.
+    let originating = std::env::var_os(super::mesh::NO_MESH_ENV).is_none()
+        && std::env::var_os(outbox::RETRY_ENV).is_none();
+    if originating && wire.reply_to.is_none() {
+        if !fanout && wire::over_fanout(&sender, target) {
+            fail_msg(
+                "fanout",
+                &format!(
+                    "{sender} has already messaged several other agents in the last 10 minutes. Message only an agent your work involves: one you started, one that messaged you, or one the user named. Report news for everyone to the user instead. Pass --fanout only if the user asked you to reach {target}."
+                ),
+                as_json,
+            );
+        }
+        wire::record_sent(&sender, target);
+    }
     // Minted here once, by the machine that sends; every later hop and retry carries it.
     let wire = wire::Wire {
         id: Some(wire.id.unwrap_or_else(wire::new_id)),
@@ -709,6 +725,7 @@ pub(crate) fn emit_agent_msg(
     let delivered = confirmed || queued;
     if delivered {
         wire::mark_seen(&id);
+        wire::record_received(&sender, target);
         if wire.ask {
             wire::record_ask(&id, &sender);
         }
