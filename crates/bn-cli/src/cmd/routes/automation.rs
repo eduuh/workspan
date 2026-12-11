@@ -176,9 +176,9 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
                 detach,
                 json,
             ),
-            Some(AgentCmd::Msg { target, text, from, id, ask, reply_to }) => {
+            Some(AgentCmd::Msg { target, text, from, id, ask, reply_to, fanout }) => {
                 let wire = crate::cmd::agent::wire::Wire { id, ask, reply_to };
-                emit_agent_msg(cfg, &target, &text, from.as_deref(), wire, json)
+                emit_agent_msg(cfg, &target, &text, from.as_deref(), wire, fanout, json)
             }
             Some(AgentCmd::Ask { target, text, from, wait }) => {
                 crate::cmd::agent::wire::emit_ask(&target, &text, from.as_deref(), wait, json)

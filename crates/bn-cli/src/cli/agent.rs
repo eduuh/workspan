@@ -204,6 +204,9 @@ pub(crate) enum AgentCmd {
         /// The message answers this ask (see `workspan agent reply`).
         #[arg(long, hide = true, value_name = "ID")]
         reply_to: Option<String>,
+        /// Allow a third new recipient within 10 minutes. Only when the user asked you to reach it.
+        #[arg(long)]
+        fanout: bool,
     },
     /// Ask another live agent something and get its answer back: workspan agent ask <repo:branch>
     /// "<question>" [--wait <secs>]. The question is delivered like `msg`, with an id and the
