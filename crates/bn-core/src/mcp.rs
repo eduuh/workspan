@@ -341,35 +341,48 @@ impl Harness {
     }
 
     /// The per-harness autonomy flags: skip the interactive tool-approval prompts, so an
-    /// unattended/dispatched agent runs without blocking on a permission picker, **while keeping
-    /// the harness's working-directory boundary intact**. Single source of truth: every launch site
-    /// (interactive, `-p --resume` steer, staff run, review lane) equips the harness through here
-    /// so the flag set can never drift between call sites.
+    /// unattended/dispatched agent runs without blocking on a permission picker. Single source of
+    /// truth: every launch site (interactive, `-p --resume` steer, staff run) equips the harness
+    /// through here so the flag set can never drift between call sites.
     ///
-    /// These deliberately stop short of a *path* bypass, which is a different thing from a tool
-    /// bypass and was the more dangerous half. Measured against both CLIs:
+    /// A *path* bypass is a different thing from a tool bypass. Measured against both CLIs:
     ///
     /// | | Bash in cwd | Edit in cwd | read outside cwd |
     /// |---|---|---|---|
     /// | `--dangerously-skip-permissions` | yes | yes | **yes — roams the whole filesystem** |
     /// | `--permission-mode dontAsk` | no | no | no |
     /// | `--permission-mode acceptEdits` | yes | yes | no |
+    /// | `--permission-mode bypassPermissions` | yes | yes | yes (same as `--dangerously-…`) |
     ///
-    /// So Claude takes `acceptEdits`: an agent still works freely inside its worktree, but a
-    /// `Read` — or a `cat` shelled out to dodge one — outside it is refused. Copilot reaches the
-    /// same place by using `--allow-all` once folder trust has already been granted; Copilot's
-    /// `--allow-all-paths` is the wider path bypass workspan does not use. Widen either deliberately
-    /// with `--add-dir`, which both CLIs spell the same way; see [`crate::agent`]'s launch path
-    /// for what workspan adds by default.
+    /// Claude takes `bypassPermissions` by the owner's choice: self-authored agents in a new
+    /// worktree run fully unattended, path checks included. Copilot uses `--allow-all` once folder
+    /// trust has been granted; its `--allow-all-paths` path bypass stays unused. PR reviews take the
+    /// narrower [`Self::review_autonomy_args`].
     ///
-    /// SECURITY: these still grant a blanket *tool* bypass and must only be applied to trusted,
-    /// self-authored runs — never to a launch that ingests untrusted content (e.g. a review of an
-    /// external PR), where a prompt-injected file could otherwise run arbitrary commands inside the
-    /// worktree. The gate stays with the caller; this only defines *what* the autonomy is.
+    /// SECURITY: only for trusted, self-authored runs — never a launch that ingests untrusted
+    /// content (e.g. a review of an external PR). The gate stays with the caller.
     pub fn autonomy_args(self) -> &'static [&'static str] {
         match self {
             Harness::Copilot => &["--allow-all"],
+            Harness::Claude => &["--permission-mode", "bypassPermissions"],
+        }
+    }
+
+    /// Autonomy for reviewing your own PR: no tool prompts, but Claude stays inside its worktree
+    /// (`acceptEdits` refuses reads outside cwd), since PR content may carry others' commits.
+    pub fn review_autonomy_args(self) -> &'static [&'static str] {
+        match self {
+            Harness::Copilot => &["--allow-all"],
             Harness::Claude => &["--permission-mode", "acceptEdits"],
+        }
+    }
+
+    /// Flags for a supervised launch, where a human approves each tool. Claude needs them spelled
+    /// out: without a flag it starts in the settings' `defaultMode`, which may be `bypassPermissions`.
+    pub fn supervised_args(self) -> &'static [&'static str] {
+        match self {
+            Harness::Copilot => &[],
+            Harness::Claude => &["--permission-mode", "default"],
         }
     }
 
