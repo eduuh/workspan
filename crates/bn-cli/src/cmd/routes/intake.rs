@@ -78,8 +78,8 @@ pub(super) fn route(cfg: &Config, action: CmdIntake, json: bool) {
             );
         }
         CmdIntake::Verify(args) => emit_verify(cfg, args, json),
-        CmdIntake::Gate(VerifyArgs { job, for_ }) => {
-            if !wt::cmd_gate(cfg, job, json, &for_) {
+        CmdIntake::Gate(VerifyArgs { job, for_, timeout }) => {
+            if !wt::cmd_gate(cfg, job, json, &for_, timeout) {
                 std::process::exit(1);
             }
         }

@@ -22,6 +22,7 @@ pub(crate) struct GateResult {
     pub(crate) rebased_short: String,
     pub(crate) behind: bool,
     pub(crate) reason: String,
+    pub(crate) verification: Option<Box<bn_core::proof::VerificationOutcome>>,
 }
 
 /// First 12 chars of a sha — git's default short length for large repos. Pure.
@@ -69,6 +70,7 @@ pub(crate) fn gate_fail(
         rebased_short: String::new(),
         behind,
         reason,
+        verification: None,
     })
 }
 
@@ -100,6 +102,20 @@ pub(crate) fn gate_head_to(
     job: Option<&str>,
     stream: bool,
     log: Option<&crate::cmd::verify::GateLog>,
+) -> GateOutcome {
+    gate_head_with_timeout(cfg, ctx, bare, head_ref, job, stream, log, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn gate_head_with_timeout(
+    cfg: &Config,
+    ctx: &resolver::Resolved,
+    bare: &Path,
+    head_ref: &str,
+    job: Option<&str>,
+    stream: bool,
+    log: Option<&crate::cmd::verify::GateLog>,
+    timeout: Option<std::time::Duration>,
 ) -> GateOutcome {
     // Resolve what to gate on first (#454, #758): an explicit --job, else the repo's native
     // `[repo].verify` command, else all available build/test/lint jobs. A repo with none has nothing
@@ -191,19 +207,38 @@ pub(crate) fn gate_head_to(
     // Run the ordered verify gate on the rebased head, in the disposable worktree, with a shared,
     // repo-keyed CARGO_TARGET_DIR so a warm gate skips a full cold rebuild.
     let target_dir = std::env::temp_dir().join(format!("bn-gate-target-{}", ctx.repo));
-    let code =
-        crate::cmd::verify::run_verify_gate_to(&target, &tmp, stream, Some(&target_dir), log)
-            .unwrap_or(1);
+    let identity = match bn_core::proof::VerificationIdentity::new() {
+        Ok(identity) => identity,
+        Err(reason) => {
+            cleanup_wt();
+            return gate_fail(&job_name, reason, base_short, behind);
+        }
+    };
+    let verification = crate::cmd::verify::run_verify_gate_observed(
+        &target,
+        &tmp,
+        stream,
+        Some(&target_dir),
+        log,
+        crate::cmd::verify::VerifyOptions { timeout, identity },
+        || {},
+    );
+    let code = crate::cmd::verify::outcome_code(&verification);
     cleanup_wt();
 
     GateOutcome::Ran(GateResult {
-        pass: code == 0,
+        pass: verification.successful(),
         job: job_name,
         code,
         base_short,
         rebased_short,
         behind,
-        reason: String::new(),
+        reason: if verification.terminal == bn_core::proof::TerminalOutcome::TimedOut {
+            "verification timed out; partial output retained".into()
+        } else {
+            String::new()
+        },
+        verification: Some(Box::new(verification)),
     })
 }
 
@@ -215,6 +250,7 @@ pub(crate) fn cmd_gate(
     job: Option<String>,
     as_json: bool,
     for_: &[String],
+    timeout: Option<std::time::Duration>,
 ) -> bool {
     let wt_path = cwd();
     let wt_s = wt_path.to_string_lossy().to_string();
@@ -239,7 +275,7 @@ pub(crate) fn cmd_gate(
         return false;
     };
     let log = crate::cmd::verify::GateLog::default();
-    match gate_head_to(
+    match gate_head_with_timeout(
         cfg,
         &ctx,
         &bare,
@@ -247,6 +283,7 @@ pub(crate) fn cmd_gate(
         job.as_deref(),
         !as_json,
         Some(&log),
+        timeout,
     ) {
         GateOutcome::NoJob => {
             if as_json {
@@ -286,7 +323,10 @@ pub(crate) fn cmd_gate(
                 "{} — {}{}",
                 bn_core::util::now_stamp(),
                 gate_summary(&r),
-                proof.as_deref().map(|p| format!(" → proof {p}")).unwrap_or_default()
+                proof
+                    .as_deref()
+                    .map(|p| format!(" → proof {p}"))
+                    .unwrap_or_default()
             );
             let _ = bn_core::task_doc::append_context(cfg, &ctx, "Validation", &bullet);
             if as_json {
@@ -299,6 +339,7 @@ pub(crate) fn cmd_gate(
                     "behind": r.behind,
                     "reason": r.reason,
                     "proof": proof,
+                    "verification": r.verification,
                 });
                 println!(
                     "{}",
