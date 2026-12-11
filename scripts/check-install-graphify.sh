@@ -57,8 +57,10 @@ grep -qx "graphify install --platform copilot" "$tmp/calls" || fail "failure sto
 [ ! -s "$tmp/calls" ] || fail "skip invoked uv or graphify"
 grep -q "Skipped graphify" "$tmp/output" || fail "skip was not reported"
 
-# No uv and no graphify: a note, not a failure.
-(PATH="/usr/bin:/bin"; bn_install_graphify) > "$tmp/output" 2>&1 || fail "missing uv was fatal"
+# No uv and no graphify: a note, not a failure. An empty PATH, not /usr/bin: hosts such as Arch
+# ship uv there, and this branch needs only builtins.
+mkdir -p "$tmp/empty"
+(PATH="$tmp/empty"; bn_install_graphify) > "$tmp/output" 2>&1 || fail "missing uv was fatal"
 grep -q "uv not found" "$tmp/output" || fail "missing uv was not reported"
 
 echo "check-install-graphify: ok"
