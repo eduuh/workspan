@@ -15,6 +15,7 @@ pub(super) fn route(cfg: &Config, action: CmdIntake, json: bool) {
             branch,
             no_tmux,
             agent,
+            allow_unverified_model,
             orchestrator,
             skill,
             verify,
@@ -74,12 +75,13 @@ pub(super) fn route(cfg: &Config, action: CmdIntake, json: bool) {
                 stage,
                 // A typed `workspan dispatch` always renders its seed from a workflow skill.
                 None,
+                allow_unverified_model,
                 json,
             );
         }
         CmdIntake::Verify(args) => emit_verify(cfg, args, json),
-        CmdIntake::Gate(VerifyArgs { job, for_ }) => {
-            if !wt::cmd_gate(cfg, job, json, &for_) {
+        CmdIntake::Gate(VerifyArgs { job, for_, timeout }) => {
+            if !wt::cmd_gate(cfg, job, json, &for_, timeout) {
                 std::process::exit(1);
             }
         }

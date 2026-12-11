@@ -17,6 +17,7 @@ Config {
                 "arena",
             ],
             cron: true,
+            worker_slots: 1,
         },
     ),
     job_only_on: {
@@ -49,6 +50,7 @@ Config {
             verify: Some(
                 "cargo test",
             ),
+            proof_inputs: None,
             pipeline: None,
             requires: [],
             excludes: [],

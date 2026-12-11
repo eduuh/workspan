@@ -1,6 +1,6 @@
 //! Proof applied: readiness at a branch's real head, and what `workspan done w<N>` does about it.
 
-use super::{derive, list, verdicts, Freshness, ItemState, Readiness};
+use super::{list, verdicts, Freshness, ItemState, Readiness};
 use crate::resolver::{Config, Resolved};
 use crate::runner::{CommandRunner, RealRunner};
 use std::path::{Path, PathBuf};
@@ -11,6 +11,7 @@ pub struct Head {
     pub dir: Option<PathBuf>,
     pub sha: Option<String>,
     pub dirty: bool,
+    pub workspace: Option<super::fingerprint::WorkspaceObservation>,
 }
 
 fn git_in(dir: &Path, args: &[&str]) -> Option<String> {
@@ -28,11 +29,36 @@ pub fn head(cfg: &Config, ctx: &Resolved) -> Head {
         .as_deref()
         .and_then(|d| git_in(d, &["rev-parse", "HEAD"]))
         .filter(|s| !s.is_empty());
-    let dirty = dir
-        .as_deref()
-        .and_then(|d| git_in(d, &["status", "--porcelain"]))
-        .is_some_and(|s| !s.is_empty());
-    Head { dir, sha, dirty }
+    let workspace = super::fingerprint::inputs(cfg, &ctx.repo).map(|inputs| {
+        dir.as_deref().map_or_else(
+            || super::fingerprint::WorkspaceObservation::Incomplete {
+                reason: "unavailable_root".into(),
+            },
+            |root| super::fingerprint::capture(root, inputs),
+        )
+    });
+    let dirty = match &workspace {
+        Some(super::fingerprint::WorkspaceObservation::Complete { fingerprint }) => {
+            fingerprint.dirty
+        }
+        Some(_) => true,
+        None => dir
+            .as_deref()
+            .and_then(|d| git_in(d, &["status", "--porcelain"]))
+            .is_some_and(|s| !s.is_empty()),
+    };
+    let sha = match &workspace {
+        Some(super::fingerprint::WorkspaceObservation::Complete { fingerprint }) => {
+            Some(fingerprint.head.clone())
+        }
+        _ => sha,
+    };
+    Head {
+        dir,
+        sha,
+        dirty,
+        workspace,
+    }
 }
 
 /// Readiness for `ctx` at its current head, under `[proof].freshness`.
@@ -53,13 +79,31 @@ pub fn readiness_now(
         dir.as_deref()
             .is_some_and(|d| git_in(d, &["merge-base", "--is-ancestor", sha, tip]).is_some())
     };
-    let r = derive(
+    let policy = super::fingerprint::inputs(cfg, &ctx.repo);
+    let has_bound = listing.proofs.iter().any(|proof| {
+        proof
+            .verification
+            .as_ref()
+            .is_some_and(|run| run.workspace.is_some())
+    });
+    let missing_policy = super::fingerprint::WorkspaceObservation::Incomplete {
+        reason: "policy_unavailable".into(),
+    };
+    let current = head
+        .workspace
+        .as_ref()
+        .or_else(|| has_bound.then_some(&missing_policy));
+    let r = super::derive_with_workspace(
         &done_when,
         &listing.proofs,
         &verdicts,
         head.sha.as_deref(),
         freshness,
         &is_ancestor,
+        super::WorkspaceContext {
+            required: policy.is_some(),
+            current,
+        },
     );
     (r, head)
 }
@@ -107,8 +151,11 @@ pub fn check_done(cfg: &Config, ctx: &Resolved, query: &str) -> DoneCheck {
             format!("has proof ({}) nobody has accepted yet", proofs.join(", "))
         }
 
-        Some(ItemState::Stale { proof, .. }) => {
-            format!("was accepted on {proof}, but the branch has moved since")
+        Some(ItemState::Stale { proof, reason, .. }) => {
+            format!(
+                "was accepted on {proof}, but is stale ({})",
+                reason.as_deref().unwrap_or("head moved")
+            )
         }
         Some(ItemState::Rejected { proof, .. }) => format!("had its proof ({proof}) rejected"),
     };

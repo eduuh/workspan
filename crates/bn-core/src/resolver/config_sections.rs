@@ -19,6 +19,8 @@ pub struct MachineProfile {
     pub repos: Vec<String>,
     #[serde(default = "on")]
     pub cron: bool,
+    #[serde(default = "one_worker_slot")]
+    pub worker_slots: usize,
 }
 
 impl Default for MachineProfile {
@@ -26,8 +28,13 @@ impl Default for MachineProfile {
         MachineProfile {
             repos: every_repo(),
             cron: true,
+            worker_slots: 1,
         }
     }
+}
+
+fn one_worker_slot() -> usize {
+    1
 }
 
 fn every_repo() -> Vec<String> {

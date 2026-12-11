@@ -17,7 +17,11 @@ pub(crate) fn agent_launcher_bin() -> String {
         .unwrap_or_else(|_| "workspan agent launch".to_string())
 }
 
-pub(super) fn worker_memory_wrapped_command(cmd: &str, memory_ceiling_mb: u64, systemd_run: bool) -> String {
+pub(super) fn worker_memory_wrapped_command(
+    cmd: &str,
+    memory_ceiling_mb: u64,
+    systemd_run: bool,
+) -> String {
     let inner = vec!["sh".to_string(), "-lc".to_string(), cmd.to_string()];
     bn_core::worker::spawn::wrap(
         bn_core::worker::spawn::MemoryCap::from_estimate_mb(memory_ceiling_mb),
@@ -35,6 +39,17 @@ pub(super) fn worker_completion_wrapped_command(
     request_id: &str,
     executable: &std::path::Path,
 ) -> String {
+    let attempt_id = std::env::var("BN_WORKER_ATTEMPT_ID").ok();
+    let generation = std::env::var("BN_WORKER_GENERATION").ok();
+    if attempt_id.is_some() || generation.is_some() {
+        return reserved_worker_command(
+            cmd,
+            executable,
+            attempt_id.as_deref().unwrap_or_default(),
+            generation.as_deref().unwrap_or_default(),
+            &bn_core::worker::registry_path(),
+        );
+    }
     let script = r#"sh -lc "$1"
 code=$?
 if [ "$code" -eq 0 ]; then
@@ -53,6 +68,34 @@ exit "$code""#;
         .chain(std::iter::once(shq(&executable.to_string_lossy())))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn reserved_worker_command(
+    cmd: &str,
+    executable: &std::path::Path,
+    attempt_id: &str,
+    generation: &str,
+    registry_path: &std::path::Path,
+) -> String {
+    [
+        executable.to_string_lossy().as_ref(),
+        "worker",
+        "execute",
+        "--attempt-id",
+        attempt_id,
+        "--generation",
+        generation,
+        "--registry",
+        registry_path.to_string_lossy().as_ref(),
+        "--",
+        "sh",
+        "-lc",
+        cmd,
+    ]
+    .into_iter()
+    .map(shq)
+    .collect::<Vec<_>>()
+    .join(" ")
 }
 
 /// Close a one-shot agent's window when its run exits cleanly.
@@ -89,6 +132,43 @@ pub(super) fn systemd_run_available() -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn reservation_wrapper_preserves_identity_database_and_capped_command() {
+        let wrapped = reserved_worker_command(
+            "systemd-run --scope sh -c 'exit 3'",
+            std::path::Path::new("/worker executable"),
+            "attempt-one",
+            "generation-one",
+            std::path::Path::new("/tmp/worker database"),
+        );
+        let output = std::process::Command::new("sh")
+            .args(["-c", &format!("set -- {wrapped}; printf '%s\\n' \"$@\"")])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
+            [
+                "/worker executable",
+                "worker",
+                "execute",
+                "--attempt-id",
+                "attempt-one",
+                "--generation",
+                "generation-one",
+                "--registry",
+                "/tmp/worker database",
+                "--",
+                "sh",
+                "-lc",
+                "systemd-run --scope sh -c 'exit 3'",
+            ],
+        );
+    }
+
     /// Run a wrapped command in `sh` with `TMUX_PANE` unset, so the kill branch is a no-op, and
     /// return its exit code. The wrapper must hand back the agent's own status either way.
     fn exit_code(wrapped: &str) -> i32 {
@@ -112,7 +192,10 @@ mod tests {
     fn one_shot_wrapper_closes_the_window_only_on_success() {
         let wrapped = one_shot_wrapped_command("x");
         assert!(wrapped.contains(r#"[ "$code" -eq 0 ]"#), "{wrapped}");
-        assert!(wrapped.contains(r#"tmux kill-window -t "$TMUX_PANE""#), "{wrapped}");
+        assert!(
+            wrapped.contains(r#"tmux kill-window -t "$TMUX_PANE""#),
+            "{wrapped}"
+        );
     }
 
     /// A launch command carrying quotes and env assignments survives the extra shell layer.

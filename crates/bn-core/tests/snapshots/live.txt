@@ -13,6 +13,7 @@ Config {
                 "*",
             ],
             cron: true,
+            worker_slots: 1,
         },
     ),
     job_only_on: {

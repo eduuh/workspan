@@ -37,6 +37,7 @@ fn new(kind: Kind, for_: &[&str], sha: &str) -> NewProof {
         source: "bn proof add".into(),
         cmd: Some("cargo test".into()),
         exit: Some(0),
+        verification: None,
     }
 }
 
@@ -549,4 +550,113 @@ fn done_on_a_criterion_follows_the_policy() {
 
     cfg.proof_done_requires = "off".into();
     assert_eq!(check_done(&cfg, &ctx, "w2"), DoneCheck::Clear);
+}
+
+#[test]
+fn bound_freshness_never_downgrades_and_legacy_policy_is_opt_in() {
+    use super::fingerprint::{WorkspaceBinding, WorkspaceFingerprint, WorkspaceObservation};
+    let temp = tempfile::tempdir().unwrap();
+    let (cfg, ctx) = setup(temp.path());
+    let current = WorkspaceObservation::Complete {
+        fingerprint: WorkspaceFingerprint {
+            version: 1,
+            policy: "trusted".into(),
+            head: "abc".into(),
+            digest: "dirty-one".into(),
+            dirty: true,
+        },
+    };
+    let binding = WorkspaceBinding {
+        before: current.clone(),
+        after: current.clone(),
+    };
+    let mut run = new(Kind::Verify, &["w1"], "abc");
+    let legacy = add(&cfg, &ctx, &run, "t").unwrap();
+    judge(
+        &cfg,
+        &ctx,
+        &legacy.id,
+        HUMAN,
+        Judgement::Accept,
+        "reviewed",
+        None,
+        "t",
+    )
+    .unwrap();
+    let criteria = super::gate::criteria(&cfg, &ctx);
+    let (verdicts, _) = verdicts(&cfg, &ctx);
+    let evaluate = |proof: &Proof, required, current: Option<&WorkspaceObservation>, freshness| {
+        derive_with_workspace(
+            &criteria,
+            std::slice::from_ref(proof),
+            &verdicts,
+            Some("abc"),
+            freshness,
+            &|_, _| true,
+            WorkspaceContext { required, current },
+        )
+        .items[0]
+            .state
+            .clone()
+    };
+    assert!(matches!(
+        evaluate(&legacy, false, None, Freshness::Exact),
+        ItemState::Accepted { .. }
+    ));
+    assert!(matches!(
+        evaluate(&legacy, true, Some(&current), Freshness::Exact),
+        ItemState::Stale { .. }
+    ));
+    run.verification = Some(VerificationOutcome {
+        version: 1,
+        identity: VerificationIdentity::new().unwrap(),
+        terminal: TerminalOutcome::Passed,
+        exit_code: Some(0),
+        cleanup_complete: true,
+        workspace: Some(binding),
+        ..VerificationOutcome::default()
+    });
+    let mut bound = legacy;
+    bound.verification = run.verification.clone();
+    assert!(matches!(
+        evaluate(&bound, true, Some(&current), Freshness::Exact),
+        ItemState::Accepted { .. }
+    ));
+    assert!(matches!(
+        evaluate(&bound, false, None, Freshness::Exact),
+        ItemState::Stale { .. }
+    ));
+    let mut changed = current;
+    if let WorkspaceObservation::Complete { fingerprint } = &mut changed {
+        fingerprint.digest = "dirty-two".into();
+    }
+    assert!(matches!(
+        evaluate(&bound, true, Some(&changed), Freshness::Exact),
+        ItemState::Stale { .. }
+    ));
+    bound
+        .verification
+        .as_mut()
+        .unwrap()
+        .workspace
+        .as_mut()
+        .unwrap()
+        .after = changed;
+    assert!(matches!(
+        evaluate(&bound, false, None, Freshness::Any),
+        ItemState::Stale { .. }
+    ));
+    bound.verification.as_mut().unwrap().terminal = TerminalOutcome::TimedOut;
+    assert!(matches!(
+        evaluate(&bound, false, None, Freshness::Any),
+        ItemState::Rejected { .. }
+    ));
+    run.verification.as_mut().unwrap().truncated = true;
+    let stored = add(&cfg, &ctx, &run, "t").unwrap();
+    assert!(stored.truncated);
+    assert!(stored.verification.as_ref().unwrap().truncated);
+    assert_eq!(
+        list(&cfg, &ctx).get(&stored.id).unwrap().verification,
+        stored.verification
+    );
 }

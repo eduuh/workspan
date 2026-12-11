@@ -199,6 +199,12 @@ jobs:
       - name: Installer stow packages
         run: bash scripts/check-install-stow.sh
 
+      - name: Installer offline preview
+        run: bash scripts/check-install-preview.sh
+
+      - name: Installer scoped undo
+        run: bash scripts/check-install-undo.sh
+
       - name: Installer upstream skills
         run: bash scripts/check-install-upstream-skills.sh
 
@@ -261,6 +267,12 @@ jobs:
           GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig-${{ github.job }}
         with:
           set-safe-directory: false
+
+      - name: Isolate E2E temporary files
+        run: |
+          root=$(mktemp -d "${RUNNER_TEMP:?}/workspan-e2e.XXXXXXXX")
+          echo "BN_E2E_TMPDIR=$root" >> "$GITHUB_ENV"
+          echo "TMPDIR=$root" >> "$GITHUB_ENV"
 
       # Same per-runner toolchain isolation as `test`: the Fedora boxes share $HOME, and a shared
       # CARGO_HOME/RUSTUP_HOME lets concurrent jobs delete rustc out from under each other.
@@ -329,21 +341,33 @@ jobs:
       - name: E2E (sandbox + tmux)
         run: cargo test -p bn-e2e -- --ignored --test-threads=1
 
-      # Self-hosted runners persist between jobs, and a cancelled run kills the test process
-      # without running Drop — leaving a sandbox tmux server alive holding a temp dir open. Sweep
-      # them so the next job starts clean. Scoped to this job's own sandbox prefix, so it can
-      # never touch a tmux server that belongs to a person using the machine.
+      # Cancelled tests skip Drop. Only sweep this job's recorded private temp root: /tmp
+      # is shared with developer sessions and other runner users.
       - name: Sweep leaked sandboxes
         if: always()
         run: |
+          root=${BN_E2E_TMPDIR:-}
+          [ -n "$root" ] || exit 0
+          case "${root##*/}" in
+            workspan-e2e.*) ;;
+            *) echo "refusing unrecognized E2E temp root" >&2; exit 1 ;;
+          esac
+          if [ "${root%/*}" != "${RUNNER_TEMP:?}" ] || [ -L "$root" ] || [ ! -d "$root" ]; then
+            echo "refusing E2E temp root outside this job" >&2
+            exit 1
+          fi
           # `env -u TMUX -u TMUX_PANE` is not optional. $TMUX carries the socket path and tmux
           # honours it over TMUX_TMPDIR, so a bare `TMUX_TMPDIR=… tmux kill-server` from a shell
           # inside a tmux session kills the HOST server instead of the sandbox's. That is the
           # precise failure this whole harness is built to prevent; the cleanup must not reintroduce
           # it. See crates/bn-e2e/src/proof.rs.
-          for dir in "${TMPDIR:-/tmp}"/bn-e2e-* /tmp/bn-e2e-*; do
+          for dir in "$root"/bn-e2e-*; do
+            if [ -L "$dir" ]; then
+              echo "refusing linked sandbox $dir" >&2
+              exit 1
+            fi
             [ -d "$dir" ] || continue
             env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$dir/tmux" tmux kill-server 2>/dev/null || true
-            rm -rf "$dir"
+            rm -rf -- "$dir"
             echo "swept $dir"
           done

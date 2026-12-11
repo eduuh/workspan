@@ -21,9 +21,9 @@ pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
         CmdMisc::Cost { by, window, live } => emit_cost(cfg, by.as_deref(), window, live, json),
         CmdMisc::Hook { action } => cmd::hook::run(action),
         CmdMisc::Worker { action } => std::process::exit(emit_worker(cfg, action, json)),
-        CmdMisc::ForgeAgent { action } => std::process::exit(
-            crate::cmd::forge_agent::emit_forge_agent(cfg, action, json),
-        ),
+        CmdMisc::ForgeAgent { action } => {
+            std::process::exit(crate::cmd::forge_agent::emit_forge_agent(cfg, action, json))
+        }
         CmdMisc::Pipeline {
             repo,
             branch,
@@ -73,6 +73,7 @@ pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
                                 unknown,
                                 blocked,
                                 no_tmux,
+                                allow_unverified_model,
                             } => pl::emit_pipeline_investigate_finish(
                                 cfg,
                                 ctx.as_ref(),
@@ -81,6 +82,7 @@ pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
                                 &unknown,
                                 blocked.as_deref(),
                                 no_tmux,
+                                allow_unverified_model,
                                 json,
                             ),
                             PipelineInvestigateCmd::Contribute {
@@ -89,6 +91,7 @@ pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
                                 token,
                                 finding,
                                 blocked,
+                                allow_unverified_model,
                             } => pl::emit_pipeline_investigate_contribute(
                                 cfg,
                                 &repo,
@@ -96,6 +99,7 @@ pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
                                 &token,
                                 &finding,
                                 blocked.as_deref(),
+                                allow_unverified_model,
                                 json,
                             ),
                         },
@@ -176,6 +180,7 @@ pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
                     base,
                     agent,
                     no_tmux,
+                    allow_unverified_model,
                 } => run_critic_dispatch(
                     cfg,
                     ctx.as_ref(),
@@ -185,6 +190,7 @@ pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
                     &base,
                     agent.as_deref(),
                     no_tmux,
+                    allow_unverified_model,
                     json,
                 ),
                 CriticCmd::Verdict {

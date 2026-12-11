@@ -315,3 +315,46 @@ pub fn resolve(cfg: &Config, rb: RepoBranch<'_>, stage: Stage, cli: &StageConfig
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_preflight_preserves_per_field_sources_and_gate_ratchet() {
+        let root = tempfile::tempdir().unwrap();
+        let mut cfg = crate::test_support::config(root.path());
+        cfg.pipeline.stages.insert(
+            Stage::Execute,
+            StageConfig {
+                model: Some("global-model".into()),
+                effort: Some("high".into()),
+                gate: Some("hold".into()),
+                ..Default::default()
+            },
+        );
+        let task =
+            crate::todo::TodoFile::parse("A task execute-model:task-model execute-gate:auto\n");
+        let task = task.tasks().next().unwrap();
+        let mut overrides = Overrides {
+            task: from_task_meta(task, Stage::Execute),
+            ..Default::default()
+        };
+        let profile = layer(&cfg, "demo", Stage::Execute, &overrides);
+        assert_eq!(
+            (&*profile.model, profile.provenance.model),
+            ("task-model", Layer::TaskMeta)
+        );
+        assert_eq!(
+            (&*profile.effort, profile.provenance.effort),
+            ("high", Layer::Global)
+        );
+        assert_eq!(profile.gate, GatePolicy::Hold);
+        overrides.cli.model = Some("explicit-model".into());
+        let explicit = layer(&cfg, "demo", Stage::Execute, &overrides);
+        assert_eq!(
+            (&*explicit.model, explicit.provenance.model),
+            ("explicit-model", Layer::Cli)
+        );
+    }
+}

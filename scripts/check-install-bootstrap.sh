@@ -2,6 +2,7 @@
 # `curl … | bash` gives install.sh no file and no checkout: it must clone one into the worktree
 # layout and hand over to that clone's install.sh with the same flags, and a re-run must reuse it.
 set -euo pipefail
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=0
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 fail() { echo "check-install-bootstrap: $*" >&2; exit 1; }

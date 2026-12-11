@@ -4,6 +4,18 @@ use crate::*;
 use bn_core::cmds;
 use bn_core::resolver::JobScope;
 
+pub(crate) fn emit_inspected_timeline(read: bn_core::cmds::TimelineRead, json: bool) -> i32 {
+    match read.command(json).status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) => crate::fail_json(
+            json,
+            "inspect",
+            "inspection_unavailable",
+            &format!("timeline reader unavailable: {error}"),
+        ),
+    }
+}
+
 pub(crate) fn emit_cmd(
     cfg: &Config,
     name: Option<String>,
@@ -89,14 +101,22 @@ fn scaffold(cfg: &Config, ctx: Option<&Resolved>, name: &str, scope: &str, json:
     match cmds::scaffold(&dir, name) {
         Ok(path) => {
             let shown = path.display().to_string();
-            if !(json && json_ok("cmd-new", serde_json::json!({ "name": name, "path": shown }))) {
+            if !(json
+                && json_ok(
+                    "cmd-new",
+                    serde_json::json!({ "name": name, "path": shown }),
+                ))
+            {
                 println!("{shown}");
                 println!("Edit it, then run `workspan cmd {name}`.");
             }
             0
         }
         Err(e) => {
-            eprintln!("workspan cmd: {}: {e}", dir.join(format!("{name}.sh")).display());
+            eprintln!(
+                "workspan cmd: {}: {e}",
+                dir.join(format!("{name}.sh")).display()
+            );
             1
         }
     }
@@ -115,7 +135,10 @@ pub(crate) fn emit_pick(cfg: &Config) -> i32 {
     let Some(row) = fzf_with_preview(&pick_rows(&all)) else {
         return 0;
     };
-    let Some(cmd) = all.iter().find(|c| row.split('\t').next().map(str::trim) == Some(c.name.as_str())) else {
+    let Some(cmd) = all
+        .iter()
+        .find(|c| row.split('\t').next().map(str::trim) == Some(c.name.as_str()))
+    else {
         return 0;
     };
     let usage = cmd.usage.as_deref().unwrap_or(&cmd.name);

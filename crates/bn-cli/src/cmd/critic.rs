@@ -12,7 +12,8 @@
 
 use crate::*;
 use bn_core::pipeline::critic::{
-    critic_packet_with_evidence, critique_title, next_after_verdict, parse_iteration, CriticNext, Verdict,
+    critic_packet_with_evidence, critique_title, next_after_verdict, parse_iteration, CriticNext,
+    Verdict,
 };
 
 /// The attention-item key for a branch's critique findings — one live record per lane, refreshed
@@ -44,6 +45,7 @@ pub(crate) fn run_critic_dispatch(
     base: &str,
     agent: Option<&str>,
     no_tmux: bool,
+    allow_unverified_model: bool,
     json: bool,
 ) {
     // Resolve the target repo + bare (an explicit --repo from anywhere, else the cwd's repo).
@@ -61,7 +63,12 @@ pub(crate) fn run_critic_dispatch(
                 "workspan critic: not in a repo — pass --repo <name>",
             ),
         },
-        Err(e) => fail_json(json, "critic", "unknown-repo", &format!("workspan critic: {e}")),
+        Err(e) => fail_json(
+            json,
+            "critic",
+            "unknown-repo",
+            &format!("workspan critic: {e}"),
+        ),
     };
     if !bare.is_dir() {
         fail_json(
@@ -71,61 +78,33 @@ pub(crate) fn run_critic_dispatch(
             &format!("workspan critic: no bare repo at {}", bare.display()),
         );
     }
-    // Harness precedence mirrors `workspan dispatch`: an explicit `--agent` pin wins; else the Critique
-    // stage's configured harness (`[pipeline.stages.critique].harness`); else copilot — then the
-    // machine capability gate degrades an unavailable harness to copilot (surfaced, never silent).
-    let model = cfg.pipeline_model(&repo, bn_core::pipeline::stage::Stage::Critique);
-    let agent_kind = {
-        let pinned = agent
-            .map(str::trim)
-            .filter(|a| !a.eq_ignore_ascii_case("auto"))
-            .map(|a| {
-                normalize_agent(a).unwrap_or_else(|| {
-                    fail_json(
-                        json,
-                        "critic",
-                        "bad-agent",
-                        "workspan critic: unknown --agent (use: copilot | claude)",
-                    )
-                })
-            });
-        let stage_harness = model
-            .harness
-            .as_deref()
-            .map(str::trim)
-            .filter(|h| !h.is_empty())
-            .map(|h| {
-                normalize_agent(h).unwrap_or_else(|| {
-                    fail_json(
-                        json,
-                        "critic",
-                        "bad-stage-harness",
-                        &format!(
-                            "workspan critic: unknown harness '{h}' in [pipeline.stages.critique] (use: copilot | claude)"
-                        ),
-                    )
-                })
-            });
-        let resolved = crate::cmd::dispatch::effective_launch_harness(cfg, pinned, stage_harness);
-        if let Some((from, reason)) = &resolved.fallback_from {
-            if !json {
-                eprintln!(
-                    "workspan critic: {from} unavailable ({reason}); falling back to {}",
-                    resolved.harness
-                );
-            }
-        }
-        resolved.harness
-    };
-
     // The execution lane under test — its note holds the done-when criteria (never the plan).
     let exec_sanitized = branch.replace('/', "-");
     let exec_ctx = Resolved {
         repo: repo.clone(),
         branch: exec_sanitized.clone(),
     };
-    let done_when: Vec<String> = bn_core::pipeline::gate::governing_task(cfg, &exec_ctx.repo, &exec_ctx.branch)
-        .and_then(|task| bn_core::task_doc::read(cfg, &task))
+    let task = bn_core::pipeline::gate::governing_task(cfg, &exec_ctx.repo, &exec_ctx.branch);
+    let selection = (!no_tmux).then(|| {
+        let profile = crate::cmd::launch_flags::target_profile(
+            cfg,
+            &repo,
+            bn_core::pipeline::stage::Stage::Critique,
+            task.as_ref(),
+        );
+        crate::cmd::launch_flags::preflight(
+            cfg,
+            profile,
+            agent
+                .map(str::trim)
+                .filter(|a| !a.eq_ignore_ascii_case("auto")),
+            allow_unverified_model,
+        )
+        .unwrap_or_else(|error| fail_json(json, "critic", "model-preflight", &error))
+    });
+    let done_when: Vec<String> = task
+        .as_ref()
+        .and_then(|task| bn_core::task_doc::read(cfg, task))
         .map(|doc| doc.done_when().into_iter().map(|(_, text)| text).collect())
         .unwrap_or_default();
 
@@ -163,8 +142,7 @@ pub(crate) fn run_critic_dispatch(
     let workflow = bn_core::skills::render_required(cfg, &wt_path, "critique-fresh", None)
         .unwrap_or_else(|error| fail(&format!("workspan critic: {error}")));
     let evidence = evidence_lines(cfg, &exec_ctx);
-    let packet =
-        critic_packet_with_evidence(&diff, &done_when, pr, &evidence);
+    let packet = critic_packet_with_evidence(&diff, &done_when, pr, &evidence);
     let verdict_commands = format!(
         "PASS: `workspan critic verdict --repo {repo} --branch {branch} --pass`\n\
          FAIL: `workspan critic verdict --repo {repo} --branch {branch} --fail --findings-file <path>`\n\
@@ -172,10 +150,7 @@ pub(crate) fn run_critic_dispatch(
          `workspan proof judge <p> accept|reject --reason \"…\" --repo {repo} --branch {branch}`"
     );
     let mut envelope_args = serde_json::Map::new();
-    envelope_args.insert(
-        "workflow_body".into(),
-        serde_json::Value::String(workflow),
-    );
+    envelope_args.insert("workflow_body".into(), serde_json::Value::String(workflow));
     envelope_args.insert("packet".into(), serde_json::Value::String(packet));
     envelope_args.insert(
         "verdict_commands".into(),
@@ -189,14 +164,23 @@ pub(crate) fn run_critic_dispatch(
     )
     .unwrap_or_else(|error| fail(&format!("workspan critic: {error}")));
     let mut agent_launched = false;
-    if !no_tmux {
+    if let Some(selected) = selection.as_ref() {
+        let agent_kind = selected.harness;
         let _ = apply_folder_trust(&wt_path.to_string_lossy(), agent_kind);
         let sid = gen_uuid();
-        crate::cmd::agent::record_launched_session(cfg, crate::cmd::agent::LaunchedSession {
-            ctx: &critic_ctx, harness: agent_kind, session_id: &sid,
-            worktree: &wt_path.to_string_lossy(), host: None,
-            work_class: bn_core::cost::WorkClass::Research, task_name: None, controller_id: None,
-        });
+        crate::cmd::agent::record_launched_session(
+            cfg,
+            crate::cmd::agent::LaunchedSession {
+                ctx: &critic_ctx,
+                harness: agent_kind,
+                session_id: &sid,
+                worktree: &wt_path.to_string_lossy(),
+                host: None,
+                work_class: bn_core::cost::WorkClass::Research,
+                task_name: None,
+                controller_id: None,
+            },
+        );
         let mut cmd = match wt::prompt_to_file("critic-seed", &repo, &critic_sanitized, &seed) {
             Some(f) => format!(
                 "{} {agent_kind} --yolo --fresh --session {sid} --seed-file {}",
@@ -216,8 +200,10 @@ pub(crate) fn run_critic_dispatch(
         } else {
             Vec::new()
         };
-        // `model` (Critique stage) was resolved up front alongside the harness — reuse it.
-        cmd.push_str(&crate::cmd::launch_flags::agent_model_suffix(agent_kind, &model, &suppressed));
+        cmd.push_str(&crate::cmd::launch_flags::agent_model_suffix(
+            selected,
+            &suppressed,
+        ));
         agent_launched = wt::open_worktree_window_cmd(
             &repo,
             &critic_sanitized,
@@ -238,6 +224,7 @@ pub(crate) fn run_critic_dispatch(
                 "pr": pr,
                 "done_when": done_when.len(),
                 "agent_launched": agent_launched,
+                "model_preflight": selection,
             }),
         );
         println!("{}", env.to_json());
@@ -264,12 +251,26 @@ fn verify_green_at(proofs: &[bn_core::proof::Proof], sha: Option<&str>) -> Resul
         .filter(|p| p.kind == bn_core::proof::Kind::Verify && p.sha.as_deref() == Some(sha))
         .collect();
     if runs.is_empty() {
-        return Err(format!("no `workspan verify` run recorded at {}", &sha[..sha.len().min(10)]));
+        return Err(format!(
+            "no `workspan verify` run recorded at {}",
+            &sha[..sha.len().min(10)]
+        ));
     }
-    if runs.iter().any(|p| p.exit == Some(0) && !p.dirty) {
+    if runs.iter().any(|p| {
+        p.exit == Some(0)
+            && !p.dirty
+            && !p.failed()
+            && p.verification
+                .as_ref()
+                .and_then(|run| run.workspace.as_ref())
+                .is_none_or(|binding| binding.stable().is_some())
+    }) {
         Ok(())
     } else {
-        Err(format!("`workspan verify` at {} did not pass on a clean tree", &sha[..sha.len().min(10)]))
+        Err(format!(
+            "`workspan verify` at {} did not pass on a clean tree",
+            &sha[..sha.len().min(10)]
+        ))
     }
 }
 
@@ -334,7 +335,12 @@ pub(crate) fn run_critic_verdict(
             .flat_map(|c| bn_core::proof::list(cfg, c).proofs)
             .collect();
         if let Err(why) = verify_green_at(&proofs, sha.as_deref()) {
-            fail_json(json, "critic", "verify-not-green", &format!("refusing --pass: {why}"));
+            fail_json(
+                json,
+                "critic",
+                "verify-not-green",
+                &format!("refusing --pass: {why}"),
+            );
         }
     }
 
@@ -346,9 +352,13 @@ pub(crate) fn run_critic_verdict(
 
     match next {
         CriticNext::Shippable => {
-            bn_core::task_doc::append_context(cfg, &exec_ctx, "Validation",
-                "critique: PASS — fresh-context critic verified every done-when criterion")
-                .unwrap_or_else(|error| fail(&format!("cannot record critic verdict: {error}")));
+            bn_core::task_doc::append_context(
+                cfg,
+                &exec_ctx,
+                "Validation",
+                "critique: PASS — fresh-context critic verified every done-when criterion",
+            )
+            .unwrap_or_else(|error| fail(&format!("cannot record critic verdict: {error}")));
             // Close any open critique item — the loop is resolved.
             if let Some(item) = bn_core::attention::open_items(&today())
                 .into_iter()
@@ -384,9 +394,13 @@ pub(crate) fn run_critic_verdict(
                 &today(),
             );
             // Durable copy in the execution note so the re-dispatched implementer sees it on `--cat`.
-            bn_core::task_doc::append_context(cfg, &exec_ctx, "Open questions",
-                &format!("critic FAIL (iteration {iteration}/{max_iterations}): {detail}"))
-                .unwrap_or_else(|error| fail(&format!("cannot record critic findings: {error}")));
+            bn_core::task_doc::append_context(
+                cfg,
+                &exec_ctx,
+                "Open questions",
+                &format!("critic FAIL (iteration {iteration}/{max_iterations}): {detail}"),
+            )
+            .unwrap_or_else(|error| fail(&format!("cannot record critic findings: {error}")));
             // Re-enter execution: re-dispatch the implementer lane FRESH (#383 path), seeded with
             // the findings so it fixes them rather than resuming an empty prompt.
             let raw = format!(
@@ -428,6 +442,7 @@ pub(crate) fn run_critic_verdict(
                 None,
                 // No pre-composed seed: this lane renders the `execute` skill above.
                 None,
+                false,
                 json,
             );
             emit_verdict(
@@ -536,7 +551,11 @@ fn evidence_lines(cfg: &Config, ctx: &Resolved) -> Vec<String> {
             "{} ({}{exit}) for {} by {}: {}{file}",
             p.id,
             p.kind,
-            if p.for_.is_empty() { "-".to_string() } else { p.for_.join(",") },
+            if p.for_.is_empty() {
+                "-".to_string()
+            } else {
+                p.for_.join(",")
+            },
             p.author,
             p.title
         ));
@@ -566,5 +585,23 @@ mod verify_gate_tests {
         let mut other = run("abc", 0, false);
         other.kind = Kind::Test;
         assert!(verify_green_at(&[other], Some("abc")).is_err());
+        let mut incomplete = run("abc", 0, false);
+        incomplete.verification = Some(bn_core::proof::VerificationOutcome {
+            version: 1,
+            identity: bn_core::proof::VerificationIdentity::new().unwrap(),
+            terminal: bn_core::proof::TerminalOutcome::Passed,
+            exit_code: Some(0),
+            cleanup_complete: true,
+            workspace: Some(bn_core::proof::fingerprint::WorkspaceBinding {
+                before: bn_core::proof::fingerprint::WorkspaceObservation::Incomplete {
+                    reason: "time_limit".into(),
+                },
+                after: bn_core::proof::fingerprint::WorkspaceObservation::Incomplete {
+                    reason: "time_limit".into(),
+                },
+            }),
+            ..bn_core::proof::VerificationOutcome::default()
+        });
+        assert!(verify_green_at(&[incomplete], Some("abc")).is_err());
     }
 }

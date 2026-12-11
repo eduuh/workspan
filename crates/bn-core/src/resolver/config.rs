@@ -89,6 +89,7 @@ impl Default for LogConfig {
 pub struct RepoConfig {
     /// The repo's native verify command line, run verbatim via `sh -c`. Blank/absent ⇒ no override.
     pub verify: Option<String>,
+    pub proof_inputs: Option<Vec<String>>,
     /// Per-stage model overrides for this repo. Missing fields inherit the global pipeline policy.
     pub pipeline: Option<PipelineConfig>,
     /// Node capabilities every execution target must advertise before this repo may be placed.
@@ -395,12 +396,33 @@ impl Config {
         Config::resolve(ConfigFile::load().as_ref())
     }
 
+    pub fn load_passive() -> std::io::Result<Config> {
+        let super::dirs::PassiveLocations {
+            roots,
+            hostname,
+            paths,
+        } = super::dirs::passive_locations()?;
+        let file = ConfigFile::load_passive(paths)?;
+        if let Some(file) = &file {
+            crate::task_store::TaskProviderKind::parse(file.tasks_provider().as_deref())
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+        }
+        Ok(Self::resolve_at(file.as_ref(), roots, hostname))
+    }
+
     pub(super) fn resolve(file: Option<&ConfigFile>) -> Config {
+        Self::resolve_at(file, notes_roots(), machine_name())
+    }
+
+    fn resolve_at(
+        file: Option<&ConfigFile>,
+        (personal_root, work_root): (PathBuf, PathBuf),
+        hostname: String,
+    ) -> Config {
         let home = home();
 
         // The notes roots come from the path anchors and defaults alone: the config lives inside
         // one of them, so it cannot also be what chooses it.
-        let (personal_root, work_root) = notes_roots();
         // A machine that has the work notes tree and no personal one is a work machine — there is
         // nothing personal on it to surface.
         let work_only = !personal_root.is_dir() && work_root.is_dir();
@@ -424,7 +446,6 @@ impl Config {
 
         // The pinned identity rather than the live hostname, which on macOS is not stable across
         // networks; `$BN_HOSTNAME` for sandboxes.
-        let hostname = machine_name();
         let machine_profile = file
             .and_then(|f| f.machine_profile())
             .map(Self::normalize_machine_profile);

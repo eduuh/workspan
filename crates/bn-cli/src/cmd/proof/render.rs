@@ -9,19 +9,31 @@ pub(super) fn print_readiness(r: &Readiness, head: Option<&str>, stray: &[String
     for i in &r.items {
         let (mark, what) = match &i.state {
             ItemState::Accepted { proof, judge } => ("✓", format!("accepted — {proof} by {judge}")),
-            ItemState::Stale { proof, sha } => (
+            ItemState::Stale { proof, sha, reason } => (
                 "~",
-                format!("stale — {proof} was at {}, head moved", short(sha)),
+                format!(
+                    "stale — {proof} was at {}, {}",
+                    short(sha),
+                    reason.as_deref().unwrap_or("head moved")
+                ),
             ),
-            ItemState::Attached { proofs } => ("…", format!("awaiting a verdict — {}", proofs.join(", "))),
+            ItemState::Attached { proofs } => {
+                ("…", format!("awaiting a verdict — {}", proofs.join(", ")))
+            }
             ItemState::Rejected { proof, judge } => ("✗", format!("rejected — {proof} by {judge}")),
             ItemState::Unproven => ("·", "no proof".to_string()),
         };
-        let tick = if i.hand_ticked { "  [ticked by hand]" } else { "" };
+        let tick = if i.hand_ticked {
+            "  [ticked by hand]"
+        } else {
+            ""
+        };
         println!("{mark} {:<4} {}  — {what}{tick}", i.id, i.text);
     }
     if !r.items.is_empty() {
-        let at = head.map(|h| format!(" at {}", short(h))).unwrap_or_default();
+        let at = head
+            .map(|h| format!(" at {}", short(h)))
+            .unwrap_or_default();
         if r.ready {
             println!("\nReady{at}: every criterion has accepted evidence. That says what was accepted, not that the work is good.");
         } else {
@@ -29,7 +41,10 @@ pub(super) fn print_readiness(r: &Readiness, head: Option<&str>, stray: &[String
         }
     }
     if !stray.is_empty() {
-        println!("Unregistered in proof/ (never counted): {}", stray.join(", "));
+        println!(
+            "Unregistered in proof/ (never counted): {}",
+            stray.join(", ")
+        );
     }
     if bad > 0 {
         println!("{bad} unreadable line(s) in proof/verdicts.jsonl were skipped.");
@@ -52,23 +67,44 @@ pub(super) fn print_list(listing: &Listing, verdicts: &[Verdict]) {
             "{:<4} {:<10} {:<24} {}{exit}  [{last}]  {}",
             p.id,
             p.kind,
-            if p.for_.is_empty() { "-".to_string() } else { p.for_.join(",") },
+            if p.for_.is_empty() {
+                "-".to_string()
+            } else {
+                p.for_.join(",")
+            },
             p.sha.as_deref().map(short).unwrap_or("-"),
             p.title
         );
     }
     if !listing.unregistered.is_empty() {
-        println!("Unregistered (never counted): {}", listing.unregistered.join(", "));
+        println!(
+            "Unregistered (never counted): {}",
+            listing.unregistered.join(", ")
+        );
     }
 }
 
 pub(super) fn print_proof(p: &Proof, verdicts: &[Verdict]) {
     println!("{} — {} · {}", p.id, p.kind, p.title);
-    println!("  for:     {}", if p.for_.is_empty() { "-".into() } else { p.for_.join(", ") });
+    println!(
+        "  for:     {}",
+        if p.for_.is_empty() {
+            "-".into()
+        } else {
+            p.for_.join(", ")
+        }
+    );
     println!("  by:      {} via {}", p.author, p.source);
-    println!("  at:      {}{}", p.sha.as_deref().map(short).unwrap_or("-"), if p.dirty { " (dirty)" } else { "" });
+    println!(
+        "  at:      {}{}",
+        p.sha.as_deref().map(short).unwrap_or("-"),
+        if p.dirty { " (dirty)" } else { "" }
+    );
     if let Some(c) = &p.cmd {
-        println!("  cmd:     {c}{}", p.exit.map(|e| format!("  → exit {e}")).unwrap_or_default());
+        println!(
+            "  cmd:     {c}{}",
+            p.exit.map(|e| format!("  → exit {e}")).unwrap_or_default()
+        );
     }
     if let Some(a) = &p.attachment {
         let t = if p.truncated { ", truncated" } else { "" };

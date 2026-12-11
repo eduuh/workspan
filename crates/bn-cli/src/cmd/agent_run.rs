@@ -103,7 +103,10 @@ fn rows(entries: &[Launchable], only: Option<Source>) -> Vec<Row> {
             };
             let desc = e.description.as_deref().unwrap_or("");
             Row {
-                display: format!("{tag}  {} {desc}{args}", ink.head(&format!("{:<30}", e.name))),
+                display: format!(
+                    "{tag}  {} {desc}{args}",
+                    ink.head(&format!("{:<30}", e.name))
+                ),
                 name: e.name.clone(),
             }
         })
@@ -136,11 +139,7 @@ fn pick(
 
     let exe = std::env::current_exe().unwrap_or_else(|_| "workspan".into());
     let workspan = crate::wt::shq(&exe.display().to_string());
-    let header = format!(
-        "{} {} · ↵ run · esc cancel",
-        rows.len(),
-        noun(only)
-    );
+    let header = format!("{} {} · ↵ run · esc cancel", rows.len(), noun(only));
 
     let child = Command::new("fzf")
         .arg("--ansi")
@@ -286,12 +285,7 @@ fn emit_list(
     for e in &entries {
         let kind = e.kind.map(|k| k.label()).unwrap_or("-");
         let desc = e.description.as_deref().unwrap_or("");
-        println!(
-            "{:<30} {:<7} {:<11} {desc}",
-            e.name,
-            e.source.label(),
-            kind
-        );
+        println!("{:<30} {:<7} {:<11} {desc}", e.name, e.source.label(), kind);
     }
 }
 
@@ -331,11 +325,9 @@ fn render_body(
 ) -> Result<String, String> {
     match entry.source {
         Source::Agent => {
-            let catalog = bn_core::agents::discover(cfg, ctx)
-                .map_err(|e| format!("agent catalog: {e}"))?;
-            let def = catalog
-                .require(&entry.name)
-                .map_err(|e| format!("{e}"))?;
+            let catalog =
+                bn_core::agents::discover(cfg, ctx).map_err(|e| format!("agent catalog: {e}"))?;
+            let def = catalog.require(&entry.name).map_err(|e| format!("{e}"))?;
             def.render(args)
                 .map_err(|e| format!("render agent '{}': {e}", entry.name))
         }
@@ -383,14 +375,17 @@ fn warn_missing_skills(cfg: &Config, entry: &Launchable) {
     if entry.skills.is_empty() {
         return;
     }
-    let advertised = bn_core::worker::advertise::advertised_labels(cfg, &std::env::current_dir().unwrap_or_default());
+    let advertised = bn_core::worker::advertise::advertised_labels(
+        cfg,
+        &std::env::current_dir().unwrap_or_default(),
+    );
     let missing: Vec<&str> = entry
         .skills
         .iter()
         .filter(|s| {
-            !advertised
-                .iter()
-                .any(|l| l.eq_ignore_ascii_case(&format!("{}{s}", bn_core::capability::SKILL_PREFIX)))
+            !advertised.iter().any(|l| {
+                l.eq_ignore_ascii_case(&format!("{}{s}", bn_core::capability::SKILL_PREFIX))
+            })
         })
         .map(String::as_str)
         .collect();
@@ -440,20 +435,22 @@ fn named_entry(
     // Internal compatibility workflows remain callable by name, never through picker discovery.
     let skill = bn_core::skills::load_skill(cfg, base, name)
         .map_err(|error| format!("skill catalog: {error}"))?;
-    Ok(skill.filter(|skill| skill.internal).map(|skill| Launchable {
-        name: skill.name,
-        source: Source::Skill,
-        kind: None,
-        description: Some(skill.description),
-        scope: "internal".to_string(),
-        schedule: None,
-        arguments: skill.arguments,
-        skills: Vec::new(),
-        harness: None,
-        requires_repo: None,
-        shadowed: false,
-        path: std::path::PathBuf::new(),
-    }))
+    Ok(skill
+        .filter(|skill| skill.internal)
+        .map(|skill| Launchable {
+            name: skill.name,
+            source: Source::Skill,
+            kind: None,
+            description: Some(skill.description),
+            scope: "internal".to_string(),
+            schedule: None,
+            arguments: skill.arguments,
+            skills: Vec::new(),
+            harness: None,
+            requires_repo: None,
+            shadowed: false,
+            path: std::path::PathBuf::new(),
+        }))
 }
 
 /// `workspan agent run [name] [instruction…]`.
@@ -632,10 +629,7 @@ pub(crate) fn emit_run(
 /// skill envelope wrap an agent body that already carries its own completion protocol, and
 /// passing neither would dispatch the default `ship-solo` skill under the chosen entry's name —
 /// launching something the caller did not ask for, under a name that says it did.
-fn worktree_route<'a>(
-    entry: &'a Launchable,
-    seed: &'a str,
-) -> (Option<&'a str>, Option<&'a str>) {
+fn worktree_route<'a>(entry: &'a Launchable, seed: &'a str) -> (Option<&'a str>, Option<&'a str>) {
     match entry.source {
         Source::Skill => (Some(entry.name.as_str()), None),
         Source::Agent => (None, Some(seed)),
@@ -699,6 +693,7 @@ fn run_in_worktree(
         &[],
         None,
         seed_override,
+        false,
         json,
     );
 }
@@ -763,7 +758,11 @@ mod tests {
         for (label, input, expected) in [
             ("no equals", &["date"][..], Err("KEY=VALUE")),
             ("empty key", &["=today"][..], Err("")),
-            ("key=value", &["date=2026-09-05"][..], Ok(Some("2026-09-05"))),
+            (
+                "key=value",
+                &["date=2026-09-05"][..],
+                Ok(Some("2026-09-05")),
+            ),
             // An empty map and `None` are not the same to `render_checked`: a declared-but-optional
             // argument resolves differently, so the distinction has to survive parsing.
             ("no args", &[][..], Ok(None)),
@@ -787,7 +786,10 @@ mod tests {
         assert!(seed.trim_end().ends_with("check the bump"), "{seed}");
 
         let blank = compose_seed("Body.", &entry("scout", Source::Agent), "   ");
-        assert!(!blank.contains("## Your task"), "blank instruction: {blank}");
+        assert!(
+            !blank.contains("## Your task"),
+            "blank instruction: {blank}"
+        );
         assert_eq!(blank.trim(), "Body.", "blank instruction");
     }
 
@@ -800,7 +802,11 @@ mod tests {
             let mut e = entry("scout", Source::Agent);
             e.skills = skills;
             let seed = compose_seed("Body.", &e, "");
-            assert_eq!(seed.contains("Equipped for this run"), equipped, "{label}: {seed}");
+            assert_eq!(
+                seed.contains("Equipped for this run"),
+                equipped,
+                "{label}: {seed}"
+            );
             assert_eq!(seed.contains("repo-reference"), equipped, "{label}: {seed}");
         }
     }
@@ -809,9 +815,17 @@ mod tests {
     fn a_worktree_skill_goes_through_the_dispatch_skill_envelope() {
         for (label, e, expected) in [
             // A skill must not also override the seed.
-            ("skill", entry("debug", Source::Skill), (Some("debug"), None)),
+            (
+                "skill",
+                entry("debug", Source::Skill),
+                (Some("debug"), None),
+            ),
             // An agent must not be dispatched under a skill name.
-            ("agent", entry("scout", Source::Agent), (None, Some("composed body"))),
+            (
+                "agent",
+                entry("scout", Source::Agent),
+                (None, Some("composed body")),
+            ),
         ] {
             assert_eq!(worktree_route(&e, "composed body"), expected, "{label}");
         }

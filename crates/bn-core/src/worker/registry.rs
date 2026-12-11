@@ -17,9 +17,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
 use std::path::Path;
 
-/// Slots this worker admits concurrently in M1 (epic #707): a single agent at a time. A larger
-/// cap is a later-milestone knob; the admission logic is written against this constant so raising
-/// it is a one-line change.
+/// Default worker-local slot limit; extra slots require explicit machine configuration.
 pub const MAX_SLOTS: usize = 1;
 
 /// Headroom (MB) kept free above an attempt's memory estimate — the overcommit guard band. The
@@ -28,7 +26,7 @@ pub const MEM_RESERVE_MB: u64 = 512;
 
 /// The registry schema version, surfaced in `workspan worker status --json` and stored in `schema_meta`.
 /// Bump it (and add a migration in [`Registry::migrate`]) on any incompatible schema change.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// A stored attempt state. Exactly four, per epic #707 v4 — `LOST` is derived, never stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -159,6 +157,54 @@ pub enum AdmissionOutcome {
     RejectedCapacity { reason: String },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReservationPhase {
+    Legacy,
+    Pending,
+    Active,
+    Stopping,
+    Released,
+}
+
+impl ReservationPhase {
+    fn parse(value: &str) -> rusqlite::Result<Self> {
+        match value {
+            "legacy" => Ok(Self::Legacy),
+            "pending" => Ok(Self::Pending),
+            "active" => Ok(Self::Active),
+            "stopping" => Ok(Self::Stopping),
+            "released" => Ok(Self::Released),
+            _ => Err(rusqlite::Error::InvalidQuery),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Reservation {
+    pub attempt_id: String,
+    pub generation: String,
+    pub memory_estimate_mb: Option<u64>,
+    pub phase: ReservationPhase,
+    pub owner_pid: Option<i64>,
+    pub process_group_id: Option<i64>,
+    pub tmux_session: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Liveness {
+    Alive,
+    Stopped,
+    Unknown,
+}
+
+pub struct Completion<'a> {
+    pub success: bool,
+    pub exit_code: Option<i64>,
+    pub result: Option<&'a str>,
+    pub cleanup_complete: bool,
+}
+
 /// Registry errors, kept dependency-free (no `thiserror`).
 #[derive(Debug)]
 pub enum RegistryError {
@@ -166,6 +212,8 @@ pub enum RegistryError {
     Sqlite(rusqlite::Error),
     /// The referenced `attempt_id` (or request) does not exist.
     NotFound(String),
+    ReservationRequired(String),
+    SchemaVersion(u32),
     /// A state transition that the machine forbids (e.g. finishing a `QUEUED` attempt).
     IllegalTransition {
         attempt_id: String,
@@ -179,6 +227,15 @@ impl std::fmt::Display for RegistryError {
         match self {
             RegistryError::Sqlite(e) => write!(f, "registry sqlite error: {e}"),
             RegistryError::NotFound(id) => write!(f, "attempt not found: {id}"),
+            RegistryError::ReservationRequired(id) => {
+                write!(
+                    f,
+                    "attempt {id} requires generation-addressed cleanup acknowledgment"
+                )
+            }
+            RegistryError::SchemaVersion(version) => {
+                write!(f, "unsupported worker registry schema version: {version}")
+            }
             RegistryError::IllegalTransition {
                 attempt_id,
                 from,
@@ -243,7 +300,10 @@ impl Registry {
     /// Create tables if absent and stamp the schema version. Future incompatible changes read the
     /// stored version here and migrate forward.
     fn migrate(&mut self) -> Result<()> {
-        self.conn.execute_batch(
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS schema_meta (
                  key   TEXT PRIMARY KEY,
                  value TEXT NOT NULL
@@ -264,10 +324,37 @@ impl Registry {
              CREATE INDEX IF NOT EXISTS idx_attempts_request ON attempts(request_id);
              CREATE INDEX IF NOT EXISTS idx_attempts_state ON attempts(state);",
         )?;
-        self.conn.execute(
-            "INSERT OR IGNORE INTO schema_meta(key, value) VALUES ('version', ?1)",
+        let version: Option<String> = tx
+            .query_row(
+                "SELECT value FROM schema_meta WHERE key = 'version'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let version = version
+            .map(|v| v.parse::<u32>().unwrap_or(u32::MAX))
+            .unwrap_or(1);
+        if !(1..=SCHEMA_VERSION).contains(&version) {
+            return Err(RegistryError::SchemaVersion(version));
+        }
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS reservations (
+                 attempt_id TEXT PRIMARY KEY REFERENCES attempts(attempt_id),
+                 generation TEXT NOT NULL,
+                 memory_estimate_mb TEXT,
+                 phase TEXT NOT NULL CHECK(phase IN ('legacy','pending','active','stopping','released')),
+                 owner_pid INTEGER,
+                 process_group_id INTEGER
+             );
+             INSERT OR IGNORE INTO reservations(attempt_id, generation, phase)
+                 SELECT attempt_id, '', 'legacy' FROM attempts WHERE state = 'RUNNING';",
+        )?;
+        tx.execute(
+            "INSERT INTO schema_meta(key, value) VALUES ('version', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             [SCHEMA_VERSION.to_string()],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -316,9 +403,16 @@ impl Registry {
         } else {
             AttemptState::Failed
         };
-        // Atomic guard (see `mark_running`): only a still-`RUNNING` row transitions to a terminal
-        // state, in one statement, so a lost ack can't race a reconcile into a double finish.
-        let changed = self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        let managed: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM reservations WHERE attempt_id = ?1 AND generation != '')",
+            [attempt_id],
+            |r| r.get(0),
+        )?;
+        if managed {
+            return Err(RegistryError::ReservationRequired(attempt_id.to_owned()));
+        }
+        let changed = tx.execute(
             "UPDATE attempts
              SET state = ?2, exit_code = ?3, result = ?4, updated_ts = ?5
              WHERE attempt_id = ?1 AND state = 'RUNNING'",
@@ -332,7 +426,104 @@ impl Registry {
                 to,
             });
         }
+        tx.execute(
+            "UPDATE reservations SET phase = 'released' WHERE attempt_id = ?1",
+            [attempt_id],
+        )?;
+        tx.commit()?;
         Ok(())
+    }
+
+    pub fn reservation(&self, attempt_id: &str) -> Result<Option<Reservation>> {
+        self.conn
+            .query_row(
+                &format!("{SELECT_RESERVATION} WHERE attempt_id = ?1"),
+                [attempt_id],
+                row_to_reservation,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    /// Commits ownership before creation. Once claimed, even an owner crash without a recorded
+    /// process group is uncertainty, not permission to release and launch something else.
+    pub fn claim_launch(&self, attempt_id: &str, generation: &str) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE reservations SET phase = 'active', owner_pid = ?3
+             WHERE attempt_id = ?1 AND generation = ?2 AND phase = 'pending'",
+            rusqlite::params![attempt_id, generation, std::process::id()],
+        )? == 1)
+    }
+
+    pub fn monitor_started(&self, attempt_id: &str, generation: &str) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE reservations SET owner_pid = ?3
+             WHERE attempt_id = ?1 AND generation = ?2 AND phase = 'pending'",
+            rusqlite::params![attempt_id, generation, std::process::id()],
+        )? == 1)
+    }
+
+    pub fn record_process_group(
+        &self,
+        attempt_id: &str,
+        generation: &str,
+        process_group_id: u32,
+    ) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE reservations SET process_group_id = ?3
+             WHERE attempt_id = ?1 AND generation = ?2 AND phase IN ('active', 'stopping')
+                   AND process_group_id IS NULL",
+            rusqlite::params![attempt_id, generation, process_group_id],
+        )? == 1)
+    }
+
+    pub fn request_stop(&mut self, attempt_id: &str, generation: &str) -> Result<bool> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let pending: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM reservations
+             WHERE attempt_id = ?1 AND generation = ?2 AND phase = 'pending')",
+            rusqlite::params![attempt_id, generation],
+            |r| r.get(0),
+        )?;
+        let changed = if pending {
+            release(
+                &tx,
+                attempt_id,
+                generation,
+                &Completion {
+                    success: false,
+                    exit_code: None,
+                    result: Some("cancelled before launch"),
+                    cleanup_complete: true,
+                },
+            )?
+        } else {
+            tx.execute(
+                "UPDATE reservations SET phase = 'stopping'
+                 WHERE attempt_id = ?1 AND generation = ?2 AND phase = 'active'",
+                rusqlite::params![attempt_id, generation],
+            )? == 1
+        };
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    /// `cleanup_complete` is the owner's acknowledgment after exit/no-spawn proof and evidence
+    /// finalization, never just a timeout or cancel request.
+    pub fn complete(
+        &mut self,
+        attempt_id: &str,
+        generation: &str,
+        completion: &Completion<'_>,
+    ) -> Result<bool> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = release(&tx, attempt_id, generation, completion)?;
+        tx.commit()?;
+        Ok(changed)
     }
 
     /// Fetch one attempt by id.
@@ -367,88 +558,60 @@ impl Registry {
             .map_err(Into::into)
     }
 
-    /// Worker-authoritative atomic admission (#720). Runs the entire check-then-persist sequence
-    /// inside a `BEGIN IMMEDIATE` transaction so a concurrent `admit` cannot double-admit: the
-    /// second txn blocks on the write lock and, on wake, sees the first's committed reservation.
-    ///
-    /// Sequence (matching the M1 decision table):
-    /// 1. **Idempotency** — if this `attempt_id` already exists (live or terminal),
-    ///    [`AdmissionOutcome::AlreadyExists`]; a lost ack never spawns a second worktree/PR.
-    /// 2. **Self-heal** — every `RUNNING` row is liveness-probed via `is_alive`; a dead one is
-    ///    cleared to `FAILED` (freeing its slot) before the capacity decision.
-    /// 3. **Memory gate** — `read_mem_available_mb` is called *inside* the txn (a fresh
-    ///    `/proc/meminfo` read); reject if `MemAvailable < estimate + MEM_RESERVE_MB`. `None`
-    ///    (unmeasurable) fails open, matching workspan's other guards.
-    /// 4. **Slot cap** — reject if the live `RUNNING` count is already at [`MAX_SLOTS`].
-    /// 5. **Record-before-ack** — insert the reservation as `RUNNING` (with its tmux session) and
-    ///    commit; the caller then creates the worktree/tmux and spawns the agent.
-    ///
-    /// `is_alive(session, pid)` is the caller's liveness probe (e.g. `tmux -L orch has-session` /
-    /// `kill -0`). `read_mem_available_mb()` returns `MemAvailable` in MB (or `None`). Both are
-    /// injected so the policy is unit-testable without a Linux host or tmux.
     pub fn admit(
         &mut self,
         req: &AdmissionRequest,
         read_mem_available_mb: &dyn Fn() -> Option<u64>,
         is_alive: &dyn Fn(Option<&str>, Option<i64>) -> bool,
     ) -> Result<AdmissionOutcome> {
+        self.admit_with_slots(req, MAX_SLOTS, read_mem_available_mb, is_alive)
+    }
+
+    /// The memory sample and every held reservation are checked under the same writer lock.
+    /// Only legacy rows use the old session probe; pending/active generations need fenced recovery.
+    pub fn admit_with_slots(
+        &mut self,
+        req: &AdmissionRequest,
+        slots: usize,
+        read_mem_available_mb: &dyn Fn() -> Option<u64>,
+        is_alive: &dyn Fn(Option<&str>, Option<i64>) -> bool,
+    ) -> Result<AdmissionOutcome> {
+        self.admit_with_recovery(req, slots, read_mem_available_mb, is_alive, &|_| {
+            Liveness::Unknown
+        })
+    }
+
+    pub fn admit_with_recovery(
+        &mut self,
+        req: &AdmissionRequest,
+        slots: usize,
+        read_mem_available_mb: &dyn Fn() -> Option<u64>,
+        is_alive: &dyn Fn(Option<&str>, Option<i64>) -> bool,
+        probe: &dyn Fn(&Reservation) -> Liveness,
+    ) -> Result<AdmissionOutcome> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-        // (1) Idempotency on attempt_id: any existing record (live or terminal) short-circuits.
-        let existing: Option<String> = tx
-            .query_row(
-                "SELECT state FROM attempts WHERE attempt_id = ?1",
-                [&req.attempt_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if existing.is_some() {
+        let existing: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM attempts WHERE attempt_id = ?1)",
+            [&req.attempt_id],
+            |r| r.get(0),
+        )?;
+        if existing {
             tx.commit()?;
             return Ok(AdmissionOutcome::AlreadyExists);
         }
 
-        // (2) Self-heal: clear dead RUNNING rows so their slot is reclaimable.
-        let running = {
-            let mut stmt = tx.prepare(&format!("{SELECT_ATTEMPT} WHERE state = 'RUNNING'"))?;
-            let rows = stmt.query_map([], row_to_attempt)?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        let mut live_slots = 0usize;
-        for a in &running {
-            if is_alive(a.tmux_session.as_deref(), a.pid) {
-                live_slots += 1;
-            } else {
-                tx.execute(
-                    "UPDATE attempts
-                     SET state = 'FAILED', result = 'self-heal: session dead', updated_ts = ?2
-                     WHERE attempt_id = ?1",
-                    rusqlite::params![a.attempt_id, now_iso()],
-                )?;
-            }
-        }
-
-        // (3) Memory gate — re-read MemAvailable inside the txn (hard overcommit protection).
-        let need = req.memory_estimate_mb + MEM_RESERVE_MB;
-        if let Some(avail) = read_mem_available_mb() {
-            if avail < need {
-                tx.commit()?;
-                return Ok(AdmissionOutcome::RejectedCapacity {
-                    reason: format!("insufficient memory: {avail}MB available < {need}MB required"),
-                });
-            }
-        }
-
-        // (4) Slot cap.
-        if live_slots >= MAX_SLOTS {
+        reconcile_legacy(&tx, is_alive)?;
+        Self::reconcile_held(&tx, probe)?;
+        let held = held_reservations(&tx)?;
+        let available = read_mem_available_mb();
+        if let Some(reason) = rejection_reason(req, slots, &held, available) {
             tx.commit()?;
-            return Ok(AdmissionOutcome::RejectedCapacity {
-                reason: format!("no free slot: {live_slots}/{MAX_SLOTS} in use"),
-            });
+            return Ok(AdmissionOutcome::RejectedCapacity { reason });
         }
 
-        // (5) Record-before-ack: persist the RUNNING reservation, then commit.
         let now = now_iso();
         tx.execute(
             "INSERT INTO attempts
@@ -463,13 +626,19 @@ impl Registry {
                 now,
             ],
         )?;
+        tx.execute(
+            "INSERT INTO reservations(attempt_id, generation, memory_estimate_mb, phase, owner_pid)
+             VALUES (?1, lower(hex(randomblob(16))), ?2, 'pending', ?3)",
+            rusqlite::params![
+                req.attempt_id,
+                req.memory_estimate_mb.to_string(),
+                std::process::id(),
+            ],
+        )?;
         tx.commit()?;
         Ok(AdmissionOutcome::Accepted)
     }
 
-    /// Sweep every `RUNNING` attempt and clear the dead ones (a manual counterpart to the
-    /// self-heal step of [`admit`]). Returns the `attempt_id`s that were marked `FAILED`. Called by
-    /// `workspan worker reconcile` after a reboot to release orphaned reservations.
     pub fn reconcile(
         &mut self,
         is_alive: &dyn Fn(Option<&str>, Option<i64>) -> bool,
@@ -477,24 +646,47 @@ impl Registry {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let running = {
-            let mut stmt = tx.prepare(&format!("{SELECT_ATTEMPT} WHERE state = 'RUNNING'"))?;
-            let rows = stmt.query_map([], row_to_attempt)?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
+        let cleared = reconcile_legacy(&tx, is_alive)?;
+        tx.commit()?;
+        Ok(cleared)
+    }
+
+    /// `Stopped` must prove the pending owner cannot launch, or the active owner and owned
+    /// payload group are both gone. Uncertainty keeps the full reservation.
+    pub fn reconcile_reservations(
+        &mut self,
+        probe: &dyn Fn(&Reservation) -> Liveness,
+    ) -> Result<Vec<String>> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let cleared = Self::reconcile_held(&tx, probe)?;
+        tx.commit()?;
+        Ok(cleared)
+    }
+
+    fn reconcile_held(
+        conn: &Connection,
+        probe: &dyn Fn(&Reservation) -> Liveness,
+    ) -> Result<Vec<String>> {
         let mut cleared = Vec::new();
-        for a in &running {
-            if !is_alive(a.tmux_session.as_deref(), a.pid) {
-                tx.execute(
-                    "UPDATE attempts
-                     SET state = 'FAILED', result = 'reconcile: session dead', updated_ts = ?2
-                     WHERE attempt_id = ?1",
-                    rusqlite::params![a.attempt_id, now_iso()],
-                )?;
-                cleared.push(a.attempt_id.clone());
+        for reservation in held_reservations(conn)? {
+            if probe(&reservation) == Liveness::Stopped
+                && release(
+                    conn,
+                    &reservation.attempt_id,
+                    &reservation.generation,
+                    &Completion {
+                        success: false,
+                        exit_code: None,
+                        result: Some("reconcile: owner and payload stopped"),
+                        cleanup_complete: true,
+                    },
+                )?
+            {
+                cleared.push(reservation.attempt_id);
             }
         }
-        tx.commit()?;
         Ok(cleared)
     }
 
@@ -512,6 +704,154 @@ impl Registry {
             None => Err(RegistryError::NotFound(attempt_id.to_string())),
         }
     }
+}
+
+fn rejection_reason(
+    req: &AdmissionRequest,
+    slots: usize,
+    held: &[Reservation],
+    available: Option<u64>,
+) -> Option<String> {
+    if slots == 0 || held.len() >= slots {
+        return Some(format!("no free slot: {}/{slots} in use", held.len()));
+    }
+    if slots > 1
+        && (available.is_none()
+            || req.memory_estimate_mb == 0
+            || held
+                .iter()
+                .any(|r| r.memory_estimate_mb.is_none_or(|mb| mb == 0)))
+    {
+        return Some("multiple worker slots require known memory and positive estimates".into());
+    }
+    let needed = req
+        .memory_estimate_mb
+        .checked_add(MEM_RESERVE_MB)
+        .and_then(|needed| {
+            held.iter().try_fold(needed, |sum, reservation| {
+                sum.checked_add(reservation.memory_estimate_mb.unwrap_or(0))
+            })
+        });
+    let Some(needed) = needed else {
+        return Some("memory reservation total overflow".into());
+    };
+    available
+        .filter(|available| *available < needed)
+        .map(|available| {
+            format!("insufficient memory: {available}MB available < {needed}MB reserved")
+        })
+}
+
+fn held_reservations(conn: &Connection) -> Result<Vec<Reservation>> {
+    let mut statement = conn.prepare(&format!("{SELECT_RESERVATION} WHERE phase != 'released'"))?;
+    let rows = statement.query_map([], row_to_reservation)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
+}
+
+fn release(
+    conn: &Connection,
+    attempt_id: &str,
+    generation: &str,
+    completion: &Completion<'_>,
+) -> Result<bool> {
+    let phase: Option<String> = conn.query_row(
+        "SELECT phase FROM reservations WHERE attempt_id = ?1 AND generation = ?2 AND phase != 'released'",
+        rusqlite::params![attempt_id, generation],
+        |r| r.get(0),
+    ).optional()?;
+    let Some(phase) = phase else {
+        return Ok(false);
+    };
+    let state = if !completion.cleanup_complete {
+        AttemptState::Running
+    } else if completion.success && phase != "stopping" {
+        AttemptState::Succeeded
+    } else {
+        AttemptState::Failed
+    };
+    let changed = conn.execute(
+        "UPDATE attempts SET state = ?2, exit_code = ?3, result = COALESCE(?4, result), updated_ts = ?5
+         WHERE attempt_id = ?1 AND state = 'RUNNING'",
+        rusqlite::params![attempt_id, state.as_str(), completion.exit_code, completion.result, now_iso()],
+    )?;
+    if changed == 0 {
+        return Ok(false);
+    }
+    conn.execute(
+        "UPDATE reservations SET phase = ?3 WHERE attempt_id = ?1 AND generation = ?2",
+        rusqlite::params![
+            attempt_id,
+            generation,
+            if completion.cleanup_complete {
+                "released"
+            } else {
+                "stopping"
+            },
+        ],
+    )?;
+    Ok(completion.cleanup_complete)
+}
+
+fn reconcile_legacy(
+    conn: &Connection,
+    is_alive: &dyn Fn(Option<&str>, Option<i64>) -> bool,
+) -> Result<Vec<String>> {
+    let mut cleared = Vec::new();
+    for reservation in held_reservations(conn)?
+        .into_iter()
+        .filter(|r| r.phase == ReservationPhase::Legacy)
+    {
+        let attempt = conn.query_row(
+            &format!("{SELECT_ATTEMPT} WHERE attempt_id = ?1"),
+            [&reservation.attempt_id],
+            row_to_attempt,
+        )?;
+        if !is_alive(attempt.tmux_session.as_deref(), attempt.pid)
+            && release(
+                conn,
+                &attempt.attempt_id,
+                &reservation.generation,
+                &Completion {
+                    success: false,
+                    exit_code: None,
+                    result: Some("reconcile: legacy session dead"),
+                    cleanup_complete: true,
+                },
+            )?
+        {
+            cleared.push(attempt.attempt_id);
+        }
+    }
+    Ok(cleared)
+}
+
+const SELECT_RESERVATION: &str =
+    "SELECT attempt_id, generation, memory_estimate_mb, phase, owner_pid, process_group_id,
+     (SELECT tmux_session FROM attempts WHERE attempts.attempt_id = reservations.attempt_id)
+     FROM reservations";
+
+fn row_to_reservation(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reservation> {
+    let memory: Option<String> = row.get(2)?;
+    let phase: String = row.get(3)?;
+    Ok(Reservation {
+        attempt_id: row.get(0)?,
+        generation: row.get(1)?,
+        memory_estimate_mb: memory
+            .map(|m| {
+                m.parse::<u64>().map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        2,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })
+            })
+            .transpose()?,
+        phase: ReservationPhase::parse(&phase)?,
+        owner_pid: row.get(4)?,
+        process_group_id: row.get(5)?,
+        tmux_session: row.get(6)?,
+    })
 }
 
 const SELECT_ATTEMPT: &str =
@@ -546,4 +886,307 @@ fn now_iso() -> String {
         }
     }
     chrono::Utc::now().to_rfc3339()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+
+    fn request(id: &str, memory_estimate_mb: u64) -> AdmissionRequest {
+        AdmissionRequest {
+            attempt_id: id.into(),
+            request_id: format!("request-{id}"),
+            task: "test".into(),
+            node: "worker".into(),
+            memory_estimate_mb,
+            tmux_session: format!("agent-{id}"),
+        }
+    }
+
+    #[test]
+    fn pending_attempts_hold_slots_before_their_sessions_exist() {
+        let mut reg = Registry::open_in_memory().unwrap();
+        let first = request("first", 1000);
+        assert_eq!(
+            reg.admit(&first, &|| Some(8000), &|_, _| false).unwrap(),
+            AdmissionOutcome::Accepted
+        );
+        assert!(matches!(
+            reg.admit(&request("second", 1000), &|| Some(8000), &|_, _| false)
+                .unwrap(),
+            AdmissionOutcome::RejectedCapacity { .. }
+        ));
+        assert_eq!(
+            reg.admit_with_slots(&first, 2, &|| Some(8000), &|_, _| false)
+                .unwrap(),
+            AdmissionOutcome::AlreadyExists
+        );
+        assert_eq!(
+            reg.admit_with_slots(&request("second", 1000), 2, &|| Some(8000), &|_, _| false)
+                .unwrap(),
+            AdmissionOutcome::Accepted
+        );
+        assert!(matches!(
+            reg.admit_with_slots(&request("third", 1000), 2, &|| Some(8000), &|_, _| false)
+                .unwrap(),
+            AdmissionOutcome::RejectedCapacity { .. }
+        ));
+        assert_eq!(reg.list().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn admission_charges_held_memory_and_rejects_unknown_multislot_budgets() {
+        let mut reg = Registry::open_in_memory().unwrap();
+        assert_eq!(
+            reg.admit_with_slots(&request("first", 2000), 2, &|| Some(4096), &|_, _| false)
+                .unwrap(),
+            AdmissionOutcome::Accepted
+        );
+        assert!(matches!(
+            reg.admit_with_slots(&request("second", 2000), 2, &|| Some(4096), &|_, _| false)
+                .unwrap(),
+            AdmissionOutcome::RejectedCapacity { .. }
+        ));
+        for (estimate, available, slots) in [
+            (1000, None, 2),
+            (0, Some(8000), 2),
+            (u64::MAX, Some(u64::MAX), 1),
+            (1000, Some(8000), 0),
+        ] {
+            let mut isolated = Registry::open_in_memory().unwrap();
+            assert!(matches!(
+                isolated
+                    .admit_with_slots(
+                        &request("invalid", estimate),
+                        slots,
+                        &|| available,
+                        &|_, _| false
+                    )
+                    .unwrap(),
+                AdmissionOutcome::RejectedCapacity { .. }
+            ));
+        }
+        let mut legacy_policy = Registry::open_in_memory().unwrap();
+        assert_eq!(
+            legacy_policy
+                .admit(&request("unknown", 0), &|| None, &|_, _| false)
+                .unwrap(),
+            AdmissionOutcome::Accepted
+        );
+    }
+
+    #[test]
+    fn independent_connections_cannot_overbook_the_slot_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("registry.db");
+        Registry::open(&path).unwrap();
+        let barrier = Arc::new(Barrier::new(3));
+        #[allow(
+            clippy::needless_collect,
+            reason = "all barrier participants must spawn before joining the first thread"
+        )]
+        let threads: Vec<_> = (0..3)
+            .map(|index| {
+                let path = path.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    let mut reg = Registry::open(&path).unwrap();
+                    barrier.wait();
+                    reg.admit_with_slots(
+                        &request(&index.to_string(), 1000),
+                        2,
+                        &|| Some(16000),
+                        &|_, _| false,
+                    )
+                    .unwrap()
+                })
+            })
+            .collect();
+        let outcomes: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|o| **o == AdmissionOutcome::Accepted)
+                .count(),
+            2
+        );
+        assert_eq!(Registry::open(&path).unwrap().list().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn recovery_fences_pending_launches_and_stop_waits_for_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("registry.db");
+        let mut reg = Registry::open(&path).unwrap();
+        reg.admit(&request("pending", 1000), &|| Some(8000), &|_, _| false)
+            .unwrap();
+        let pending = reg.reservation("pending").unwrap().unwrap();
+        assert!(reg
+            .reconcile_reservations(&|_| Liveness::Unknown)
+            .unwrap()
+            .is_empty());
+        drop(reg);
+        let mut reg = Registry::open(&path).unwrap();
+        assert_eq!(
+            reg.reconcile_reservations(&|_| Liveness::Stopped).unwrap(),
+            ["pending"]
+        );
+        assert!(!reg.claim_launch("pending", &pending.generation).unwrap());
+
+        reg.admit(&request("active", 1000), &|| Some(8000), &|_, _| false)
+            .unwrap();
+        let active = reg.reservation("active").unwrap().unwrap();
+        assert!(reg.claim_launch("active", &active.generation).unwrap());
+        assert!(reg.request_stop("active", &active.generation).unwrap());
+        assert!(!reg
+            .complete(
+                "active",
+                &active.generation,
+                &Completion {
+                    success: false,
+                    exit_code: Some(1),
+                    result: Some("partial evidence"),
+                    cleanup_complete: false,
+                }
+            )
+            .unwrap());
+        assert!(matches!(
+            reg.admit(&request("blocked", 1000), &|| Some(8000), &|_, _| false)
+                .unwrap(),
+            AdmissionOutcome::RejectedCapacity { .. }
+        ));
+        assert!(!reg
+            .complete(
+                "active",
+                "stale",
+                &Completion {
+                    success: true,
+                    exit_code: Some(0),
+                    result: None,
+                    cleanup_complete: true,
+                }
+            )
+            .unwrap());
+        let completion = Completion {
+            success: false,
+            exit_code: Some(1),
+            result: Some("cleanup confirmed"),
+            cleanup_complete: true,
+        };
+        assert!(reg
+            .complete("active", &active.generation, &completion)
+            .unwrap());
+        assert!(!reg
+            .complete("active", &active.generation, &completion)
+            .unwrap());
+        assert_eq!(
+            reg.get("active").unwrap().unwrap().result.as_deref(),
+            Some("cleanup confirmed")
+        );
+        assert_eq!(
+            reg.admit(&request("replacement", 1000), &|| Some(8000), &|_, _| false)
+                .unwrap(),
+            AdmissionOutcome::Accepted
+        );
+    }
+
+    #[test]
+    fn v1_migration_holds_unknown_legacy_memory_and_preserves_results() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("registry.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO schema_meta VALUES ('version', '1');
+             CREATE TABLE attempts (
+                 attempt_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, task TEXT NOT NULL,
+                 node TEXT NOT NULL, state TEXT NOT NULL, tmux_session TEXT, pid INTEGER,
+                 result TEXT, exit_code INTEGER, created_ts TEXT NOT NULL, updated_ts TEXT NOT NULL
+             );
+             INSERT INTO attempts VALUES ('old', 'req-old', 'task', 'worker', 'RUNNING',
+                 'old-session', NULL, NULL, NULL, 'created', 'updated');
+             INSERT INTO attempts VALUES ('done', 'req-done', 'task', 'worker', 'SUCCEEDED',
+                 NULL, NULL, 'saved result', 0, 'created', 'updated');",
+        )
+        .unwrap();
+        drop(conn);
+        let mut reg = Registry::open(&path).unwrap();
+        assert_eq!(reg.schema_version().unwrap(), SCHEMA_VERSION);
+        assert_eq!(
+            reg.get("done").unwrap().unwrap().result.as_deref(),
+            Some("saved result")
+        );
+        assert!(matches!(
+            reg.admit_with_slots(&request("new", 1000), 2, &|| Some(16000), &|_, _| true)
+                .unwrap(),
+            AdmissionOutcome::RejectedCapacity { .. }
+        ));
+        drop(reg);
+        let mut reg = Registry::open(&path).unwrap();
+        assert_eq!(
+            reg.reconcile_reservations(&|_| Liveness::Stopped).unwrap(),
+            ["old"]
+        );
+        assert_eq!(
+            reg.admit_with_slots(&request("new", 1000), 2, &|| Some(16000), &|_, _| false)
+                .unwrap(),
+            AdmissionOutcome::Accepted
+        );
+    }
+
+    #[test]
+    fn cancellation_after_final_claim_keeps_capacity_until_the_owner_acknowledges_exit() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("registry.db");
+        let mut reg = Registry::open(&path).unwrap();
+        reg.admit(&request("claimed", 1000), &|| Some(8000), &|_, _| false)
+            .unwrap();
+        let reservation = reg.reservation("claimed").unwrap().unwrap();
+        let generation = reservation.generation.clone();
+        let barrier = Arc::new(Barrier::new(2));
+        let child_barrier = barrier.clone();
+        let thread = std::thread::spawn(move || {
+            let mut reg = Registry::open(&path).unwrap();
+            assert!(reg.claim_launch("claimed", &generation).unwrap());
+            child_barrier.wait();
+            child_barrier.wait();
+            assert!(reg
+                .complete(
+                    "claimed",
+                    &generation,
+                    &Completion {
+                        success: true,
+                        exit_code: Some(0),
+                        result: Some("owner exit confirmed"),
+                        cleanup_complete: true,
+                    }
+                )
+                .unwrap());
+        });
+        barrier.wait();
+        assert!(reg
+            .request_stop("claimed", &reservation.generation)
+            .unwrap());
+        assert!(matches!(
+            reg.finish("claimed", true, Some(0), None),
+            Err(RegistryError::ReservationRequired(_))
+        ));
+        assert!(matches!(
+            reg.admit(&request("replacement", 1000), &|| Some(8000), &|_, _| false)
+                .unwrap(),
+            AdmissionOutcome::RejectedCapacity { .. }
+        ));
+        barrier.wait();
+        thread.join().unwrap();
+        assert_eq!(
+            reg.get("claimed").unwrap().unwrap().state,
+            AttemptState::Failed
+        );
+        assert_eq!(
+            reg.admit(&request("replacement", 1000), &|| Some(8000), &|_, _| false)
+                .unwrap(),
+            AdmissionOutcome::Accepted
+        );
+    }
 }

@@ -11,10 +11,30 @@ mod hints;
 mod native;
 
 pub(crate) fn emit_discover(cfg: &Config, task: &[String], json: bool) {
+    emit(cfg, task, json, ReadPolicy::Normal);
+}
+
+pub(crate) fn emit_inspected(cfg: &Config, task: &[String], json: bool) {
+    emit(cfg, task, json, ReadPolicy::Passive);
+}
+
+#[derive(Clone, Copy)]
+enum ReadPolicy {
+    Normal,
+    Passive,
+}
+
+fn emit(cfg: &Config, task: &[String], json: bool, policy: ReadPolicy) {
     let cwd = std::env::current_dir()
         .unwrap_or_else(|e| fail_json(json, "discover", "cwd", &e.to_string()));
-    let data = discover(cfg, &cwd, &task.join(" "))
-        .unwrap_or_else(|e| fail_json(json, "discover", "read", &e));
+    let (result, code) = match policy {
+        ReadPolicy::Normal => (discover(cfg, &cwd, &task.join(" ")), "read"),
+        ReadPolicy::Passive => (
+            discover_with_policy(cfg, &cwd, &task.join(" "), policy),
+            "inspection_unavailable",
+        ),
+    };
+    let data = result.unwrap_or_else(|e| fail_json(json, "discover", code, &e));
     if json {
         json_ok("discover", data);
     } else {
@@ -23,19 +43,46 @@ pub(crate) fn emit_discover(cfg: &Config, task: &[String], json: bool) {
 }
 
 fn discover(cfg: &Config, cwd: &Path, task: &str) -> Result<Value, String> {
+    discover_with_policy(cfg, cwd, task, ReadPolicy::Normal)
+}
+
+fn discover_with_policy(
+    cfg: &Config,
+    cwd: &Path,
+    task: &str,
+    policy: ReadPolicy,
+) -> Result<Value, String> {
     let context = match resolver::resolve(cfg, cwd) {
         Ok(ctx) => {
-            let tasks = bn_core::task_store::task_store(cfg).load()
-                .map_err(|error| format!("cannot read configured task provider: {error}"))?;
+            let tasks = match policy {
+                ReadPolicy::Normal => bn_core::task_store::task_store(cfg).load(),
+                ReadPolicy::Passive => bn_core::task_store::load_passive(cfg),
+            }
+            .map_err(|error| format!("cannot read configured task provider: {error}"))?;
             let task = bn_core::pipeline::gate::governing_in(&tasks, &ctx.repo, &ctx.branch);
-            let doc = task.and_then(|task| bn_core::task_doc::read(cfg, task));
+            let doc = match policy {
+                ReadPolicy::Normal => task.and_then(|task| bn_core::task_doc::read(cfg, task)),
+                ReadPolicy::Passive => task
+                    .map(|task| bn_core::task_doc::read_passive(cfg, task))
+                    .transpose()
+                    .map_err(|error| error.to_string())?
+                    .flatten(),
+            };
+            let stage = match policy {
+                ReadPolicy::Normal => bn_core::pipeline::stage::current(&ctx.repo, &ctx.branch),
+                ReadPolicy::Passive => bn_core::pipeline::stage::current_at(
+                    &crate::inspection::state_dir(cfg).join("events.jsonl"),
+                    &ctx.repo,
+                    &ctx.branch,
+                ),
+            };
             json!({
                 "repo": ctx.repo,
                 "branch": ctx.branch,
                 "task_id": task.and_then(|task| task.id()),
                 "goal": task.map(|task| compact(&task.summary())),
                 "doc": doc.map(|doc| doc.path),
-                "stage": bn_core::pipeline::stage::current(&ctx.repo, &ctx.branch),
+                "stage": stage,
                 "plan": bn_core::plan::status(cfg, &ctx).map_err(|error| error.to_string())?,
             })
         }

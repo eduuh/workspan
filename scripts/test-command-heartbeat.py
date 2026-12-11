@@ -127,7 +127,7 @@ class HeartbeatTests(unittest.TestCase):
         self.assertIn(b"exit 126", result.stderr)
 
     def test_invalid_timing_is_rejected_before_execution(self):
-        for option in ("--interval", "--idle-after"):
+        for option in ("--interval", "--idle-after", "--timeout"):
             for value in ("0", "-1", "nan", "inf", "bad"):
                 with self.subTest(option=option, value=value):
                     result = self.run_command("print('must not run')", options=(option, value))
@@ -135,6 +135,112 @@ class HeartbeatTests(unittest.TestCase):
                     self.assertEqual(result.stdout, b"")
                     self.assertIn(b"positive finite", result.stderr)
         self.assertFalse(self.log.exists())
+
+    def test_deadline_retains_output_even_when_term_handler_exits_zero(self):
+        result = self.run_command(
+            "import signal,sys,time; "
+            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); "
+            "print('partial out', flush=True); print('partial err', file=sys.stderr, flush=True); "
+            "time.sleep(100)",
+            options=("--timeout", "0.3"),
+        )
+        self.assertEqual(result.returncode, 124, result.stderr)
+        self.assertIn(b"timed out", result.stderr.lower())
+        self.assertIn(b"partial out", self.log.read_bytes())
+        self.assertIn(b"partial err", self.log.read_bytes())
+        inspector = ROOT / "config/cmds/runs.sh"
+        records = subprocess.run(
+            ["/bin/sh", str(inspector), "--json"], env=self.env,
+            capture_output=True, check=True, timeout=8,
+        )
+        record = json.loads(records.stdout)[0]
+        self.assertEqual(record["state"], "timed_out")
+        self.assertTrue(record["cleanup_complete"])
+        retained = subprocess.run(
+            ["/bin/sh", str(inspector), "--logs", record["id"]], env=self.env,
+            capture_output=True, check=True, timeout=8,
+        )
+        self.assertIn(b"partial out", retained.stdout)
+        self.assertIn(b"partial err", retained.stdout)
+
+    def test_deadline_kills_owned_descendant_without_touching_other_process(self):
+        owned = self.root / "owned.pid"
+        descendant = (
+            "import os,signal,time,pathlib; "
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            f"pathlib.Path({str(owned)!r}).write_text(str(os.getpid())); "
+            "print('descendant ready', flush=True); time.sleep(100)"
+        )
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(100)"]) as sentinel:
+            try:
+                result = self.run_command(
+                    "import subprocess,sys,time; "
+                    f"subprocess.Popen([sys.executable, '-c', {descendant!r}])",
+                    options=("--timeout", "0.5"),
+                )
+                self.assertEqual(result.returncode, 124, result.stderr)
+                self.assertIsNone(sentinel.poll())
+                self.assertIn(b"descendant ready", self.log.read_bytes())
+                pid = int(owned.read_text())
+                stat = Path(f"/proc/{pid}/stat")
+                if stat.exists():
+                    self.assertEqual(stat.read_text().rsplit(")", 1)[1].split()[0], "Z")
+                else:
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(pid, 0)
+            finally:
+                sentinel.terminate()
+                sentinel.wait(timeout=3)
+                if owned.exists():
+                    try:
+                        os.kill(int(owned.read_text()), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+    def test_denied_termination_keeps_supervising_until_the_child_exits(self):
+        wrapper = (
+            "import os,runpy,sys\n"
+            "original = os.killpg\n"
+            "def deny(pgid, signum):\n"
+            " if signum: raise PermissionError('denied by fixture')\n"
+            " return original(pgid, signum)\n"
+            "os.killpg = deny\n"
+            f"sys.path.insert(0, {str(ROOT / 'config/cmds')!r})\n"
+            f"sys.argv = ['run.py', '--timeout', '0.2', '--log', {str(self.log)!r}, "
+            "'--', sys.executable, '-c', "
+            "\"import time; print('retained', flush=True); time.sleep(0.5); "
+            "print('exited naturally', flush=True)\"]\n"
+            f"runpy.run_path({str(ROOT / 'config/cmds/run.py')!r}, run_name='__main__')\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", wrapper], capture_output=True, env=self.env, timeout=8,
+        )
+        self.assertEqual(result.returncode, 124, result.stderr)
+        self.assertIn(b"Could not signal owned group", result.stderr)
+        self.assertIn(b"retained", self.log.read_bytes())
+        self.assertIn(b"exited naturally", self.log.read_bytes())
+
+    def test_group_observation_fails_closed_on_bad_or_unbounded_metadata(self):
+        wrapper = (
+            "import runpy,sys\n"
+            f"sys.path.insert(0, {str(ROOT / 'config/cmds')!r})\n"
+            f"runner = runpy.run_path({str(ROOT / 'config/cmds/run.py')!r})\n"
+            "parse = runner['parse_groups']\n"
+            "assert parse('12 Ss\\n123 Z+\\n', 123) is False\n"
+            "assert parse('12 Ss\\n123 R+\\n', 123) is True\n"
+            "assert parse('12 S?\\n123 Z+\\n', 123) is False\n"
+            "for data in ('', '123 ?\\n', '123 Z extra\\n', '123 Zbad\\n', 'denied\\n', '9'*5000+' Z\\n'):\n"
+            " assert parse(data, 123) is None\n"
+            "assert parse('123 Z\\n'*200000, 123) is None\n"
+            "observe = runner['observe_group']\n"
+            "assert observe(123, (sys.executable, '-c', \"print('123 R'); raise SystemExit(1)\")) is None\n"
+            "assert observe(123, (sys.executable, '-c', \"import sys; print('123 Z'); print('denied', file=sys.stderr)\")) is None\n"
+            "assert observe(123, (sys.executable, '-c', 'import time; time.sleep(2)')) is None\n"
+        )
+        subprocess.run(
+            [sys.executable, "-c", wrapper], capture_output=True, check=True,
+            env=self.env, timeout=8,
+        )
 
     def test_missing_command_is_rejected(self):
         result = subprocess.run(
