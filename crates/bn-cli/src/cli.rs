@@ -502,7 +502,9 @@ pub(crate) use shell_ui_cmd::CmdShellUi;
 pub(crate) use staff_group::CmdStaff;
 pub(crate) use worker_cmd::WorkerCmd;
 mod git_pr_cmd;
+mod hook_cmd;
 pub(crate) use git_pr_cmd::CmdGitPr;
+pub(crate) use hook_cmd::HookCmd;
 
 /// Top-level command: a thin `#[command(flatten)]` union of the thematic command-group enums above.
 /// Flatten keeps every subcommand top-level and in order, so the surface is unchanged.

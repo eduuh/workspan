@@ -229,6 +229,12 @@ class PrPacketTests(ScriptTest):
 
 
 class GuardGitTests(ScriptTest):
+    # The rules are tested in Rust (cmd/hook/guard_tests.rs). Here the binary is one that predates
+    # `hook` (clap exits 2), so these cover the shim's fallback to the shell guard.
+    def setUp(self):
+        super().setUp()
+        self.fake("workspan", "#!/bin/sh\nexit 2\n")
+
     def decide(self, command):
         payload = '{"tool_name":"Bash","tool_input":{"command":%s}}' % __import__("json").dumps(command)
         r = subprocess.run(["bash", str(BIN / "guard-git.sh")], input=payload, env=self.env,

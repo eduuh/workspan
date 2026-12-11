@@ -90,7 +90,7 @@ const NEW_GROUPS: &[(&str, &str)] = &[
 
 /// Commands kept callable but off `workspan --help` because only a hook, job or maintainer runs them.
 /// `gap ingest` is how the meetings cron fills the cache `workspan next --fit` reads.
-const HIDDEN: &[&str] = &["release", "open", "gap"];
+const HIDDEN: &[&str] = &["release", "open", "gap", "hook"];
 
 /// Routes that exist for hooks and jobs and stay out of group help.
 const QUIET_ROUTES: &[(&str, &str)] = &[("stats", "event"), ("fleet", "watch")];
