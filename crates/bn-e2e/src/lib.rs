@@ -373,7 +373,8 @@ impl Sandbox {
             .collect())
     }
 
-    fn command(&self, program: &Path) -> Command {
+    /// Build a child with all sandbox paths pinned and host tmux anchors removed.
+    pub fn command(&self, program: &Path) -> Command {
         let mut cmd = Command::new(program);
         cmd.current_dir(self.repo());
         for key in env::REMOVED {

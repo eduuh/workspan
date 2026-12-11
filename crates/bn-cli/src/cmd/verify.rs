@@ -291,6 +291,7 @@ pub(crate) fn run_verify_gate_observed(
     before_spawn: impl FnOnce(),
 ) -> VerificationOutcome {
     let _slot = build_slot(&gate.label(), cwd);
+    let inherit_stdin = stream || log.is_some();
     let log = log.cloned().unwrap_or_default();
     let mut outcome = VerificationOutcome {
         version: 1,
@@ -316,6 +317,7 @@ pub(crate) fn run_verify_gate_observed(
                 gate,
                 cwd,
                 stream,
+                inherit_stdin,
                 cargo_target_dir,
                 &log,
                 deadline,
@@ -344,6 +346,7 @@ fn execute_gate(
     gate: &VerifyGate,
     cwd: &std::path::Path,
     stream: bool,
+    inherit_stdin: bool,
     cargo_target_dir: Option<&std::path::Path>,
     log: &GateLog,
     deadline: Option<std::time::Instant>,
@@ -391,7 +394,7 @@ fn execute_gate(
         if let Some(target_dir) = cargo_target_dir {
             cmd.env("CARGO_TARGET_DIR", target_dir);
         }
-        let result = process::run(&mut cmd, stream, log, deadline, signals);
+        let result = process::run(&mut cmd, stream, inherit_stdin, log, deadline, signals);
         if let Some((run_path, original)) = &snapshot {
             cleanup_snapshot(run_path, original);
         }

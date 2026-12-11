@@ -1,6 +1,6 @@
 use super::GateLog;
-use std::io::{self, Read, Write};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
+use std::io::{self, IsTerminal, Read, Write};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{mpsc, Mutex, MutexGuard};
@@ -97,6 +97,108 @@ fn nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+struct TtouBlocked(libc::sigset_t);
+
+impl TtouBlocked {
+    #[allow(
+        unsafe_code,
+        reason = "scope SIGTTOU masking to tty ownership changes or the echo thread's creation"
+    )]
+    fn new() -> io::Result<Self> {
+        // SAFETY: both sets are initialized and pthread_sigmask changes only this thread.
+        unsafe {
+            let mut blocked = std::mem::zeroed();
+            let mut previous = std::mem::zeroed();
+            libc::sigemptyset(&mut blocked);
+            libc::sigaddset(&mut blocked, libc::SIGTTOU);
+            let error = libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, &mut previous);
+            if error != 0 {
+                return Err(io::Error::from_raw_os_error(error));
+            }
+            Ok(Self(previous))
+        }
+    }
+}
+
+impl Drop for TtouBlocked {
+    #[allow(unsafe_code, reason = "restore the calling thread's saved signal mask")]
+    fn drop(&mut self) {
+        // SAFETY: the saved mask is initialized and this guard stays on its creating thread.
+        unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &self.0, std::ptr::null_mut()) };
+    }
+}
+
+#[allow(
+    unsafe_code,
+    reason = "tcsetpgrp uses a live borrowed tty with SIGTTOU masked"
+)]
+fn set_foreground(fd: BorrowedFd<'_>, group: i32) -> io::Result<()> {
+    let _blocked = TtouBlocked::new()?;
+    // SAFETY: the descriptor stays open for this call and group is an owned or saved PGID.
+    if unsafe { libc::tcsetpgrp(fd.as_raw_fd(), group) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+struct Foreground {
+    fd: OwnedFd,
+    previous: Option<i32>,
+}
+
+impl Foreground {
+    #[allow(
+        unsafe_code,
+        reason = "grant inherited controlling-tty access before exec without racing the first read"
+    )]
+    fn prepare(command: &mut Command) -> io::Result<Option<Self>> {
+        use std::os::unix::process::CommandExt;
+        if !io::stdin().is_terminal() {
+            return Ok(None);
+        }
+        let fd = io::stdin().as_fd().try_clone_to_owned()?;
+        // SAFETY: fd is owned here; these calls only observe terminal/process-group identity.
+        let previous = unsafe { libc::tcgetpgrp(fd.as_raw_fd()) };
+        if previous < 0 {
+            let error = io::Error::last_os_error();
+            return if error.raw_os_error() == Some(libc::ENOTTY) {
+                Ok(None)
+            } else {
+                Err(error)
+            };
+        }
+        // SAFETY: getpgrp only observes the caller's process group.
+        let caller = unsafe { libc::getpgrp() };
+        // A background verifier must not steal somebody else's foreground terminal.
+        if previous != caller {
+            return Ok(None);
+        }
+        let child_fd = fd.try_clone()?;
+        // SAFETY: the closure owns its fd and uses only async-signal-safe syscalls before exec.
+        unsafe {
+            command.pre_exec(move || set_foreground(child_fd.as_fd(), libc::getpid()));
+        }
+        Ok(Some(Self {
+            fd,
+            previous: Some(previous),
+        }))
+    }
+
+    fn restore(&mut self) -> io::Result<()> {
+        if let Some(previous) = self.previous {
+            set_foreground(self.fd.as_fd(), previous)?;
+            self.previous = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Foreground {
+    fn drop(&mut self) {
+        let _ = self.restore();
+    }
 }
 
 #[cfg(any(not(target_os = "linux"), test))]
@@ -207,15 +309,26 @@ struct OwnedChild {
     pgid: i32,
     clean: bool,
     log: GateLog,
+    foreground: Option<Foreground>,
 }
 
 impl OwnedChild {
-    fn spawn(command: &mut Command, log: &GateLog) -> io::Result<Self> {
+    fn spawn(command: &mut Command, log: &GateLog, inherit_stdin: bool) -> io::Result<Self> {
         use std::os::unix::process::CommandExt;
         command
             .process_group(0)
+            .stdin(if inherit_stdin {
+                Stdio::inherit()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        let foreground = if inherit_stdin {
+            Foreground::prepare(command)?
+        } else {
+            None
+        };
         let mut child = command.spawn()?;
         let pgid = match i32::try_from(child.id()) {
             Ok(pid) if pid > 0 => pid,
@@ -230,6 +343,7 @@ impl OwnedChild {
             pgid,
             clean: false,
             log: log.clone(),
+            foreground,
         })
     }
 
@@ -378,6 +492,8 @@ impl Echo {
         let mut stdout = std::fs::File::from(io::stdout().as_fd().try_clone_to_owned()?);
         let mut stderr = std::fs::File::from(io::stderr().as_fd().try_clone_to_owned()?);
         let (sender, receiver) = mpsc::sync_channel::<(bool, Vec<u8>)>(64);
+        // Echo writes while the owned child, not the supervisor, has the foreground tty.
+        let _background_output = TtouBlocked::new()?;
         let worker = std::thread::spawn(move || {
             for (to_stdout, bytes) in receiver {
                 if to_stdout {
@@ -407,14 +523,16 @@ impl Echo {
 pub(super) fn run(
     command: &mut Command,
     stream: bool,
+    inherit_stdin: bool,
     log: &GateLog,
     deadline: Option<Instant>,
     signals: &Signals,
 ) -> Result<ProcessResult, ProcessError> {
-    let mut owned = OwnedChild::spawn(command, log).map_err(|error| ProcessError {
-        error,
-        spawn_failed: true,
-    })?;
+    let mut owned =
+        OwnedChild::spawn(command, log, inherit_stdin).map_err(|error| ProcessError {
+            error,
+            spawn_failed: true,
+        })?;
     let mut stdout = owned
         .child
         .stdout
@@ -515,6 +633,9 @@ pub(super) fn run(
     };
     let status = owned.child.wait()?;
     owned.clean = true;
+    if let Some(foreground) = &mut owned.foreground {
+        foreground.restore()?;
+    }
     drop(stdout);
     drop(stderr);
     echo.finish(deadline.is_some() || stopping.is_some());
