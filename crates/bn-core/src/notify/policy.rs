@@ -269,6 +269,17 @@ pub struct NotifyConfig {
     pub cooldown_secs: i64,
     pub daily_budget: usize,
     pub source_budget: usize,
+    /// Where blocking waits go when you are away from every tmux client: an ntfy server and topic
+    /// (`[notify] ntfy_topic`, optional `ntfy_server`). `None` — the default — sends nothing off
+    /// this machine. A destination, not a knob: how long counts as "ignored" stays fixed.
+    pub ntfy: Option<Ntfy>,
+}
+
+/// An ntfy destination: `POST <server>/<topic>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ntfy {
+    pub server: String,
+    pub topic: String,
 }
 
 impl Default for NotifyConfig {
@@ -279,6 +290,7 @@ impl Default for NotifyConfig {
             cooldown_secs: COOLDOWN_SECS,
             daily_budget: DAILY_BUDGET,
             source_budget: SOURCE_BUDGET,
+            ntfy: None,
         }
     }
 }
@@ -293,6 +305,31 @@ pub struct NotifyFileConfig {
     pub cooldown_mins: Option<i64>,
     pub daily_budget: Option<usize>,
     pub source_budget: Option<usize>,
+    pub ntfy_topic: Option<String>,
+    pub ntfy_server: Option<String>,
+}
+
+/// The ntfy destination from `[notify]`: a topic is required (blank means none), and the server
+/// defaults to `https://ntfy.sh` with any trailing `/` dropped. A topic is part of a URL path, so
+/// only `[A-Za-z0-9_-]` is accepted — anything else means no destination rather than a bad URL.
+fn ntfy_from(topic: Option<&str>, server: Option<&str>) -> Option<Ntfy> {
+    let topic = topic.map(str::trim).filter(|t| !t.is_empty())?;
+    if !topic
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return None;
+    }
+    let server = server
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("https://ntfy.sh")
+        .trim_end_matches('/')
+        .to_string();
+    Some(Ntfy {
+        server,
+        topic: topic.to_string(),
+    })
 }
 
 impl NotifyConfig {
@@ -325,6 +362,7 @@ impl NotifyConfig {
                 .source_budget
                 .map(|n| n.clamp(1, daily_budget))
                 .unwrap_or_else(|| d.source_budget.min(daily_budget)),
+            ntfy: ntfy_from(file.ntfy_topic.as_deref(), file.ntfy_server.as_deref()),
         }
     }
 }
@@ -827,5 +865,39 @@ mod fallback_tests {
             ledger.roll(&crate::util::today());
             assert_eq!(ledger.sent_via_tmux, 1);
         });
+    }
+}
+
+#[cfg(test)]
+mod ntfy_tests {
+    use super::*;
+
+    #[test]
+    fn no_topic_means_nothing_leaves_the_machine() {
+        assert_eq!(ntfy_from(None, Some("https://x")), None);
+        assert_eq!(ntfy_from(Some("  "), None), None);
+    }
+
+    #[test]
+    fn a_topic_gets_the_default_server_and_a_custom_one_loses_its_slash() {
+        assert_eq!(
+            ntfy_from(Some("my-agents_1"), None),
+            Some(Ntfy {
+                server: "https://ntfy.sh".into(),
+                topic: "my-agents_1".into()
+            })
+        );
+        assert_eq!(
+            ntfy_from(Some("t"), Some("https://ntfy.home.lan/"))
+                .unwrap()
+                .server,
+            "https://ntfy.home.lan"
+        );
+    }
+
+    #[test]
+    fn a_topic_that_is_not_a_plain_path_segment_is_refused() {
+        assert_eq!(ntfy_from(Some("a/b"), None), None);
+        assert_eq!(ntfy_from(Some("a?x=1"), None), None);
     }
 }

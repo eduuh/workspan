@@ -58,6 +58,7 @@ const MACHINE_SECTIONS: &[&str] = &["machine", "capture", "harness"];
 pub const KNOWN_SECTIONS: &[&str] = &[
     "agents",
     "attention",
+    "blog",
     "calib",
     "capture",
     "dispatch",

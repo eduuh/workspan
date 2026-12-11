@@ -15,13 +15,14 @@ path = "src/main.rs"
 [dependencies]
 bincode.workspace = true
 bn-core.workspace = true
+bn-wt.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 dirs.workspace = true
 netstat2.workspace = true
 notify.workspace = true
-crossterm.workspace = true
-nucleo-matcher.workspace = true
+tui-picker.workspace = true
+tmux-tools.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true

@@ -103,7 +103,12 @@ command -v workspan >/dev/null 2>&1 && { workspan agent outbox --flush >/dev/nul
 # the mesh without any Dev Tunnel still gets its reverse forwards back after a sleep or reboot.
 meshed=0
 git config --file "$HOME/.config/bn/mesh.conf" --get-regexp '^mesh\..*\.target$' >/dev/null 2>&1 && meshed=1
-if [ "$is_host" = 0 ] && [ "$connects" = 0 ] && [ "$host_stop" = 0 ] && [ "$meshed" = 0 ]; then
+# Your other Tailscale devices are mesh machines too (workspan machine tailnet). `tailscale status`
+# fails when Tailscale is stopped or logged out, and then there is nothing to sync.
+tailnet=0
+command -v tailscale >/dev/null 2>&1 && command -v workspan >/dev/null 2>&1 \
+  && bn_tunnel_timeout 10 tailscale status >/dev/null 2>&1 && tailnet=1
+if [ "$is_host" = 0 ] && [ "$connects" = 0 ] && [ "$host_stop" = 0 ] && [ "$meshed" = 0 ] && [ "$tailnet" = 0 ]; then
   rm -f "$status"
   exit 0
 fi
@@ -241,6 +246,20 @@ if [ "$have_lock" = 1 ] && [ "$meshed" = 1 ]; then
   sh "$dir/mesh.sh" keep >> "$log" 2>&1 || echo "--- $(date '+%F %T') mesh keep failed ($?)" >> "$log"
   awk '{ ok = ($2 == "fwd=ok" && ($3 == "back=ok" || $3 == "back=-")); print $1, (ok ? "ok" : "down") }' \
     "$cache/mesh.status" 2>/dev/null >> "$status"
+fi
+
+# Tailnet machines: write their ssh blocks and check each (one ssh apiece, in parallel, at most
+# 12s). Up in the status bar only when the check passed.
+if [ "$have_lock" = 1 ] && [ "$tailnet" = 1 ]; then
+  workspan machine tailnet --sync >> "$log" 2>&1 || echo "--- $(date '+%F %T') tailnet sync failed ($?)" >> "$log"
+  awk '{ print $1, ($2 == "ok" ? "ok" : "down") }' "$cache/tailnet.status" 2>/dev/null >> "$status"
+fi
+
+# The mesh directory (who runs which agent where, and what each machine can take): every machine
+# asked once a pass, so a message or `workspan agent live --mesh` reads it instead of asking them
+# all. In the background: it waits up to 12s on a slow machine and nothing below needs it.
+if [ "$have_lock" = 1 ] && command -v workspan >/dev/null 2>&1; then
+  { workspan agent live --mesh --fresh --json >/dev/null 2>&1 & }
 fi
 
 # This machine's nickname leads the tmux status bar, so a remote session viewed inside a local

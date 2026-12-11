@@ -9,11 +9,11 @@
 //!    repo is cloned here, claim it (Forge's conditional update makes exactly one node win), and
 //!    `workspan dispatch` an agent onto it. A dispatch that fails releases the claim straight away.
 //!
-//! The rules live in [`bn_core::forge_agent`]; this file is the IO around them. Forge is reached
+//! The rules live in [`bn_core::forge_app::agent`]; this file is the IO around them. Forge is reached
 //! through `workspan-mcp --forge-call`, so this binary needs no HTTP client.
 
 use crate::*;
-use bn_core::forge_agent::{self as fa, Endpoint, LiveView, Run, RunAction, Runs};
+use bn_core::forge_app::agent::{self as fa, Endpoint, LiveView, Run, RunAction, Runs};
 use serde_json::{json, Value};
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -30,6 +30,32 @@ pub(crate) enum ForgeAgentCmd {
         /// The Forge activity id.
         id: String,
     },
+    /// Experimental: connect this machine in one step. Uses the Forge MCP entry, or the
+    /// `workspan forge login` key (running `forge login` first when there is none), checks the
+    /// connection, then runs a tick straight away.
+    Connect {
+        /// Use a pasted `fam_` agent key instead of the OAuth sign-in (for pipes and scripts).
+        #[arg(long, conflicts_with = "automate")]
+        paste: bool,
+        /// Mint a `fam_` agent key by automating a dedicated browser profile (`workspan forge
+        /// login`) instead of the OAuth sign-in.
+        #[arg(long)]
+        automate: bool,
+        /// Then connect every mesh machine too, sending the key over ssh stdin.
+        #[arg(long)]
+        mesh: bool,
+        /// Make Forge the task provider (`[tasks] provider = "forge"` in this machine's config.toml)
+        /// without asking.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Experimental: tick every `--every` seconds in the foreground, so work is picked up in
+    /// seconds rather than at the next five-minute tick. Ctrl-C stops it.
+    Watch {
+        /// Seconds between ticks.
+        #[arg(long, default_value_t = 30)]
+        every: u64,
+    },
 }
 
 /// `workspan forge-agent <sub>`.
@@ -38,6 +64,13 @@ pub(crate) fn emit_forge_agent(cfg: &Config, action: ForgeAgentCmd, json: bool) 
         ForgeAgentCmd::Status => status(cfg, json),
         ForgeAgentCmd::RunOnce => tick(cfg, true),
         ForgeAgentCmd::Release { id } => release(cfg, &id, json),
+        ForgeAgentCmd::Connect {
+            paste,
+            automate,
+            mesh,
+            yes,
+        } => connect(cfg, paste, automate, mesh, yes, json),
+        ForgeAgentCmd::Watch { every } => watch(cfg, every),
     }
 }
 
@@ -85,9 +118,55 @@ fn mcp_config_path(cfg: &Config) -> Option<PathBuf> {
         .or_else(|| Some(dirs::home_dir()?.join(".claude.json")))
 }
 
+/// The Forge entry from the MCP config; when experimental and there is none, the
+/// `workspan forge login` key against `[tasks] forge_url`.
 fn endpoint(cfg: &Config) -> Option<Endpoint> {
-    let text = std::fs::read_to_string(mcp_config_path(cfg)?).ok()?;
-    fa::discover_endpoint(&text, &cfg.forge_agent)
+    let from_mcp = mcp_config_path(cfg)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|text| fa::discover_endpoint(&text, &cfg.forge_agent));
+    from_mcp.or_else(|| {
+        if !fa::experimental(&cfg.forge_agent) {
+            return None;
+        }
+        let (token, source) = bn_core::forge_app::resolve_token().ok()?;
+        match source {
+            // An OAuth access token has no `fam_` shape to check; the server is the judge.
+            bn_core::forge_app::TokenSource::OAuth(_) => (cfg.forge_agent.enabled != Some(false))
+                .then(|| Endpoint {
+                    name: "forge-oauth".into(),
+                    url: cfg.tasks_forge_url.clone(),
+                    token,
+                }),
+            _ => fa::login_endpoint(&cfg.tasks_forge_url, &token, &cfg.forge_agent),
+        }
+    })
+}
+
+/// How a tick reaches Forge. Default: one `workspan-mcp --forge-call` process per call.
+/// Experimental: one in-process MCP session reused by every call in the tick.
+enum Forge {
+    Subprocess(Endpoint),
+    Session(bn_core::forge_app::client::McpHttp),
+}
+
+impl Forge {
+    fn open(cfg: &Config, ep: Endpoint) -> Forge {
+        if fa::experimental(&cfg.forge_agent) {
+            Forge::Session(bn_core::forge_app::client::McpHttp::new(ep.url, ep.token))
+        } else {
+            Forge::Subprocess(ep)
+        }
+    }
+
+    /// One Forge tool call. `Err` carries a readable reason.
+    fn call(&self, tool: &str, arguments: Value) -> Result<Value, String> {
+        match self {
+            Forge::Subprocess(ep) => call(ep, tool, arguments),
+            Forge::Session(mcp) => mcp
+                .call_tool(tool, arguments)
+                .map_err(|e| format!("{tool}: {e}")),
+        }
+    }
 }
 
 /// Who this node is to Forge: `workspan@<machine>`.
@@ -183,6 +262,7 @@ fn tick(cfg: &Config, verbose: bool) -> i32 {
         say("forge-agent: not opted in (no Forge MCP entry with a fam_ key, or disabled)");
         return 0;
     };
+    let forge = Forge::open(cfg, ep);
 
     let lock_path = state_path().with_file_name("tick.lock");
     if let Some(dir) = lock_path.parent() {
@@ -223,7 +303,7 @@ fn tick(cfg: &Config, verbose: bool) -> i32 {
         match action {
             RunAction::Heartbeat => {
                 let args = json!({"id": run.activity_id, "claimer": me, "leaseSeconds": fc.lease_secs});
-                match call(&ep, "heartbeat_activity", args) {
+                match forge.call( "heartbeat_activity", args) {
                     Ok(v) if v["ok"].as_bool() == Some(true) => kept.push(run),
                     Ok(v) => {
                         say(&format!(
@@ -258,7 +338,7 @@ fn tick(cfg: &Config, verbose: bool) -> i32 {
                     args["prUrl"] = json!(pr);
                 }
                 kill(&target);
-                match call(&ep, "finish_activity", args) {
+                match forge.call( "finish_activity", args) {
                     Ok(v) => say(&format!(
                         "forge-agent: {} {} → {outcome}{}",
                         run.activity_id,
@@ -285,8 +365,7 @@ fn tick(cfg: &Config, verbose: bool) -> i32 {
         say("forge-agent: at capacity");
         return i32::from(failed);
     }
-    let list = match call(
-        &ep,
+    let list = match forge.call(
         "list_bn_tasks",
         json!({"includeCompletedSinceDays": 0, "claimable": true}),
     ) {
@@ -308,8 +387,7 @@ fn tick(cfg: &Config, verbose: bool) -> i32 {
         return i32::from(failed);
     };
 
-    let claim = call(
-        &ep,
+    let claim = forge.call(
         "claim_activity",
         json!({"id": task.id, "claimer": me, "leaseSeconds": fc.lease_secs}),
     );
@@ -373,8 +451,7 @@ fn tick(cfg: &Config, verbose: bool) -> i32 {
                 .to_string(),
         };
         eprintln!("forge-agent: dispatch for {} failed: {why}; releasing", task.id);
-        let _ = call(
-            &ep,
+        let _ = forge.call(
             "release_activity",
             json!({"id": task.id, "claimer": me, "reason": format!("dispatch failed: {why}")}),
         );
@@ -398,39 +475,50 @@ fn tick(cfg: &Config, verbose: bool) -> i32 {
 }
 
 fn status(cfg: &Config, json: bool) -> i32 {
-    let ep = endpoint(cfg);
-    let runs = load_runs();
     if json {
-        let data = json!({
-            "enabled": ep.is_some(),
-            "server": ep.as_ref().map(|e| e.name.clone()),
-            "url": ep.as_ref().map(|e| e.url.clone()),
-            "claimer": claimer(),
-            "max_concurrent": cfg.forge_agent.max_concurrent,
-            "runs": runs.runs,
-        });
+        let data = agent_status_json(cfg);
         println!("{}", Envelope::success("forge_agent", data).to_json());
-        return 0;
-    }
-    match &ep {
-        Some(e) => println!("forge-agent: on — {} ({}) as {}", e.name, e.url, claimer()),
-        None => println!(
-            "forge-agent: off — add a Forge MCP server with an agent key to ~/.claude.json to opt in"
-        ),
-    }
-    if runs.runs.is_empty() {
-        println!("no runs");
-    }
-    for r in &runs.runs {
-        println!("{}  {}  {}", r.activity_id, r.target(), r.title);
+    } else {
+        print_agent_status(cfg);
     }
     0
+}
+
+/// The agent loop's state on this machine, for `forge-agent status --json` and the `agent` key of
+/// `workspan forge status --json`.
+pub(crate) fn agent_status_json(cfg: &Config) -> Value {
+    let ep = endpoint(cfg);
+    json!({
+        "enabled": ep.is_some(),
+        "experimental": fa::experimental(&cfg.forge_agent),
+        "server": ep.as_ref().map(|e| e.name.clone()),
+        "url": ep.as_ref().map(|e| e.url.clone()),
+        "claimer": claimer(),
+        "max_concurrent": cfg.forge_agent.max_concurrent,
+        "runs": load_runs().runs,
+    })
+}
+
+/// The agent loop's state on this machine, as text.
+pub(crate) fn print_agent_status(cfg: &Config) {
+    match endpoint(cfg) {
+        Some(e) => println!("agent      on — {} ({}) as {}", e.name, e.url, claimer()),
+        None => println!("agent      off — run `workspan forge connect` to opt this machine in"),
+    }
+    let runs = load_runs();
+    if runs.runs.is_empty() {
+        println!("runs       none");
+    }
+    for r in &runs.runs {
+        println!("run        {}  {}  {}", r.activity_id, r.target(), r.title);
+    }
 }
 
 fn release(cfg: &Config, id: &str, json: bool) -> i32 {
     let Some(ep) = endpoint(cfg) else {
         fail_json(json, "forge_agent", "not_enabled", "forge-agent is not opted in");
     };
+    let forge = Forge::open(cfg, ep);
     let mut runs = load_runs();
     if let Some(pos) = runs.runs.iter().position(|r| r.activity_id == id) {
         let run = runs.runs.remove(pos);
@@ -439,8 +527,7 @@ fn release(cfg: &Config, id: &str, json: bool) -> i32 {
         kill(&target);
         save_runs(&runs);
     }
-    match call(
-        &ep,
+    match forge.call(
         "release_activity",
         json!({"id": id, "claimer": claimer(), "reason": "released by hand"}),
     ) {
@@ -453,5 +540,258 @@ fn release(cfg: &Config, id: &str, json: bool) -> i32 {
             0
         }
         Err(e) => fail_json(json, "forge_agent", "release_failed", &e),
+    }
+}
+
+/// Where Forge shows the MCP connection details (client id and secret).
+const FORGE_KEY_PAGE: &str = "https://forge.wira360.com/settings?tab=family";
+
+/// OAuth sign-in in the default browser. The client secret comes from an earlier sign-in, or is
+/// asked for once (hidden) and kept in `forge-oauth.json`.
+fn oauth_sign_in(cfg: &Config) -> Result<(), String> {
+    use bn_core::forge_app::oauth;
+    let path = oauth::path();
+    let prior = oauth::load(&path);
+    let client_id = prior
+        .as_ref()
+        .map_or(oauth::DEFAULT_CLIENT_ID.to_string(), |s| s.client_id.clone());
+    let secret = match prior.map(|s| s.client_secret).filter(|s| !s.is_empty()) {
+        Some(s) => s,
+        None => {
+            if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                return Err(format!(
+                    "no Forge OAuth client secret yet: run `workspan forge connect` in a terminal \
+                     (the secret is under MCP connection at {FORGE_KEY_PAGE})"
+                ));
+            }
+            eprint!(
+                "Paste the Client secret from MCP connection at {FORGE_KEY_PAGE} (hidden), then Enter: "
+            );
+            let _ = std::io::stderr().flush();
+            crate::mcp::read_hidden()
+                .map(|s| bn_core::forge_app::normalize_pasted_key(&s))
+                .filter(|s| !s.is_empty())
+                .ok_or("no client secret was pasted")?
+        }
+    };
+    eprintln!("Sign in to Forge in your browser (waiting up to 5 minutes)...");
+    let open = |url: &str| {
+        open_in_browser(url);
+        eprintln!("If no browser opened, visit:\n  {url}");
+    };
+    oauth::sign_in(
+        &path,
+        &cfg.tasks_forge_url,
+        &client_id,
+        &secret,
+        std::time::Duration::from_secs(300),
+        &open,
+    )
+    .map(|_| eprintln!("Signed in; saved to {}", path.display()))
+    .map_err(|e| e.to_string())
+}
+
+/// Open `url` in the default browser. Best effort: the URL is printed either way.
+fn open_in_browser(url: &str) {
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let _ = Command::new(opener)
+        .arg(url)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+const EXPERIMENTAL_HINT: &str =
+    "experimental: set `[forge_agent] experimental = true` or BN_FORGE_EXPERIMENTAL=1";
+
+/// `workspan forge connect`: find or mint a key, prove the connection, tick at once.
+fn connect(cfg: &Config, paste: bool, automate: bool, mesh: bool, yes: bool, json: bool) -> i32 {
+    if !fa::experimental(&cfg.forge_agent) {
+        fail_json(json, "forge_agent", "experimental_off", EXPERIMENTAL_HINT);
+    }
+    if cfg.forge_agent.enabled == Some(false) {
+        fail_json(json, "forge_agent", "disabled", "[forge_agent] enabled = false");
+    }
+    if endpoint(cfg).is_none() {
+        // No credential yet. Default: OAuth sign-in in the default browser, as Forge's "MCP
+        // connection" settings describe. `--paste` takes a `fam_` agent key; `--automate` mints
+        // one through the playwright profile.
+        if paste || automate {
+            let exe = std::env::current_exe().unwrap_or_else(|_| "workspan".into());
+            let mut login = Command::new(exe);
+            login.args(["forge", "login"]);
+            if paste {
+                login.arg("--paste");
+            }
+            if !login.status().is_ok_and(|s| s.success()) {
+                fail_json(json, "forge_agent", "login_failed", "workspan forge login did not finish");
+            }
+        } else if let Err(e) = oauth_sign_in(cfg) {
+            fail_json(json, "forge_agent", "sign_in_failed", &e);
+        }
+    }
+    let Some(ep) = endpoint(cfg) else {
+        fail_json(
+            json,
+            "forge_agent",
+            "no_agent_key",
+            "no agent fam_ key found after login (Forge MCP entry or `workspan forge login`)",
+        );
+    };
+
+    let started = std::time::Instant::now();
+    let mcp = bn_core::forge_app::client::McpHttp::new(ep.url.clone(), ep.token.clone());
+    let claimable = mcp
+        .call_tool(
+            "list_bn_tasks",
+            json!({"includeCompletedSinceDays": 0, "claimable": true}),
+        )
+        .map(|v| fa::parse_task_list(&v).len());
+    let ms = started.elapsed().as_millis();
+    let claimable = match claimable {
+        Ok(n) => n,
+        Err(e) => fail_json(json, "forge_agent", "connect_failed", &format!("{}: {e}", ep.url)),
+    };
+    let provider = make_forge_default(cfg, yes, json);
+    if json {
+        let data = json!({
+            "server": ep.name, "url": ep.url, "claimer": claimer(),
+            "latency_ms": ms, "claimable": claimable, "provider": provider,
+        });
+        println!("{}", Envelope::success("forge_agent", data).to_json());
+        let code = tick(cfg, false);
+        return if mesh { connect_mesh(&ep, false).max(code) } else { code };
+    }
+    println!(
+        "forge-agent: connected to {} ({}) as {} in {ms}ms — {claimable} claimable",
+        ep.url,
+        ep.name,
+        claimer()
+    );
+    let code = tick(cfg, true);
+    if mesh { connect_mesh(&ep, true).max(code) } else { code }
+}
+
+/// Make Forge the task provider in **this machine's** config.toml. Not the shared one: a machine
+/// whose workspan cannot sign in to Forge yet would lose every `workspan task`, so each machine
+/// switches when it connects. Asks on a terminal unless `yes`; never asks under `--json`.
+/// Returns the provider in effect afterwards.
+fn make_forge_default(cfg: &Config, yes: bool, json: bool) -> &'static str {
+    use bn_core::task_store::TaskProviderKind;
+    if cfg.tasks_provider == TaskProviderKind::ForgeApp {
+        return "forge";
+    }
+    let path = bn_core::resolver::machine_config_path();
+    if !yes {
+        if json || !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            return "file";
+        }
+        print!(
+            "Make Forge the task provider on this machine ({})?\n  \
+             Tasks in tasks.txt stay there and stop showing in `workspan task`. [y/N] ",
+            path.display()
+        );
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            println!("provider stays file; `workspan forge connect --yes` switches it later");
+            return "file";
+        }
+    }
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let Some(updated) = fa::with_forge_provider(&text) else {
+        return "forge";
+    };
+    match std::fs::write(&path, updated) {
+        Ok(()) => {
+            if !json {
+                println!("provider = \"forge\" set in {}", path.display());
+            }
+            "forge"
+        }
+        Err(e) => {
+            eprintln!("forge connect: could not write {}: {e}", path.display());
+            "file"
+        }
+    }
+}
+
+/// Connect every mesh machine: `forge login --paste` with the key on ssh stdin (never argv), then
+/// `forge connect` there. 1 when any machine failed.
+fn connect_mesh(ep: &Endpoint, verbose: bool) -> i32 {
+    use crate::cmd::agent::mesh::{tunnel_hosts, REMOTE_PATH};
+    if ep.name == "forge-oauth" {
+        // An OAuth access token expires and is tied to this machine's sign-in; handing it (or the
+        // refresh token) to other machines would share one session. Each machine signs in itself.
+        eprintln!(
+            "forge-agent: --mesh needs a fam_ agent key; with an OAuth sign-in, run \
+             `workspan forge connect` on each machine"
+        );
+        return 1;
+    }
+    let hosts = tunnel_hosts();
+    if hosts.is_empty() {
+        eprintln!("forge-agent: no mesh machines (workspan machine join / tunnel-setup)");
+        return 1;
+    }
+    let remote = format!(
+        "{REMOTE_PATH} workspan forge login --paste >/dev/null && \
+         BN_FORGE_EXPERIMENTAL=1 workspan forge connect"
+    );
+    let mut failed = 0;
+    for host in &hosts {
+        let child = Command::new("ssh")
+            .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host.as_str()])
+            .arg(&remote)
+            .stdin(Stdio::piped())
+            .stdout(if verbose { Stdio::piped() } else { Stdio::null() })
+            .stderr(Stdio::piped())
+            .spawn();
+        let out = child.and_then(|mut c| {
+            if let Some(mut stdin) = c.stdin.take() {
+                writeln!(stdin, "{}", ep.token)?;
+            }
+            c.wait_with_output()
+        });
+        match out {
+            // Quiet (`--json`) keeps stdout to the one envelope.
+            Ok(o) if o.status.success() => {
+                if verbose {
+                    let line = String::from_utf8_lossy(&o.stdout);
+                    println!("{host}: {}", line.lines().next().unwrap_or("connected"));
+                }
+            }
+            Ok(o) => {
+                failed += 1;
+                let err = String::from_utf8_lossy(&o.stderr);
+                eprintln!("{host}: failed — {}", err.lines().last().unwrap_or("ssh error"));
+            }
+            Err(e) => {
+                failed += 1;
+                eprintln!("{host}: failed — {e}");
+            }
+        }
+    }
+    if failed == 0 && verbose {
+        println!(
+            "mesh: {} machine(s) connected. For their own ticks to use experimental mode, set \
+             `[forge_agent] experimental = true` in the shared config.toml.",
+            hosts.len()
+        );
+    }
+    i32::from(failed > 0)
+}
+
+/// `workspan forge watch`: tick in a loop until interrupted.
+fn watch(cfg: &Config, every: u64) -> i32 {
+    if !fa::experimental(&cfg.forge_agent) {
+        eprintln!("workspan forge watch: {EXPERIMENTAL_HINT}");
+        return 2;
+    }
+    let every = std::time::Duration::from_secs(every.max(10));
+    loop {
+        tick(cfg, true);
+        std::thread::sleep(every);
     }
 }

@@ -14,6 +14,7 @@ pub(crate) type NativeJob = fn(&Config, Option<&Resolved>) -> i32;
 pub(crate) fn native_job(job: &str) -> Option<NativeJob> {
     match job {
         "wt-cleanup" => Some(job_wt_cleanup),
+        "idle-cleanup" => Some(crate::cmd::idle_cleanup::job_idle_cleanup),
         "fleet-reap" => Some(job_fleet_reap),
         "next-sweep" => Some(job_next_sweep),
         "attention-sync" => Some(job_attention_sync),
@@ -21,6 +22,7 @@ pub(crate) fn native_job(job: &str) -> Option<NativeJob> {
         "metrics-snapshot" => Some(job_metrics_snapshot),
         "gather-findings" => Some(job_gather_findings),
         "weekly-insights" => Some(job_weekly_insights),
+        "blog-stale" => Some(crate::cmd::blog::job_blog_stale),
         "agent-observe" => Some(job_agent_observe),
         "auto-review-poll" => Some(job_auto_review_poll),
         "ensure-tmux" => Some(job_ensure_tmux),
@@ -55,6 +57,7 @@ pub(crate) fn native_job(job: &str) -> Option<NativeJob> {
         "wt-prune" => Some(crate::cmd::wt_action_jobs::job_wt_prune),
         "reset-to-main" => Some(crate::cmd::wt_reset::job_reset_to_main),
         "cron-health" => Some(crate::cmd::attention_workflow::job_cron_health),
+        "cron-reconcile" => Some(crate::cmd::cron::job_cron_reconcile),
         "agent-scheduler" => Some(crate::cmd::cron::job_agent_scheduler),
         "reactor" => Some(crate::cmd::on::job_reactor),
         "coord-tick" => Some(crate::cmd::watchdog::job_coord_tick),
@@ -73,12 +76,16 @@ pub(crate) fn native_job(job: &str) -> Option<NativeJob> {
 ///
 /// `tmux-keylog` rides here because its window is set by tmux's `message-limit` (10000 rows, about
 /// 20 minutes of this machine's status polling): five minutes drains it well inside that.
+///
+/// `idle-cleanup` runs last: it is a no-op unless tmux is quiet and load is low, and when it does
+/// run it is the slow one (PR lookups across every repo).
 pub(crate) const TICK_5M: &[&str] = &[
     "coord-tick",
     "attention-sync",
     "tmux-reconcile",
     "tmux-keylog",
     "forge-agent",
+    "idle-cleanup",
 ];
 
 /// The `*:0/10` cadence cluster, in run order.
@@ -94,7 +101,15 @@ pub(crate) const TICK_10M: &[&str] = &[
 /// `main-sync` runs first: it is the one that keeps every repo's `main` checkout present and
 /// current, so the rest of the tick — and anything cut from main before the next one — reads a
 /// fresh base rather than whatever the checkout drifted to.
-pub(crate) const TICK_15M: &[&str] = &["main-sync", "auto-review-poll", "cron-health"];
+///
+/// `cron-reconcile` follows it, so a `crons.toml` that `main-sync` just pulled is registered on
+/// every machine without anyone running `workspan cron register`.
+pub(crate) const TICK_15M: &[&str] = &[
+    "main-sync",
+    "cron-reconcile",
+    "auto-review-poll",
+    "cron-health",
+];
 
 #[cfg(test)]
 mod tests {

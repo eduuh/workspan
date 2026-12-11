@@ -14,8 +14,9 @@ Task:
 
 When work is complete:
 
-- If code changed, commit with a conventional message, push the branch, open a draft PR, then run
-  `workspan attn done {{id}} --link <pr-url> --notes "<one-line summary>"`.
-- Otherwise run `workspan attn done {{id}} --notes "<one-line summary>"`.
+- If code changed, commit it with a conventional message.
+- Then run `~/.config/bn/repo/config/workflow/bin/finish.sh attn {{id}} "<one-line summary>"`. With
+  commits it pushes, opens or finds the draft PR and marks the item done with its link; without, it
+  marks it done with the summary only.
 
 Do not run `workspan attn ack`, do not merge the PR, and do not close the human review gate.

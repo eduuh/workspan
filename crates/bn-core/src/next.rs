@@ -117,6 +117,8 @@ pub enum Momentum {
     Repo,
 }
 
+mod class;
+
 /// One ranked next action.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Action {

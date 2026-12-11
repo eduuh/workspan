@@ -78,6 +78,7 @@ Config {
         max_runtime_mins: 120,
         harness: None,
         mcp_config: None,
+        experimental: false,
     },
     nodes: [],
     coarse_sizes: CoarseSizes {
@@ -100,6 +101,12 @@ Config {
     proof_freshness: "exact",
     proof_done_requires: "warn",
     proof_capture: true,
+    blog: BlogConfig {
+        repo: "notes-blog",
+        branch: "published",
+        posts_dir: "content/posts",
+        url: "https://example.com/posts",
+    },
     default_harness: Some(
         "claude",
     ),
@@ -128,6 +135,7 @@ Config {
         cooldown_secs: 1800,
         daily_budget: 12,
         source_budget: 4,
+        ntfy: None,
     },
     tasks_provider: File,
     tasks_forge_url: "https://api.wira360.com/mcp",

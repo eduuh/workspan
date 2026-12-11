@@ -20,6 +20,24 @@
 # every layer around them. Compiling an unmerged checkout is ./build.sh's job — it builds, then
 # re-enters this script with the internal --from-build flag so the wiring lives in one place.
 set -euo pipefail
+# Piped (`curl … | bash`) there is no file and so no checkout to wire config from: clone one the way
+# `workspan wt clone` lays it out, then hand over to its install.sh. stdin is still the pipe.
+if [ -z "${BASH_SOURCE[0]:-}" ]; then
+  root="${WT_ROOT:-$HOME/projects}"
+  bare="$root/bare/workspan.git"
+  main="$root/worktree/workspan/main"
+  if [ ! -d "$bare" ]; then
+    git clone -q --bare "${WORKSPAN_REPO_URL:-https://github.com/eduuh/workspan}" "$bare"
+    git -C "$bare" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+  fi
+  git -C "$bare" fetch -q origin
+  if [ -d "$main" ]; then
+    git -C "$main" merge -q --ff-only origin/main
+  else
+    git -C "$bare" worktree add -q "$main" main
+  fi
+  exec bash "$main/install.sh" "$@" < /dev/null
+fi
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # Where the machine's shipped content (prompts, agents, jobs, the cron manifest, tmux.conf) is
 # anchored: the bn/main worktree of this repo, never the checkout that happens to run this script.
@@ -126,7 +144,7 @@ esac
 #
 # Binaries come from the latest versioned GitHub release, never from a compile here. Every merge
 # to main publishes one (`vX.Y.Z`, all platforms, only after the full CI gate passed on that exact
-# commit — see docs/releases.md), so a new machine is wired up in the time two archives take to
+# commit), so a new machine is wired up in the time two archives take to
 # download instead of the minutes a cold cargo build costs. That is the whole point of the split:
 # no machine should need a working cargo to RUN bn. When the binaries you need are not in that
 # release yet (an unmerged branch, a local patch, a platform the release skips), run ./build.sh
@@ -270,7 +288,7 @@ if [ -f "$bindir/tmux" ] && grep -q "refuse destructive kill verbs" "$bindir/tmu
   echo "Removed the retired tmux guard from $bindir"
 fi
 
-# Stable binary anchor: the tmux status bar (and tmux-lib) call workspan by absolute path because
+# Stable binary anchor: the tmux status bar calls workspan by absolute path because
 # the tmux server's PATH lacks $bindir. $cfgdir/workspan is bindir-independent, so the config never
 # hardcodes ~/.bin vs ~/.local/bin. Created in the core path too, so `workspan cron` and
 # `workspan tmux-status` badges work on a core-only (no-tmux) box. workspan_install_links refuses

@@ -20,7 +20,7 @@ use crate::*;
 /// file would fight — the union-merge repair in #995 collapses duplicates, but the *decisions*
 /// would still flip-flop. `[staff].home` is the shipped "only one machine does this" knob, so
 /// reuse it rather than inventing a second one.
-fn triage_allowed_here(cfg: &Config) -> bool {
+pub(crate) fn triage_allowed_here(cfg: &Config) -> bool {
     match cfg.staff_home.as_deref() {
         Some(home) => home == cfg.machine(),
         None => true,

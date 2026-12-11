@@ -4,7 +4,7 @@
     "userPromptSubmitted": [
       {
         "type": "command",
-        "bash": "$HOME/.bin/bn-capture-model.sh",
+        "bash": "$HOME/.bin/workspan-capture-model.sh",
         "timeoutSec": 5
       }
     ]

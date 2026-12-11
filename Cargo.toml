@@ -5,6 +5,10 @@ members = [
   "crates/bn-cli",
   "crates/bn-mcp",
   "crates/bn-e2e",
+  "crates/tui-picker",
+  "crates/tmux-kit",
+  "crates/tmux-tools",
+  "crates/bn-wt",
 ]
 
 [workspace.package]
@@ -51,6 +55,10 @@ install-updater = false
 [workspace.dependencies]
 bn-core = { path = "crates/bn-core", version = "0.6.0" }
 bn-mcp = { path = "crates/bn-mcp", version = "0.6.0" }
+tui-picker = { path = "crates/tui-picker", version = "0.6.0" }
+tmux-kit = { path = "crates/tmux-kit", version = "0.6.0" }
+bn-wt = { path = "crates/bn-wt", version = "0.6.0" }
+tmux-tools = { path = "crates/tmux-tools", version = "0.6.0" }
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
 serde_json = "1"

@@ -28,6 +28,9 @@ pub(crate) struct Parked {
     pub tries: u32,
     /// Why the last attempt did not land.
     pub why: String,
+    /// Its id and kind, carried to every retry so the receiver can tell a repeat.
+    #[serde(default)]
+    pub wire: super::wire::Wire,
 }
 
 pub(crate) fn path() -> PathBuf {
@@ -93,7 +96,7 @@ fn write(items: &[Parked]) -> std::io::Result<()> {
 }
 
 /// Park a message; returns its id. Appended, so a crash mid-write loses at most this line.
-pub(crate) fn park(to: &str, from: &str, text: &str, why: &str) -> std::io::Result<String> {
+pub(crate) fn park(to: &str, from: &str, text: &str, wire: &super::wire::Wire, why: &str) -> std::io::Result<String> {
     let at = now();
     let id = format!("m{at}-{}", std::process::id());
     let item = Parked {
@@ -104,6 +107,7 @@ pub(crate) fn park(to: &str, from: &str, text: &str, why: &str) -> std::io::Resu
         at,
         tries: 1,
         why: why.into(),
+        wire: wire.clone(),
     };
     let line = serde_json::to_string(&item).map_err(std::io::Error::other)?;
     locked("file", true, || -> std::io::Result<()> {
@@ -125,7 +129,10 @@ pub(crate) fn park(to: &str, from: &str, text: &str, why: &str) -> std::io::Resu
 fn retry(item: &Parked) -> (bool, String) {
     let exe = std::env::current_exe().unwrap_or_else(|_| "workspan".into());
     let out = std::process::Command::new(exe)
-        .args(["agent", "msg", &item.to, "--from", &item.from, "--json", &item.text])
+        .args(["agent", "msg", &item.to, "--from", &item.from, "--json"])
+        .args(item.wire.args())
+        .arg("--")
+        .arg(&item.text)
         .env(RETRY_ENV, "1")
         .stdin(std::process::Stdio::null())
         .output();
@@ -249,9 +256,17 @@ mod tests {
             at: 5,
             tries: 2,
             why: "unconfirmed".into(),
+            wire: super::super::wire::Wire {
+                id: Some("m9-9".into()),
+                ask: true,
+                reply_to: None,
+            },
         };
         let line = serde_json::to_string(&it).unwrap();
         assert!(!line.contains('\n'), "one message, one line");
         assert_eq!(serde_json::from_str::<Parked>(&line).unwrap(), it);
+        // A message parked before message ids existed still reads, as a plain msg.
+        let old = r#"{"id":"m1","to":"a:b","from":"c:d","text":"x","at":1,"tries":1,"why":"w"}"#;
+        assert_eq!(serde_json::from_str::<Parked>(old).unwrap().wire, Default::default());
     }
 }

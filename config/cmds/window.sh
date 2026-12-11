@@ -6,7 +6,7 @@
 # beside the user without stealing focus. The command is typed into the window's shell rather than
 # exec'd, so the window outlives it and its output stays readable:
 #   tmux capture-pane -p -t <target>
-# The session is the repo's own (named after the repo, bn's convention), else the current one;
+# The session is the repo's own (named after the repo, workspan's convention), else the current one;
 # the repo's session is created when neither exists.
 set -eu
 
@@ -45,7 +45,7 @@ else
   exit 2
 fi
 
-# Link the window to its worktree the way bn's own windows are, so badges and reconcile see it.
+# Link the window to its worktree the way workspan's own windows are, so badges and reconcile see it.
 if [ -n "$repo" ]; then
   tmux set-option -w -t "$target" @bn_repo "$repo"
   [ -z "${BN_CMD_BRANCH:-}" ] || tmux set-option -w -t "$target" @bn_branch "$BN_CMD_BRANCH"

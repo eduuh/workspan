@@ -624,34 +624,29 @@ fn fmt_tokens(n: i64) -> String {
     }
 }
 
-/// Each mesh machine's live agents, as its own `workspan agent live --json` reported them; `None` for a
-/// machine that did not answer.
-fn mesh_agents() -> Vec<(String, Option<Vec<serde_json::Value>>)> {
+/// Per mesh machine, its live agents; `None` for a machine that did not answer.
+pub(crate) type MeshAgents = Vec<(String, Option<Vec<serde_json::Value>>)>;
+
+/// Each mesh machine's live agents, as its own `workspan agent live --json` reported them (`None`
+/// for a machine that did not answer), and how many seconds old that answer is. From the mesh
+/// directory when it is fresh, else (or with `fresh`) asked of every machine now.
+pub(crate) fn mesh_agents(fresh: bool) -> (MeshAgents, i64) {
     let hosts = crate::cmd::agent::mesh::tunnel_hosts();
-    crate::cmd::agent::mesh::live_envelopes(&hosts)
+    let dir = crate::cmd::agent::mesh::directory::current(&hosts, fresh);
+    let age = dir.age_secs();
+    let rows = dir
+        .entries
         .into_iter()
-        .map(|(host, env)| {
-            let agents = env
-                .and_then(|e| serde_json::from_str::<serde_json::Value>(&e).ok())
-                .map(|v| {
-                    v["data"]["agents"]
-                        .as_array()
-                        .map(|a| {
-                            a.iter()
-                                .filter(|r| r["has_window"].as_bool() == Some(true))
-                                .cloned()
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                });
-            (host, agents)
-        })
-        .collect()
+        .map(|e| (e.host, e.reachable.then_some(e.agents)))
+        .collect();
+    (rows, age)
 }
 
-fn print_mesh(mesh: &[(String, Option<Vec<serde_json::Value>>)]) {
+fn print_mesh(mesh: &[(String, Option<Vec<serde_json::Value>>)], age: i64) {
     if mesh.is_empty() {
-        println!("No other mesh machines (workspan machine join <name> <user@host> adds one).");
+        println!("No other mesh machines (your Tailscale devices, or workspan machine join <name> <user@host>).");
+    } else if age > 5 {
+        println!("(mesh as of {age}s ago; --fresh asks every machine now)");
     }
     for (host, agents) in mesh {
         match agents {
@@ -673,9 +668,13 @@ fn print_mesh(mesh: &[(String, Option<Vec<serde_json::Value>>)]) {
 }
 
 /// `workspan agent live [--mesh] [--json]` — collect and render the joined fleet.
-pub fn run(cfg: &Config, idle: i64, stuck: i64, with_mesh: bool, as_json: bool) {
+pub fn run(cfg: &Config, idle: i64, stuck: i64, with_mesh: bool, fresh: bool, as_json: bool) {
     let rows = collect(cfg, idle, stuck);
-    let mesh = if with_mesh { mesh_agents() } else { Vec::new() };
+    let (mesh, mesh_age) = if with_mesh {
+        mesh_agents(fresh)
+    } else {
+        (Vec::new(), 0)
+    };
 
     if as_json {
         let total_tokens: i64 = rows.iter().filter_map(|r| r.tokens).sum();
@@ -690,6 +689,7 @@ pub fn run(cfg: &Config, idle: i64, stuck: i64, with_mesh: bool, as_json: bool) 
                 .iter()
                 .map(|(host, agents)| serde_json::json!({ "host": host, "reachable": agents.is_some(), "agents": agents }))
                 .collect();
+            data["mesh_age_secs"] = mesh_age.into();
         }
         println!("{}", Envelope::success("agent_live", data).to_json());
         return;
@@ -697,7 +697,7 @@ pub fn run(cfg: &Config, idle: i64, stuck: i64, with_mesh: bool, as_json: bool) 
     if rows.is_empty() {
         println!("No live agents here.");
         if with_mesh {
-            print_mesh(&mesh);
+            print_mesh(&mesh, mesh_age);
         }
         return;
     }
@@ -717,7 +717,7 @@ pub fn run(cfg: &Config, idle: i64, stuck: i64, with_mesh: bool, as_json: bool) 
         }
     }
     if with_mesh {
-        print_mesh(&mesh);
+        print_mesh(&mesh, mesh_age);
     }
 }
 

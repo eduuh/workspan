@@ -15,17 +15,8 @@ opened in an unattended remote session is not a visible handoff.
 
 ## Local or attached remote tmux
 
-1. Make sure there is something to look at. Run `git diff --stat origin/main...HEAD` in the worktree,
-   substituting the repository's actual remote default branch. If it reports
-   no changes vs the base, say so and stop — opening an editor on an empty diff wastes the gesture.
-   Surface outstanding work; do not commit it merely to show a diff. Commit only explicitly
-   authorized, owned changes under the `commit-privacy` requirements.
-
-   Three-dot is not optional garnish. A two-dot diff reports the *base's* own newer commits as if they were yours — on a
-   worktree cut from a stale local main that turns a 30-file branch into a 79-file diff with
-   thousands of phantom deletions. The editor itself always diffs three-dot, so a two-dot stat line
-   describes something nobody is about to look at. If you quote it, you are describing the wrong
-   diff to a human who is about to see a different one.
+1. Uncommitted work is not in the diff. Surface it; do not commit it merely to show a diff.
+   Commit only explicitly authorized, owned changes under the `commit-privacy` requirements.
 
 2. Land the editor:
 
@@ -33,8 +24,10 @@ opened in an unattended remote session is not a visible handoff.
    workspan edit land
    ```
 
-   That creates this worktree's nvim (or restores it if it was parked), opens Diffview on
-   `<base>...HEAD`, and spawns the agent terminal. The base is resolved by workspan — `origin/HEAD`, then
+   It first prints the three-dot stat (`<base>...HEAD`, the diff the editor shows) and the count of
+   uncommitted files, and refuses an empty committed diff: say so and stop. Quote that stat line,
+   never a two-dot one. Then it creates this worktree's nvim (or restores it if it was parked),
+   opens Diffview on `<base>...HEAD`, and spawns the agent terminal. The base is resolved by workspan — `origin/HEAD`, then
    the branch's upstream, then `origin/main`/`main`/`origin/master`/`master` — so the diff is
    against the *remote* default branch, not a stale local one.
 
@@ -63,14 +56,12 @@ the actual Codespace checkout. Do not copy files locally or mount the repository
 
 1. Resolve the existing Codespace SSH alias and exact remote worktree path. Set up SSH access first
    if needed (`workspan cs connect <codespace>`); reuse the intended account and Codespace, do not create one for
-   a handoff. Check the branch, dirty state and three-dot diff **there**, not in the local clone.
-   Use `git diff --stat '<base>...HEAD'` from that remote worktree. Stop on an empty committed diff; surface any outstanding work
-   rather than silently committing someone else's changes.
+   a handoff.
 
 2. In local tmux, use the existing SSH popup:
 
    ```sh
-   sh ~/.config/bn/repo/config/workflow/bin/tmux-codespace-diff.sh "$TMUX_PANE"
+   sh ~/.config/bn/repo/config/workflow/bin/tmux-codespace-diff.sh [--base <ref>] "$TMUX_PANE"
    ```
 
    The human selects the SSH alias (`cs-*` aliases appear first) and enters the **actual worktree
@@ -78,9 +69,9 @@ the actual Codespace checkout. Do not copy files locally or mount the repository
    Codespace over `ssh -tt`, not local nvim on remote filenames. It needs remote nvim with Diffview
    and a reachable SSH alias; it does not require a full workspan install remotely.
 
-   The helper currently uses `git merge-base origin/main HEAD` and opens Diffview against the
-   working tree. Use it when `origin/main` is the intended base; disclose uncommitted changes if
-   they appear. For another base or an exact committed-only view, use the SSH fallback below.
+   In the Codespace it prints the three-dot stat against `--base` (default: the remote's
+   `origin/HEAD`, else `origin/main`) and stops on an empty committed diff, then opens Diffview
+   from the merge-base against the working tree, so uncommitted changes show: disclose them.
    This popup is not `workspan edit land`: it is not an idempotent parked editor, and quitting ends nvim.
 
 3. Without local tmux or the helper, attach a remote tmux session over SSH, then open the diff from

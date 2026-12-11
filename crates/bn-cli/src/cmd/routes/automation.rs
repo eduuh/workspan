@@ -8,11 +8,14 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
         CmdAutomation::Jump {
             next,
             session,
+            back,
             pick_stage,
             pick_fields,
         } => {
             if let Some(s) = pick_stage {
                 jump::stage(cfg, s, &pick_fields)
+            } else if back {
+                jump::back()
             } else if next {
                 jump::next()
             } else if session {
@@ -152,7 +155,7 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
             Some(AgentCmd::Supervise { idle, stuck }) => {
                 emit_agent_supervise(cfg, idle, stuck, json)
             }
-            Some(AgentCmd::Live { idle, stuck, mesh }) => agent_live::run(cfg, idle, stuck, mesh, json),
+            Some(AgentCmd::Live { idle, stuck, mesh, fresh }) => agent_live::run(cfg, idle, stuck, mesh, fresh, json),
             Some(AgentCmd::Pause { reason }) => crate::cmd::agent::emit_pause(Some(&reason), json),
             Some(AgentCmd::Unpause) => crate::cmd::agent::emit_pause(None, json),
             Some(AgentCmd::Outbox { flush, drop }) => crate::cmd::agent::outbox::emit(flush, drop.as_deref(), json),
@@ -173,9 +176,19 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
                 detach,
                 json,
             ),
-            Some(AgentCmd::Msg { target, text, from }) => {
-                emit_agent_msg(cfg, &target, &text, from.as_deref(), json)
+            Some(AgentCmd::Msg { target, text, from, id, ask, reply_to }) => {
+                let wire = crate::cmd::agent::wire::Wire { id, ask, reply_to };
+                emit_agent_msg(cfg, &target, &text, from.as_deref(), wire, json)
             }
+            Some(AgentCmd::Ask { target, text, from, wait }) => {
+                crate::cmd::agent::wire::emit_ask(&target, &text, from.as_deref(), wait, json)
+            }
+            Some(AgentCmd::Reply { id, text }) => crate::cmd::agent::wire::emit_reply(cfg, &id, &text, json),
+            Some(AgentCmd::Finish {
+                summary,
+                title,
+                attn,
+            }) => std::process::exit(crate::cmd::agent_finish::run(summary, title, attn)),
             Some(AgentCmd::Done {
                 summary,
                 pr,
@@ -337,6 +350,7 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
             Some(AgentCmd::Launch {
                 harness,
                 host,
+                needs,
                 seed,
                 seed_file,
                 yolo,
@@ -347,7 +361,12 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
                 add_dir,
                 one_shot,
                 passthrough,
-            }) => cmd::agent::emit_agent_launch(
+            }) => {
+                let host = match host.as_deref() {
+                    Some("auto") => cmd::agent::mesh::place::choose(cfg, harness.as_deref(), &needs),
+                    _ => host,
+                };
+                cmd::agent::emit_agent_launch(
                 cfg,
                 harness,
                 host.as_deref(),
@@ -361,7 +380,8 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
                 add_dir,
                 one_shot,
                 passthrough,
-            ),
+            )
+            }
         },
         CmdAutomation::Sessions { action } => match action {
             None => emit_sessions(cfg, json),

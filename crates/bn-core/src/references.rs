@@ -346,6 +346,9 @@ pub fn sections(body: &str) -> Vec<(String, String)> {
     out
 }
 
+mod keep;
+pub use keep::replace_keeping;
+
 /// The section of `body` whose heading matches `section`, ignoring case and treating `-`, `_`
 /// and spaces alike (`key-files` finds `## Key Files`).
 pub fn section_of(body: &str, section: &str) -> Option<String> {
@@ -404,6 +407,52 @@ fn heading_for(section: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     format!("## {title}")
+}
+
+/// The fact with its provenance suffix. `src` appends `(src: <src>, today)`, `observed` appends
+/// `(observed, today)`; with neither, the text must already end in one of those forms. An unsourced
+/// bullet reads the same as a guess, so it is refused rather than recorded.
+pub fn with_provenance(text: &str, src: Option<&str>, observed: bool) -> Result<String, String> {
+    let text = text.trim();
+    let today = crate::util::today();
+    match (src.map(str::trim).filter(|s| !s.is_empty()), observed) {
+        (Some(_), true) => Err("give --src or --observed, not both".into()),
+        (Some(src), false) => Ok(format!("{text} (src: {src}, {today})")),
+        (None, true) => Ok(format!("{text} (observed, {today})")),
+        (None, false) if has_provenance(text) => Ok(text.to_string()),
+        (None, false) => Err(
+            "no provenance: pass --src <path> or --observed, or end the fact with \
+             `(src: <path>, YYYY-MM-DD)` / `(observed, YYYY-MM-DD)`"
+                .into(),
+        ),
+    }
+}
+
+/// Does `text` end with `(src: …, YYYY-MM-DD)` or `(observed, YYYY-MM-DD)`?
+fn has_provenance(text: &str) -> bool {
+    let Some(inner) = text
+        .strip_suffix(')')
+        .and_then(|t| t.rsplit_once('('))
+        .map(|(_, i)| i)
+    else {
+        return false;
+    };
+    let Some((kind, date)) = inner.rsplit_once(", ") else {
+        return false;
+    };
+    let date_ok = date.len() == 10
+        && date.chars().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                c == '-'
+            } else {
+                c.is_ascii_digit()
+            }
+        });
+    date_ok
+        && (kind == "observed"
+            || kind
+                .strip_prefix("src: ")
+                .is_some_and(|s| !s.trim().is_empty()))
 }
 
 /// Record one fact in `scope`'s `name` note, under `section` (default `Facts`), as a bullet.
@@ -764,5 +813,38 @@ mod tests {
         assert_eq!(heading_for("gotchas"), "## Gotchas");
         assert_eq!(heading_for("key-files"), "## Key Files");
         assert_eq!(heading_for("## Sources"), "## Sources");
+    }
+}
+
+#[cfg(test)]
+mod provenance_tests {
+    use super::*;
+
+    #[test]
+    fn a_fact_without_provenance_is_refused() {
+        assert!(with_provenance("cargo needs mold", None, false).is_err());
+        assert!(with_provenance("x (see notes)", None, false).is_err());
+        assert!(with_provenance("x (src: , 2026-01-02)", None, false).is_err());
+    }
+
+    #[test]
+    fn a_fact_already_carrying_provenance_passes_unchanged() {
+        for t in ["x (src: .nvmrc, 2026-09-03)", "x (observed, 2026-09-03)"] {
+            assert_eq!(with_provenance(t, None, false).unwrap(), t);
+        }
+    }
+
+    #[test]
+    fn flags_add_the_suffix_with_today() {
+        let today = crate::util::today();
+        assert_eq!(
+            with_provenance("x", Some("build.sh"), false).unwrap(),
+            format!("x (src: build.sh, {today})")
+        );
+        assert_eq!(
+            with_provenance("x", None, true).unwrap(),
+            format!("x (observed, {today})")
+        );
+        assert!(with_provenance("x", Some("a"), true).is_err());
     }
 }

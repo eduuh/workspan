@@ -30,14 +30,36 @@ use std::collections::BTreeMap;
 /// fleet's own idle grace keeps one notion of "long enough for something to show up" in bn.
 pub const RESERVATION_TTL_SECS: i64 = crate::fleet_gc::DEFAULT_MIN_IDLE_SECS;
 
+/// How ready a free slot's build is — the "warm" half of the model, independent of tenancy.
+///
+/// Warmth only orders free slots for [`pick_for`]; it never makes a slot busy. A stale slot is
+/// still a better lease than a cold one (its deps are there, only the last few commits are not
+/// built), and the `pool warm` cron is what moves it back to [`Warmth::Fresh`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Warmth {
+    /// Built successfully at the current base tip (or the tip could not be resolved, so the last
+    /// build is the best anyone knows).
+    Fresh,
+    /// Built, but at an older base than the current tip.
+    Stale,
+    /// A live checkout with no successful build behind it since it was created.
+    Unbuilt,
+}
+
 /// What one slot is, derived from [`SlotFacts`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlotState {
     /// No usable checkout on disk — never created, or left broken by an interrupted `worktree add`.
     /// Acquiring it means building it first.
     Cold,
-    /// A live checkout with nobody in it, nothing uncommitted, and no live reservation. Free.
-    Idle,
+    /// A live checkout with nobody in it, nothing uncommitted, and nothing holding it. Free.
+    ///
+    /// `branch` is still recorded: a slot an agent finished in is clean and quiet but still on its
+    /// branch, and re-dispatching that branch should land back in it ([`Pick::Reuse`]).
+    Idle {
+        branch: Option<String>,
+        warmth: Warmth,
+    },
     /// Spoken for. `branch` is what the checkout holds (`None` while detached at base).
     Busy {
         branch: Option<String>,
@@ -53,14 +75,17 @@ pub enum BusyReason {
     Occupied(String),
     /// Uncommitted work. Never reset out from under anyone, whatever else is true.
     Dirty(usize),
+    /// An explicit `wt pool get` hold, kept until `wt pool return`. Covers a caller that works from
+    /// its own shell (`--path --no-tmux`) and so is never observable as an occupant.
+    Held,
     /// The detached comparison half of slot `owner`'s tenancy — idle by design, not free.
     Paired(u32),
     /// Reserved by an acquisition whose agent has not appeared yet.
     Reserved,
 }
 
-/// What the caller observed about one slot. The I/O (git, tmux, the registry, the reservation
-/// file) belongs to `bn-cli`; the rule for reading it lives here.
+/// What the caller observed about one slot. The I/O (git, tmux, the registry, the pool's small
+/// state file) belongs to `bn-wt`; the rule for reading it lives here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlotFacts {
     /// A real git worktree is on disk (not a directory left by an interrupted checkout).
@@ -71,14 +96,22 @@ pub struct SlotFacts {
     pub occupants: Vec<String>,
     /// Uncommitted tracked+untracked entries.
     pub dirty: usize,
+    /// An explicit hold on this slot is in force — see [`hold_live`] for when a recorded one is.
+    pub held: bool,
     /// A reservation for this slot was taken less than [`RESERVATION_TTL_SECS`] ago.
     pub reserved: bool,
     /// This slot is the comparison half of slot `owner`'s tenancy.
     pub paired_to: Option<u32>,
+    /// The base commit the slot's last successful build was stamped at; `None` when it has not
+    /// been built since its checkout was created.
+    pub built_at: Option<String>,
 }
 
 /// Read one slot's facts as a state. The whole occupancy rule, in one place.
-pub fn slot_state(f: &SlotFacts) -> SlotState {
+///
+/// `base` is the pool's current base tip (`origin/<primary>`), used only to tell a fresh build from
+/// a stale one; `None` when it could not be resolved.
+pub fn slot_state(f: &SlotFacts, base: Option<&str>) -> SlotState {
     if !f.live {
         return SlotState::Cold;
     }
@@ -92,26 +125,58 @@ pub fn slot_state(f: &SlotFacts) -> SlotState {
     if f.dirty > 0 {
         return busy(BusyReason::Dirty(f.dirty));
     }
+    if f.held {
+        return busy(BusyReason::Held);
+    }
     if let Some(owner) = f.paired_to {
         return busy(BusyReason::Paired(owner));
     }
     if f.reserved {
         return busy(BusyReason::Reserved);
     }
-    SlotState::Idle
+    let warmth = match (f.built_at.as_deref(), base) {
+        (None, _) => Warmth::Unbuilt,
+        (Some(built), Some(tip)) if built != tip => Warmth::Stale,
+        _ => Warmth::Fresh,
+    };
+    SlotState::Idle {
+        branch: f.branch.clone(),
+        warmth,
+    }
+}
+
+/// Whether a recorded hold still stands, from the boot it was taken in and the current boot.
+///
+/// A hold has no observable tenant by construction, so nothing derived can end it — only `return`
+/// does. The one exception is a restart: a hold from a previous boot belongs to a shell that no
+/// longer exists. Either boot id unknown (off Linux, or an old record) keeps the hold, because a
+/// leaked hold costs a `return` and a lost one resets a checkout under somebody.
+pub fn hold_live(hold_boot: Option<&str>, current_boot: Option<&str>) -> bool {
+    match (hold_boot, current_boot) {
+        (Some(held), Some(now)) => held == now,
+        _ => true,
+    }
 }
 
 impl SlotState {
     /// Whether this slot can be handed to a new tenant.
     pub fn free(&self) -> bool {
-        matches!(self, SlotState::Idle | SlotState::Cold)
+        matches!(self, SlotState::Idle { .. } | SlotState::Cold)
     }
 
     /// The branch the checkout holds, if any — `None` for a cold or detached slot.
     pub fn branch(&self) -> Option<&str> {
         match self {
-            SlotState::Busy { branch, .. } => branch.as_deref(),
-            _ => None,
+            SlotState::Idle { branch, .. } | SlotState::Busy { branch, .. } => branch.as_deref(),
+            SlotState::Cold => None,
+        }
+    }
+
+    /// How costly it is to hand this slot out: lower is warmer. Only meaningful for free slots.
+    fn cost(&self) -> u8 {
+        match self {
+            SlotState::Idle { warmth, .. } => *warmth as u8,
+            SlotState::Cold | SlotState::Busy { .. } => Warmth::Unbuilt as u8 + 1,
         }
     }
 }
@@ -131,55 +196,127 @@ pub enum Pick {
 /// Pick a worker slot for `branch` given every slot's state, keyed by slot number.
 ///
 /// Reuse beats take, so re-dispatching a branch lands back in its own checkout instead of opening a
-/// second one on it — including when that checkout has gone quiet, where the old ledger drew the
-/// line between "already running" and "ran here once" and wedged a repo whenever it guessed wrong.
-/// Here the branch is either checked out somewhere or it isn't, and either way the answer is the
-/// same one the next call will give.
+/// second one on it — including when that checkout has gone quiet. Here the branch is either
+/// checked out somewhere or it isn't, and either way the answer is the same one the next call will
+/// give.
+///
+/// Otherwise the warmest free slot wins — fresh, then stale, then unbuilt, then cold — lowest
+/// number breaking ties. A slot missing from `states` has never been created: cold, built on demand.
 ///
 /// Slot [`crate::agent::MAIN_POOL_SLOT`] is never picked: it is the reserved main slot.
 pub fn pick_for(branch: &str, states: &BTreeMap<u32, SlotState>, size: usize) -> Pick {
-    let mut workers = crate::agent::MAIN_POOL_SLOT + 1..=size as u32;
+    let workers = crate::agent::MAIN_POOL_SLOT + 1..=size as u32;
     if let Some(n) = workers
         .clone()
         .find(|n| states.get(n).and_then(SlotState::branch) == Some(branch))
     {
         return Pick::Reuse(n);
     }
-    // A slot missing from `states` has never been created — free, and built on demand.
-    match workers.find(|n| states.get(n).is_none_or(SlotState::free)) {
-        Some(n) => Pick::Take(n),
-        None => Pick::Full,
+    let cold = SlotState::Cold;
+    workers
+        .map(|n| (n, states.get(&n).unwrap_or(&cold)))
+        .filter(|(_, s)| s.free())
+        .min_by_key(|(n, s)| (s.cost(), *n))
+        .map_or(Pick::Full, |(n, _)| Pick::Take(n))
+}
+
+/// What `wt pool return` may do with a slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Return {
+    /// Drop the slot's hold, reservation and pairing, and reset the checkout to detached base —
+    /// keeping its ignored build output, so it comes back warm.
+    Reset,
+    /// Nothing on disk to reset: only drop the records.
+    Forget,
+    /// Not without `--force` (or ever, for a comparison half). Carries the reason.
+    Refuse(BusyReason),
+}
+
+/// Decide a return from the slot's facts. Returning is what *ends* a hold, a reservation and a
+/// pairing, so none of those block it; only somebody in the checkout or work in it does, and
+/// `force` is the single axis that relaxes them. A comparison half is returned with its owner.
+pub fn return_plan(f: &SlotFacts, force: bool) -> Return {
+    if let Some(owner) = f.paired_to {
+        return Return::Refuse(BusyReason::Paired(owner));
     }
+    if !f.live {
+        return Return::Forget;
+    }
+    if !force {
+        if let Some(who) = f.occupants.first() {
+            return Return::Refuse(BusyReason::Occupied(who.clone()));
+        }
+        if f.dirty > 0 {
+            return Return::Refuse(BusyReason::Dirty(f.dirty));
+        }
+    }
+    Return::Reset
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const TIP: Option<&str> = Some("tip");
+
     fn live(branch: Option<&str>) -> SlotFacts {
         SlotFacts {
             live: true,
             branch: branch.map(str::to_string),
+            built_at: Some("tip".to_string()),
             ..SlotFacts::default()
         }
     }
 
+    fn idle(branch: Option<&str>, warmth: Warmth) -> SlotState {
+        SlotState::Idle {
+            branch: branch.map(str::to_string),
+            warmth,
+        }
+    }
+
+    fn busy(branch: Option<&str>, why: BusyReason) -> SlotState {
+        SlotState::Busy {
+            branch: branch.map(str::to_string),
+            why,
+        }
+    }
+
+    fn busy_on(branch: &str) -> SlotState {
+        busy(Some(branch), BusyReason::Occupied(branch.to_string()))
+    }
+
+    // --- slot_state -------------------------------------------------------------------------
+
     #[test]
-    fn a_detached_empty_checkout_is_idle() {
-        assert_eq!(slot_state(&live(None)), SlotState::Idle);
+    fn a_detached_empty_built_checkout_is_fresh_idle() {
+        assert_eq!(slot_state(&live(None), TIP), idle(None, Warmth::Fresh));
     }
 
     #[test]
     fn a_missing_checkout_is_cold_and_still_free() {
-        assert_eq!(slot_state(&SlotFacts::default()), SlotState::Cold);
+        assert_eq!(slot_state(&SlotFacts::default(), TIP), SlotState::Cold);
         assert!(SlotState::Cold.free());
     }
 
     #[test]
-    fn a_branch_nobody_is_in_and_has_not_dirtied_is_free() {
+    fn a_branch_nobody_is_in_and_has_not_dirtied_is_free_and_keeps_its_branch() {
         // The case the old ledger got wrong for eight hours: an agent finished, the checkout is
-        // clean, nothing is running. It is free — and `pick_for` still reuses it for that branch.
-        assert_eq!(slot_state(&live(Some("feat"))), SlotState::Idle);
+        // clean, nothing is running. It is free — and still knows its branch, so it can be reused.
+        let s = slot_state(&live(Some("feat")), TIP);
+        assert!(s.free());
+        assert_eq!(s.branch(), Some("feat"));
+    }
+
+    #[test]
+    fn warmth_compares_the_build_stamp_to_the_base_tip() {
+        let mut f = live(None);
+        assert_eq!(slot_state(&f, TIP), idle(None, Warmth::Fresh));
+        assert_eq!(slot_state(&f, Some("newer")), idle(None, Warmth::Stale));
+        // An unresolvable tip cannot prove the build stale.
+        assert_eq!(slot_state(&f, None), idle(None, Warmth::Fresh));
+        f.built_at = None;
+        assert_eq!(slot_state(&f, TIP), idle(None, Warmth::Unbuilt));
     }
 
     #[test]
@@ -187,13 +324,11 @@ mod tests {
         let mut f = live(Some("feat"));
         f.occupants = vec!["feat".to_string()];
         f.dirty = 3;
+        f.held = true;
         f.reserved = true;
         assert_eq!(
-            slot_state(&f),
-            SlotState::Busy {
-                branch: Some("feat".to_string()),
-                why: BusyReason::Occupied("feat".to_string()),
-            }
+            slot_state(&f, TIP),
+            busy(Some("feat"), BusyReason::Occupied("feat".to_string()))
         );
     }
 
@@ -201,27 +336,27 @@ mod tests {
     fn uncommitted_work_holds_a_slot_with_nobody_in_it() {
         let mut f = live(Some("feat"));
         f.dirty = 2;
-        assert!(!slot_state(&f).free());
+        f.held = true;
         assert_eq!(
-            slot_state(&f),
-            SlotState::Busy {
-                branch: Some("feat".to_string()),
-                why: BusyReason::Dirty(2),
-            }
+            slot_state(&f, TIP),
+            busy(Some("feat"), BusyReason::Dirty(2))
         );
+    }
+
+    #[test]
+    fn a_hold_keeps_a_slot_whose_holder_is_never_seen() {
+        // `wt pool get --path --no-tmux`: the caller works from its own shell, so nothing derived
+        // will ever show it in there. The hold is the only evidence, and it lasts until return.
+        let mut f = live(Some("feat"));
+        f.held = true;
+        assert_eq!(slot_state(&f, TIP), busy(Some("feat"), BusyReason::Held));
     }
 
     #[test]
     fn a_comparison_half_is_held_by_its_owner_not_by_anything_in_it() {
         let mut f = live(None);
         f.paired_to = Some(3);
-        assert_eq!(
-            slot_state(&f),
-            SlotState::Busy {
-                branch: None,
-                why: BusyReason::Paired(3),
-            }
-        );
+        assert_eq!(slot_state(&f, TIP), busy(None, BusyReason::Paired(3)));
     }
 
     #[test]
@@ -231,48 +366,72 @@ mod tests {
         let mut f = live(Some("feat"));
         f.reserved = true;
         assert_eq!(
-            slot_state(&f),
-            SlotState::Busy {
-                branch: Some("feat".to_string()),
-                why: BusyReason::Reserved,
-            }
+            slot_state(&f, TIP),
+            busy(Some("feat"), BusyReason::Reserved)
         );
     }
 
-    fn busy_on(branch: &str) -> SlotState {
-        SlotState::Busy {
-            branch: Some(branch.to_string()),
-            why: BusyReason::Occupied(branch.to_string()),
-        }
+    // --- hold_live --------------------------------------------------------------------------
+
+    #[test]
+    fn a_hold_from_a_previous_boot_is_void() {
+        assert!(!hold_live(Some("a"), Some("b")));
+        assert!(hold_live(Some("a"), Some("a")));
     }
 
     #[test]
+    fn an_unknown_boot_keeps_the_hold() {
+        assert!(hold_live(None, Some("a")));
+        assert!(hold_live(Some("a"), None));
+    }
+
+    // --- pick_for ---------------------------------------------------------------------------
+
+    #[test]
     fn a_branch_already_checked_out_is_reused_wherever_it_sits() {
-        let states = BTreeMap::from([(2, SlotState::Idle), (3, busy_on("feat"))]);
+        let states = BTreeMap::from([(2, idle(None, Warmth::Fresh)), (3, busy_on("feat"))]);
         assert_eq!(pick_for("feat", &states, 4), Pick::Reuse(3));
     }
 
     #[test]
-    fn a_quiet_slot_still_on_the_branch_is_reused_rather_than_switched() {
+    fn a_quiet_clean_slot_still_on_the_branch_is_reused_rather_than_switched() {
         // Reuse is decided from the checkout, not from whether anyone is home — so a re-dispatch
-        // lands back in its own warm checkout instead of switching the branch into a fresh slot
-        // and leaving two checkouts on it.
+        // lands back in its own warm checkout instead of leaving two checkouts on the branch.
         let states = BTreeMap::from([
-            (
-                2,
-                SlotState::Busy {
-                    branch: Some("feat".to_string()),
-                    why: BusyReason::Dirty(1),
-                },
-            ),
-            (3, SlotState::Idle),
+            (2, idle(None, Warmth::Fresh)),
+            (3, idle(Some("feat"), Warmth::Stale)),
         ]);
-        assert_eq!(pick_for("feat", &states, 4), Pick::Reuse(2));
+        assert_eq!(pick_for("feat", &states, 4), Pick::Reuse(3));
+
+        let dirty = BTreeMap::from([(2, busy(Some("feat"), BusyReason::Dirty(1)))]);
+        assert_eq!(pick_for("feat", &dirty, 4), Pick::Reuse(2));
     }
 
     #[test]
-    fn otherwise_the_lowest_free_worker_is_taken() {
-        let states = BTreeMap::from([(2, busy_on("other")), (3, SlotState::Idle)]);
+    fn the_warmest_free_slot_wins_before_the_lowest_number() {
+        let states = BTreeMap::from([
+            (2, SlotState::Cold),
+            (3, idle(None, Warmth::Unbuilt)),
+            (4, idle(None, Warmth::Stale)),
+            (5, idle(None, Warmth::Fresh)),
+        ]);
+        assert_eq!(pick_for("feat", &states, 5), Pick::Take(5));
+
+        let no_fresh = BTreeMap::from([
+            (2, SlotState::Cold),
+            (3, idle(None, Warmth::Unbuilt)),
+            (4, idle(None, Warmth::Stale)),
+        ]);
+        assert_eq!(pick_for("feat", &no_fresh, 5), Pick::Take(4));
+    }
+
+    #[test]
+    fn equally_warm_slots_go_lowest_first() {
+        let states = BTreeMap::from([
+            (2, busy_on("other")),
+            (3, idle(None, Warmth::Fresh)),
+            (4, idle(None, Warmth::Fresh)),
+        ]);
         assert_eq!(pick_for("feat", &states, 4), Pick::Take(3));
     }
 
@@ -285,7 +444,7 @@ mod tests {
     #[test]
     fn the_main_slot_is_never_picked_for_a_worker() {
         // Free and lowest-numbered, and still not a candidate: slot 1 is the reserved main slot.
-        let states = BTreeMap::from([(1, SlotState::Idle), (2, busy_on("other"))]);
+        let states = BTreeMap::from([(1, idle(None, Warmth::Fresh)), (2, busy_on("other"))]);
         assert_eq!(pick_for("feat", &states, 2), Pick::Full);
 
         // …not even when it is the slot holding the very branch being asked for. Slot 2 has never
@@ -296,7 +455,49 @@ mod tests {
 
     #[test]
     fn every_worker_busy_is_a_full_pool() {
-        let states = BTreeMap::from([(2, busy_on("a")), (3, busy_on("b"))]);
+        let states = BTreeMap::from([(2, busy_on("a")), (3, busy(None, BusyReason::Held))]);
         assert_eq!(pick_for("c", &states, 3), Pick::Full);
+    }
+
+    // --- return_plan ------------------------------------------------------------------------
+
+    #[test]
+    fn returning_ends_holds_and_reservations_rather_than_being_blocked_by_them() {
+        let mut f = live(Some("feat"));
+        f.held = true;
+        f.reserved = true;
+        assert_eq!(return_plan(&f, false), Return::Reset);
+    }
+
+    #[test]
+    fn an_occupant_or_uncommitted_work_refuses_a_return_without_force() {
+        let mut f = live(Some("feat"));
+        f.occupants = vec!["agent".to_string()];
+        assert_eq!(
+            return_plan(&f, false),
+            Return::Refuse(BusyReason::Occupied("agent".to_string()))
+        );
+        assert_eq!(return_plan(&f, true), Return::Reset);
+
+        let mut d = live(Some("feat"));
+        d.dirty = 4;
+        assert_eq!(return_plan(&d, false), Return::Refuse(BusyReason::Dirty(4)));
+        assert_eq!(return_plan(&d, true), Return::Reset);
+    }
+
+    #[test]
+    fn a_comparison_half_is_returned_through_its_owner_even_with_force() {
+        let mut f = live(None);
+        f.paired_to = Some(3);
+        assert_eq!(return_plan(&f, true), Return::Refuse(BusyReason::Paired(3)));
+    }
+
+    #[test]
+    fn a_slot_with_nothing_on_disk_only_drops_its_records() {
+        let f = SlotFacts {
+            held: true,
+            ..SlotFacts::default()
+        };
+        assert_eq!(return_plan(&f, false), Return::Forget);
     }
 }

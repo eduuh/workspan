@@ -41,14 +41,58 @@ pub(crate) enum ForgeAppCmd {
         yes: bool,
     },
     /// Where the key comes from (never the key), whether the MCP session opens, the projects goals
-    /// with their repositories, and how many agent tasks are open and claimed.
+    /// with their repositories, how many agent tasks are open and claimed, and the agent loop's
+    /// state on this machine (endpoint, claimer, held runs).
     Status,
+    /// Experimental: connect this machine in one step. Uses a saved sign-in, Forge key or MCP
+    /// entry; with none, signs in with OAuth in your default browser (as Forge's MCP connection
+    /// settings describe), asking once for the client secret shown there. Then it checks the
+    /// connection and runs a tick straight away. `--mesh` connects every mesh machine too.
+    Connect {
+        /// Use a pasted `fam_` agent key instead of the OAuth sign-in (for pipes and scripts).
+        #[arg(long, conflicts_with = "automate")]
+        paste: bool,
+        /// Mint a `fam_` agent key by automating a dedicated browser profile (`workspan forge
+        /// login`) instead of the OAuth sign-in.
+        #[arg(long)]
+        automate: bool,
+        /// Then connect every mesh machine too, sending the key over ssh stdin.
+        #[arg(long)]
+        mesh: bool,
+        /// Make Forge the task provider (`[tasks] provider = "forge"` in this machine's config.toml)
+        /// without asking.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Experimental: tick every `--every` seconds in the foreground, so work is picked up in
+    /// seconds rather than at the next five-minute tick. Ctrl-C stops it.
+    Watch {
+        /// Seconds between ticks.
+        #[arg(long, default_value_t = 30)]
+        every: u64,
+    },
+    /// Run one agent-loop tick now: reconcile held runs, then claim and dispatch at most one task.
+    RunOnce,
+    /// Give a task back to Forge without finishing it, and kill its local agent if one is running.
+    Release {
+        /// The Forge activity id.
+        id: String,
+    },
     /// Run the Forge agent loop once: claim open tasks assigned to the agent member whose
     /// repository is cloned and allowed here, start each claim with `workspan dispatch --task`, then
     /// complete tasks whose PR has merged. Nothing runs it automatically; run it by hand or from
     /// your own cron. Each step does its work at most once a minute.
     Sweep {
         /// The most unfinished claims this machine holds at once (claimed, no PR yet).
+        #[arg(long, default_value_t = 1)]
+        max: usize,
+    },
+    /// Why this machine would or would not claim one Forge task, check by check (the sweep's own
+    /// filters), plus the completion checks once it has a PR. Exits 1 when any check fails.
+    Doctor {
+        /// The Forge activity id.
+        id: String,
+        /// The same --max the sweep runs with.
         #[arg(long, default_value_t = 1)]
         max: usize,
     },

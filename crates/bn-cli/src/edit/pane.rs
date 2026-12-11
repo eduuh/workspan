@@ -41,14 +41,7 @@ fn s(v: &str) -> String {
     v.to_string()
 }
 
-/// Is this editor an nvim we can drive over a socket? Only nvim understands `--listen`, so a
-/// `$EDITOR` of anything else gets a plain pane and loses the RPC half rather than failing to start.
-pub(crate) fn is_nvim(editor_bin: &str) -> bool {
-    Path::new(editor_bin)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n == "nvim" || n == "nvim.appimage")
-}
+pub(crate) use bn_core::editor::is_nvim;
 
 /// `$EDITOR`, defaulting to nvim — matching every other editor spawn in bn.
 pub(crate) fn editor_bin() -> String {

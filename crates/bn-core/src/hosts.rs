@@ -17,6 +17,8 @@ pub struct HostExtra {
     /// Whether `workspan` is installed on the target. `false` = connect works but dispatch/preview
     /// degrade; unset = unknown (probed at dispatch time).
     pub bn: Option<bool>,
+    /// The login user there, for a mesh machine whose ssh block workspan writes (a tailnet peer).
+    pub user: Option<String>,
 }
 
 /// A connectable host: an ssh-config alias plus its `[hosts]` enrichment.

@@ -22,7 +22,7 @@
 # also re-fires on the day's first workspan event via `workspan run meetings --if-stale`).
 set -eu
 
-workspan="${BN:-$HOME/.config/bn/workspan}"
+bn="${BN:-$HOME/.config/bn/workspan}"
 . "$(dirname "$0")/lib/m365-json.sh"   # m365_query_json — WorkIQ + local Copilot JSON normalizer
 
 command -v workiq >/dev/null 2>&1 || { echo "meetings: workiq not found — skipping" >&2; exit 0; }

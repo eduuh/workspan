@@ -13,6 +13,33 @@ pub(crate) enum ReposCmd {
     /// The inventory: every bare clone under the worktree layout's bare root, with its default
     /// branch, branch/worktree counts and last-commit age. The default when no subcommand is given.
     List,
+    /// Every branch worktree across the fleet that needs you: uncommitted changes, commits not
+    /// pushed (or no upstream at all), and how far it trails the repo's default branch. Local
+    /// only — no fetch, no PR lookup — so "behind" is against the last fetched remote ref.
+    Status {
+        /// Also list worktrees with nothing to do (clean and pushed).
+        #[arg(long)]
+        all: bool,
+        /// Restrict to these repos by name (repeatable). Default: every cloned repo.
+        #[arg(long, value_name = "NAME")]
+        repo: Vec<String>,
+    },
+    /// Search code across the fleet: `git grep` in every repo's default-branch worktree, in
+    /// parallel, one `repo/path:line: text` row per match. `--pick` opens the matches in fzf with
+    /// a preview and sends the chosen one to `$EDITOR +line`.
+    Grep {
+        /// A `git grep` basic regex.
+        pattern: String,
+        /// Match case-insensitively.
+        #[arg(short = 'i', long)]
+        ignore_case: bool,
+        /// Restrict to these repos by name (repeatable). Default: every cloned repo.
+        #[arg(long, value_name = "NAME")]
+        repo: Vec<String>,
+        /// Choose a match in fzf and open it in `$EDITOR`.
+        #[arg(long)]
+        pick: bool,
+    },
     /// Run a command once per repo, in parallel, and report every repo's exit code.
     ///
     /// Runs in each repo's default-branch worktree (`<worktree_dir>/<repo>/main`), which every

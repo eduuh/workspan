@@ -16,8 +16,9 @@ command with its wrong output, or a behaviour you observed in the running app. A
 prove it against that same reproduction on the PR head: the reproduction now passes and
 `workspan verify` is green. A green gate alone validates nothing that nobody reproduced.
 
-When the workflow completes green: push the exact gated commit, open the PR, then run
-`workspan agent done --summary '<what you did, and how the reproduction now passes>' --pr <url>`.
+When the workflow completes green, with the gated commit made:
+`~/.config/bn/repo/config/workflow/bin/finish.sh agent '<what you did, and how the reproduction now passes>'`.
+It pushes, opens or finds the PR, and runs `workspan agent done --pr <url>`.
 
 For code-changing workflows, the ONLY finish without a PR is an issue that cannot be reproduced. Record every attempt with
 the assigned task's context/provider, then run `workspan agent done --report-only --summary 'not reproducible: <what you tried>'`.

@@ -69,7 +69,8 @@ struct Snapshot {
 
 /// The Forge-backed [`TaskStore`].
 pub struct ForgeTaskStore {
-    api: Option<Arc<dyn ForgeApi>>,
+    /// The Forge tools, or why there are none (no key, or a sign-in that could not refresh).
+    api: Result<Arc<dyn ForgeApi>, String>,
     snapshot: Mutex<Snapshot>,
     /// Where the id high-water mark persists. `None` keeps it in memory only.
     ids: Option<IdMark>,
@@ -79,7 +80,7 @@ impl ForgeTaskStore {
     /// A store over `api`.
     pub fn new(api: Arc<dyn ForgeApi>) -> ForgeTaskStore {
         ForgeTaskStore {
-            api: Some(api),
+            api: Ok(api),
             snapshot: Mutex::new(Snapshot::default()),
             ids: None,
         }
@@ -87,8 +88,13 @@ impl ForgeTaskStore {
 
     /// A store with no key: every call fails with [`super::missing_token_error`].
     pub fn without_token() -> ForgeTaskStore {
+        ForgeTaskStore::unusable(super::missing_token_error())
+    }
+
+    /// A store every call of which fails with `why`.
+    fn unusable(why: io::Error) -> ForgeTaskStore {
         ForgeTaskStore {
-            api: None,
+            api: Err(why.to_string()),
             snapshot: Mutex::new(Snapshot::default()),
             ids: None,
         }
@@ -104,8 +110,9 @@ impl ForgeTaskStore {
     /// through the process's shared client ([`super::session::api_for`]), with the id mark in the
     /// state directory.
     pub fn from_config(cfg: &Config) -> ForgeTaskStore {
-        let Some((token, _)) = super::resolve_token() else {
-            return ForgeTaskStore::without_token();
+        let token = match super::resolve_token() {
+            Ok((token, _)) => token,
+            Err(e) => return ForgeTaskStore::unusable(e),
         };
         let url = cfg.tasks_forge_url.trim();
         let state = std::env::var("BN_STATE_DIR")
@@ -120,7 +127,9 @@ impl ForgeTaskStore {
     /// The Forge tools behind this store, for callers that need more than the task list (the
     /// claim sweep, `workspan forge status`).
     pub fn api(&self) -> io::Result<&dyn ForgeApi> {
-        self.api.as_deref().ok_or_else(super::missing_token_error)
+        self.api
+            .as_deref()
+            .map_err(|why| io::Error::new(io::ErrorKind::PermissionDenied, why.clone()))
     }
 
     /// The activity id behind workspan id `id`, as of the last load.

@@ -51,15 +51,15 @@ for file in config/jobs/*.sh; do
     "$shell_hits"
 
   if grep -Eq 'agency[[:space:]]+copilot|m365_query_json|bn_prompt' "$file"; then
-    if ! grep -Eq '^[[:space:]]*[^#].*(agents|skills)[[:space:]]+render' "$file"; then
+    if ! grep -Eq '^[[:space:]]*[^#[:space:]].*(agents|skills)[[:space:]]+render' "$file"; then
       printf '%s\n' \
         "Prompt-backed shell job $file does not call 'workspan agents render' or 'workspan skills render'." >&2
       failed=1
     fi
   fi
 
-  if grep -Eq '^[[:space:]]*[^#].*agency[[:space:]]+copilot' "$file"; then
-    if ! grep -Eq '^[[:space:]]*[^#].*agents[[:space:]]+render' "$file"; then
+  if grep -Eq '^[[:space:]]*[^#[:space:]].*agency[[:space:]]+copilot' "$file"; then
+    if ! grep -Eq '^[[:space:]]*[^#[:space:]].*agents[[:space:]]+render' "$file"; then
       printf '%s\n' \
         "Agent-backed shell job $file must obtain its role prompt with 'workspan agents render'." >&2
       failed=1

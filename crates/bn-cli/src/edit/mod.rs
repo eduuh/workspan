@@ -3,8 +3,7 @@
 //! Replaces the disposable `prefix e` popup (`display-popup -E 'nvim .'`), where nvim was a direct
 //! child of the popup and the only way out was quitting it. Here the editor is a real pane that
 //! *hides* — broken out into a detached hold session and joined back on demand — so buffers, undo
-//! and LSP survive being dismissed. `config/workflow/docs/tmux.md` has documented this behaviour
-//! all along; this is the code catching up to it.
+//! and LSP survive being dismissed.
 //!
 //! Identity, socket derivation and the tmux option names live in [`bn_core::editor`]; the state
 //! machine in [`session`]; the tmux argv in [`pane`]. Everything here is orchestration.
@@ -105,7 +104,7 @@ pub(crate) struct LandArgs {
     /// The command the agent terminal runs. Omit for a plain shell.
     #[arg(long)]
     pub(crate) agent_cmd: Option<String>,
-    /// Re-apply even if this landing already happened.
+    /// Re-apply even if this landing already happened, and open even on an empty diff.
     #[arg(long)]
     pub(crate) force: bool,
 }
@@ -185,6 +184,14 @@ pub(crate) fn route(cfg: &Config, cmd: EditCmd, json: bool) {
         EditCmd::Land(a) => Some(a.clone()),
         _ => None,
     };
+    if let Some(a) = land_args.as_ref().filter(|a| !a.no_diff) {
+        let base = land::resolve_base(&sess.target, a.base.as_deref());
+        match land::preflight(&sess.target.worktree, &base) {
+            Ok(summary) => eprintln!("workspan edit land: {summary}"),
+            Err(e) if !a.force => fail_edit(json, &e),
+            Err(e) => eprintln!("workspan edit land: {e}"),
+        }
+    }
     let prepared = match &land_args {
         Some(a) => match prepare_land(cfg, &sess, a) {
             Ok(p) => Some(p),

@@ -127,6 +127,24 @@ jobs:
           fi
           rustup show
 
+      # Keep this runner's build output between runs. checkout's default `git clean -ffdx` wipes
+      # target/, so every run compiled the workspace and all its dependencies from scratch: about
+      # 11 minutes of a 12-minute lane. The output now lives beside the per-runner toolchain and
+      # target/ links to it, so the checkout stays clean and target/debug/workspan still resolves.
+      # One runner runs one job at a time, so the directory is never shared by two builds at once.
+      # Over 20 GB it starts again from empty, so stale artifacts cannot grow without bound.
+      - name: Keep the build cache
+        run: |
+          cache="$HOME/ci-rust/$RUNNER_NAME/target"
+          if [ -d "$cache" ] && [ "$(du -sm "$cache" | cut -f1)" -gt 20000 ]; then
+            echo "build cache over 20 GB; starting again from empty"
+            rm -rf "$cache"
+          fi
+          mkdir -p "$cache"
+          rm -rf target
+          ln -s "$cache" target
+          echo "build cache: $cache ($(du -sh "$cache" | cut -f1))"
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
@@ -177,6 +195,9 @@ jobs:
       - name: Installer tmux floor
         run: bash scripts/check-install-tmux.sh
 
+      - name: Installer piped from curl
+        run: bash scripts/check-install-bootstrap.sh
+
       - name: Installer stow packages
         run: bash scripts/check-install-stow.sh
 
@@ -194,6 +215,9 @@ jobs:
 
       - name: Entire project setup
         run: python3 scripts/test-entire-setup.py
+
+      - name: Workflow scripts skills call
+        run: python3 scripts/test-workflow-scripts.py
 
       - name: Task and execution workflow retirement
         run: python3 scripts/test-state-retirement.py
@@ -261,6 +285,24 @@ jobs:
               sh -s -- -y --default-toolchain none --no-modify-path
           fi
           rustup show
+
+      # Keep this runner's build output between runs. checkout's default `git clean -ffdx` wipes
+      # target/, so every run compiled the workspace and all its dependencies from scratch: about
+      # 11 minutes of a 12-minute lane. The output now lives beside the per-runner toolchain and
+      # target/ links to it, so the checkout stays clean and target/debug/workspan still resolves.
+      # One runner runs one job at a time, so the directory is never shared by two builds at once.
+      # Over 20 GB it starts again from empty, so stale artifacts cannot grow without bound.
+      - name: Keep the build cache
+        run: |
+          cache="$HOME/ci-rust/$RUNNER_NAME/target"
+          if [ -d "$cache" ] && [ "$(du -sm "$cache" | cut -f1)" -gt 20000 ]; then
+            echo "build cache over 20 GB; starting again from empty"
+            rm -rf "$cache"
+          fi
+          mkdir -p "$cache"
+          rm -rf target
+          ln -s "$cache" target
+          echo "build cache: $cache ($(du -sh "$cache" | cut -f1))"
 
       # The suite SKIPS individual cases when tmux is absent, which is right for a developer
       # laptop and wrong for a gate: a lane that silently skips its whole reason for existing

@@ -4,10 +4,12 @@
 //! command surface: the paste path, the status report, and the hand-off to [`login`], which drives
 //! the browser.
 
+mod doctor;
 mod login;
 mod playwright;
 pub(crate) mod sweep;
 
+use crate::cmd::forge_agent::{emit_forge_agent as agent, ForgeAgentCmd as AgentCmd};
 use crate::*;
 use bn_core::forge_app::{self, client::ForgeApi};
 use std::io::{BufRead, IsTerminal, Read};
@@ -58,7 +60,26 @@ pub(crate) fn run(cfg: &Config, action: ForgeAppCmd, json: bool) -> i32 {
             }
         }
         ForgeAppCmd::Status => status(cfg, json),
+        ForgeAppCmd::Connect {
+            paste,
+            automate,
+            mesh,
+            yes,
+        } => agent(
+            cfg,
+            AgentCmd::Connect {
+                paste,
+                automate,
+                mesh,
+                yes,
+            },
+            json,
+        ),
+        ForgeAppCmd::Watch { every } => agent(cfg, AgentCmd::Watch { every }, json),
+        ForgeAppCmd::RunOnce => agent(cfg, AgentCmd::RunOnce, json),
+        ForgeAppCmd::Release { id } => agent(cfg, AgentCmd::Release { id }, json),
         ForgeAppCmd::Sweep { max } => sweep::run(cfg, max, json),
+        ForgeAppCmd::Doctor { id, max } => doctor::run(cfg, &id, max, json),
         ForgeAppCmd::List { agent, task, limit } => {
             crate::cmd::forge::run(cfg, ForgeCmd::List { agent, task, limit }, json);
             0
@@ -144,8 +165,12 @@ pub(crate) fn api_origin(forge_url: &str) -> String {
 }
 
 fn save_key(key: &str) -> Result<std::path::PathBuf, String> {
+    let key = &forge_app::normalize_pasted_key(key);
     if !forge_app::looks_like_key(key) {
-        return Err("that is not a Forge family key (expected fam_...); nothing was saved".into());
+        return Err(format!(
+            "that is not a Forge family key: {}; nothing was saved",
+            forge_app::key_rejection(key)
+        ));
     }
     forge_app::write_token(key).map_err(|e| format!("could not save the Forge key: {e}"))
 }
@@ -187,8 +212,15 @@ fn login_paste(json: bool) -> i32 {
     let key = if stdin.is_terminal() {
         eprint!("Paste the Forge key (fam_...), then press Enter: ");
         let echo_off = set_echo(false);
+        // Skip blank lines: a stray Enter (say, from confirming the command) is not a key.
         let mut line = String::new();
-        let read = stdin.lock().read_line(&mut line);
+        let read = loop {
+            line.clear();
+            match stdin.lock().read_line(&mut line) {
+                Ok(n) if n > 0 && line.trim().is_empty() => continue,
+                other => break other,
+            }
+        };
         if echo_off {
             set_echo(true);
         }
@@ -250,15 +282,19 @@ fn status(cfg: &Config, json: bool) -> i32 {
         endpoint: cfg.tasks_forge_url.clone(),
         ..StatusReport::default()
     };
-    let Some((token, source)) = forge_app::resolve_token() else {
-        let msg = forge_app::missing_token_error().to_string();
+    let (token, source) = match forge_app::resolve_token() {
+        Ok(found) => found,
+        Err(e) => {
+        let msg = e.to_string();
         if json {
             println!("{}", Envelope::failure("forge status", "no_token", msg).to_json());
         } else {
             print_status(&report);
+            crate::cmd::forge_agent::print_agent_status(cfg);
             eprintln!("workspan forge status: {msg}");
         }
         return 1;
+        }
     };
     report.token_source = Some(source.describe());
     let api = forge_app::client::HttpForgeApi::new(cfg.tasks_forge_url.clone(), token);
@@ -276,7 +312,8 @@ fn status(cfg: &Config, json: bool) -> i32 {
     }
     let ok = report.session.is_some();
     if json {
-        let data = serde_json::to_value(&report).unwrap_or_default();
+        let mut data = serde_json::to_value(&report).unwrap_or_default();
+        data["agent"] = crate::cmd::forge_agent::agent_status_json(cfg);
         let env = if ok {
             Envelope::success("forge status", data)
         } else {
@@ -289,6 +326,7 @@ fn status(cfg: &Config, json: bool) -> i32 {
         println!("{}", env.to_json());
     } else {
         print_status(&report);
+        crate::cmd::forge_agent::print_agent_status(cfg);
     }
     i32::from(!ok)
 }

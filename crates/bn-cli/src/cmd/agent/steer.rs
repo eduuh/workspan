@@ -20,6 +20,7 @@ use bn_core::agent::Key;
 /// The message outbox lives beside this file; declared here so `agent.rs` stays at its size budget.
 #[path = "outbox.rs"]
 pub(crate) mod outbox;
+pub(crate) mod wire;
 
 /// Build the `-p --resume` command for a harness (shared by the sync + detached steer paths).
 /// `None` for an unknown harness.
@@ -507,19 +508,21 @@ fn fail_msg(code: &str, msg: &str, as_json: bool) -> ! {
     } else {
         eprintln!("workspan agent msg: {msg}");
     }
-    std::process::exit(1);
+    // A relaying machine reads "no live agent here" apart from other failures: nothing was typed,
+    // so it may look elsewhere.
+    std::process::exit(if code == "no_live_agent" { super::mesh::NOT_LIVE_EXIT } else { 1 });
 }
 
 /// A message that did not land: parked in the outbox (outbox.rs) for the watchdog to retry, so it
 /// is never lost, and reported as queued. Hard failure only on the receiving end of a relay (the
 /// sender parks it) or inside a retry (the flush keeps it).
-fn undelivered(to: &str, from: &str, text: &str, code: &str, why: &str, as_json: bool) -> ! {
+fn undelivered(to: &str, from: &str, text: &str, wire: &wire::Wire, code: &str, why: &str, as_json: bool) -> ! {
     let parked_elsewhere = std::env::var_os(super::mesh::NO_MESH_ENV).is_some()
         || std::env::var_os(outbox::RETRY_ENV).is_some();
     if parked_elsewhere {
         fail_msg(code, why, as_json);
     }
-    let Ok(id) = outbox::park(to, from, text, why) else {
+    let Ok(id) = outbox::park(to, from, text, wire, why) else {
         fail_msg(code, &format!("{why} (and the outbox could not be written)"), as_json);
     };
     if as_json {
@@ -563,6 +566,16 @@ fn pane_sender() -> Option<String> {
     (!repo.is_empty() && !branch.is_empty()).then(|| format!("{repo}:{branch}"))
 }
 
+/// The machine `target` was launched to with `--host`, unless this call was itself relayed (the
+/// receiving machine must not hop again).
+fn launched_host(cfg: &Config, target: &str) -> Option<String> {
+    if std::env::var_os(super::mesh::NO_MESH_ENV).is_some() {
+        return None;
+    }
+    let (repo, branch) = target.split_once(':')?;
+    super::recorded_host(cfg, repo, branch)
+}
+
 /// Message another live agent, peer to peer: `workspan agent msg <repo:branch> "<text>"`.
 ///
 /// Where `workspan agent send` is a human (or the dashboard) steering an agent, this is one agent asking
@@ -578,6 +591,7 @@ pub(crate) fn emit_agent_msg(
     target: &str,
     text: &str,
     from: Option<&str>,
+    wire: wire::Wire,
     as_json: bool,
 ) {
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -591,23 +605,69 @@ pub(crate) fn emit_agent_msg(
         Ok(sender) => sender,
         Err((code, msg)) => fail_msg(code, &msg, as_json),
     };
+    // Minted here once, by the machine that sends; every later hop and retry carries it.
+    let wire = wire::Wire {
+        id: Some(wire.id.unwrap_or_else(wire::new_id)),
+        ..wire
+    };
+    if [&wire.id, &wire.reply_to].into_iter().flatten().any(|id| !wire::plain_id(id)) {
+        fail_msg("bad_id", "a message id is letters, digits and dashes", as_json);
+    }
+    let id = wire.id.clone().unwrap_or_default();
+    // A reply whose asker is blocked in `workspan agent ask --wait` here goes to that wait, not
+    // into its pane, so the answer is not read twice.
+    if let Some(ask) = wire.reply_to.as_deref().filter(|a| wire::awaited(a)) {
+        if wire::hand_reply(ask, &sender, text).is_ok() {
+            if as_json {
+                let data = serde_json::json!({ "from": sender, "to": target, "text": text, "delivered": true, "id": id, "handed_to_wait": ask });
+                println!("{}", Envelope::success("agent_msg", data).to_json());
+            } else {
+                println!("→ {target} (answered its waiting ask {ask}): {text}");
+            }
+            std::process::exit(0);
+        }
+    }
+    // Already typed here: a retry after a delivery whose confirmation was lost on the way back.
+    if wire::seen(&id) {
+        if as_json {
+            let data = serde_json::json!({ "from": sender, "to": target, "text": text, "delivered": true, "id": id, "duplicate": true });
+            println!("{}", Envelope::success("agent_msg", data).to_json());
+        } else {
+            println!("→ {target}: already delivered ({id})");
+        }
+        std::process::exit(0);
+    }
+    // An agent launched to another machine (`--host`) is steered by that machine's own workspan:
+    // one ssh in place of a round trip for every pane read and key. A machine without workspan
+    // falls through to steering its tmux from here.
+    if let Some(host) = launched_host(cfg, target) {
+        match super::mesh::send_to(&host, target, text, &sender, &wire, as_json) {
+            0 => std::process::exit(0),
+            super::mesh::NOT_FOUND => {}
+            code => undelivered(target, &sender, text, &wire,
+                "relay_failed",
+                &format!("{host}, where {target} runs, could not deliver it (exit {code})"),
+                as_json,
+            ),
+        }
+    }
     if let Some(prompt) = super::read_prompt(cfg, target, bn_core::agent::PROMPT_SCAN_LINES) {
         let why = format!("{target} is waiting on a dialog ({})", prompt.kind.label());
-        undelivered(target, &sender, text, "prompt_pending", &why, as_json);
+        undelivered(target, &sender, text, &wire, "prompt_pending", &why, as_json);
     }
     let liveness = resolve_agent_transport(cfg, target).liveness();
     if liveness == bn_core::agent::Liveness::Exited {
         // The window is there but nothing in it reads: the agent exited back to its shell. Typing
         // would lose the message (or run it as a command). A shell in the branch's checkout here
         // must not hide the agent itself, live on another machine of the mesh: ask the mesh first.
-        match super::mesh::relay(target, text, &sender, as_json) {
+        match super::mesh::relay(target, text, &sender, &wire, as_json) {
             Some(super::mesh::Relay::Sent { code: 0 }) => std::process::exit(0),
-            _ => undelivered(target, &sender, text, "no_live_agent", &format!("{target}'s window is open but no agent is running in it"), as_json),
+            _ => undelivered(target, &sender, text, &wire, "no_live_agent", &format!("{target}'s window is open but no agent is running in it"), as_json),
         }
     }
     if liveness != bn_core::agent::Liveness::Live {
         // Not here: the agent may be live on another machine of the tunnel mesh (mesh.rs).
-        let (code, why) = match super::mesh::relay(target, text, &sender, as_json) {
+        let (code, why) = match super::mesh::relay(target, text, &sender, &wire, as_json) {
             Some(super::mesh::Relay::Sent { code: 0 }) => std::process::exit(0),
             Some(super::mesh::Relay::Sent { code }) => (
                 "relay_failed",
@@ -637,17 +697,23 @@ pub(crate) fn emit_agent_msg(
                 format!("{target} has no live agent window — `workspan agent live` lists who can be reached"),
             ),
         };
-        undelivered(target, &sender, text, code, &why, as_json);
+        undelivered(target, &sender, text, &wire, code, &why, as_json);
     }
 
     // Same verification caveat as `send`: on a pane that was already working, "a spinner is up"
     // proves nothing, so an unconfirmed submit there is a *queued* message, not a lost one.
     let was_working =
         super::pane_state(cfg, target) == Some(bn_core::orchestrate::PaneState::Working);
-    let (confirmed, pasted) = deliver_via_keys(cfg, target, &peer_envelope(&sender, text));
+    let (confirmed, pasted) = deliver_via_keys(cfg, target, &wire.line(&sender, text));
     // Typed while the agent works, a confirmed message waits its turn in the harness's queue.
     let queued = was_working && confirmed;
     let delivered = confirmed || queued;
+    if delivered {
+        wire::mark_seen(&id);
+        if wire.ask {
+            wire::record_ask(&id, &sender);
+        }
+    }
 
     let mut fields = serde_json::Map::new();
     fields.insert("from".into(), sender.clone().into());
@@ -661,7 +727,7 @@ pub(crate) fn emit_agent_msg(
     if as_json {
         let data = serde_json::json!({
             "from": sender, "to": target, "text": text,
-            "delivered": delivered, "pasted": pasted, "confirmed": confirmed, "queued": queued,
+            "delivered": delivered, "pasted": pasted, "confirmed": confirmed, "queued": queued, "id": id,
         });
         if !delivered {
             let (code, why) = if pasted {
@@ -669,7 +735,7 @@ pub(crate) fn emit_agent_msg(
             } else {
                 ("send_failed", "no such tmux window, or tmux absent")
             };
-            undelivered(target, &sender, text, code, why, as_json);
+            undelivered(target, &sender, text, &wire, code, why, as_json);
         }
         println!("{}", Envelope::success("agent_msg", data).to_json());
     } else if queued {
@@ -678,9 +744,9 @@ pub(crate) fn emit_agent_msg(
     } else if confirmed {
         println!("→ {target}: {text}");
     } else if !pasted {
-        undelivered(target, &sender, text, "send_failed", "no tmux window to paste into", as_json);
+        undelivered(target, &sender, text, &wire, "send_failed", "no tmux window to paste into", as_json);
     } else {
-        undelivered(target, &sender, text, "unconfirmed_submit", "pasted but the submit was not confirmed", as_json);
+        undelivered(target, &sender, text, &wire, "unconfirmed_submit", "pasted but the submit was not confirmed", as_json);
     }
 }
 

@@ -49,4 +49,24 @@ pub(crate) enum MachineCmd {
     },
     /// Every mesh node joined from here: whether ssh works each way, its workspan, its live agents.
     Mesh,
+    /// Your Tailscale devices as mesh machines: workspan machine tailnet [--sync].
+    ///
+    /// Mesh machines are your own untagged linux and macOS devices on the tailnet. `--sync` writes
+    /// a managed tailnet block per machine into ~/.ssh/config (reached by MagicDNS name over Tailscale
+    /// SSH, trust pinned to the host keys in the netmap) and checks `workspan --version` on each.
+    /// The tunnel watchdog runs it every pass.
+    Tailnet {
+        /// Write ssh config and check each machine (otherwise show the last sync).
+        #[arg(long)]
+        sync: bool,
+    },
+    /// Send files to one of your Tailscale devices with Taildrop: workspan machine send <file>... <device>.
+    ///
+    /// The device is a mesh machine's name or any device's tailnet name (a phone too). It lands in
+    /// that device's Taildrop inbox; on linux, `tailscale file get <dir>` there collects it.
+    Send {
+        /// The files, then the device.
+        #[arg(required = true, num_args = 2..)]
+        args: Vec<String>,
+    },
 }

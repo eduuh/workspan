@@ -70,6 +70,15 @@ What a machine should do less of. Usually set in that machine's own file.
 | `diff_gate` | `false` | Require diff-only reviews before a dispatched ship PR lands. |
 | `diff_gate_reviews` | `2` | Approving diff-only reviews the gate requires. |
 
+### `[blog]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `repo` | `"bits-and-atoms"` | Repo holding the posts that document your repos. |
+| `branch` | `"main"` | Branch readers see; `workspan blog` reads posts from it. |
+| `posts_dir` | `"posts"` | Folder of posts in that repo. |
+| `url` | `"https://eduuh.com/blog"` | Base URL of a post; the slug is appended. |
+
 ### `[proof]`
 
 | Key | Default | Meaning |
@@ -123,6 +132,10 @@ What a machine should do less of. Usually set in that machine's own file.
 | `cooldown_mins` | `30` | How often a still-true condition may notify again. |
 | `daily_budget` | `12` | Notifications per day. |
 | `source_budget` | `4` | One source's share of the daily budget. |
+| `ntfy_topic` | none | Phone push for waits you are away from: an agent that has wanted you 10+ minutes while no tmux client has had a keypress for as long is sent (once per wait, batched) to this ntfy topic. Letters, digits, `_` and `-` only. Unset, nothing leaves the machine. The message names the windows (`session:index branch · state`). |
+| `ntfy_server` | `https://ntfy.sh` | The ntfy server for `ntfy_topic`; set it to a self-hosted one to keep window names off the public server. |
+
+A server that refuses anonymous publishing (`auth-default-access: deny-all`) needs an access token: put it in `~/.config/bn/ntfy-token` (mode 600), either the bare `tk_…` or ntfy's `user:tk_…[:label]` form. It is read only when a push is sent, and stays on this machine.
 
 ### `[staff]`
 
@@ -225,7 +238,7 @@ account guidance if you need higher rate limits.
 
 Works Forge activities assigned to a family's agent member. The machine opts in by having an HTTP MCP server in `~/.claude.json` whose `Authorization` header carries an agent `fam_` key (Forge Settings → Family → Create agent key). The `forge-agent` job runs every five minutes from `tick-5m`. Each tick heartbeats or reports the runs this machine holds, then claims at most one task whose project repo URL matches a repo cloned here and runs `workspan dispatch --agent` on it.
 
-A claim is a lease, not a lock. While the agent runs, the tick renews it. If the machine dies, the lease expires and another machine can claim the task. When the agent runs `workspan agent done`, workspan kills its window and completes the activity, with the branch's PR in a comment. If the window disappears first, or the run passes `max_runtime_mins`, workspan marks the activity Blocked instead. Use `workspan forge agent status`, `run-once` and `release <id>` to inspect or steer it by hand.
+A claim is a lease, not a lock. While the agent runs, the tick renews it. If the machine dies, the lease expires and another machine can claim the task. When the agent runs `workspan agent done`, workspan kills its window and completes the activity, with the branch's PR in a comment. If the window disappears first, or the run passes `max_runtime_mins`, workspan marks the activity Blocked instead. Use `workspan forge status`, `run-once` and `release <id>` to inspect or steer it by hand (`workspan forge-agent …` still works as an alias).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -236,6 +249,13 @@ A claim is a lease, not a lock. While the agent runs, the tick renews it. If the
 | `max_runtime_mins` | `120` | Kill a run older than this and report it blocked. |
 | `harness` | dispatch's choice | `claude` or `copilot` for the dispatched agent. |
 | `mcp_config` | `~/.claude.json` | JSON file with an `mcpServers` map to find the Forge entry in. Use a separate file so your own Claude sessions don't act as the agent. `BN_FORGE_AGENT_MCP_CONFIG` overrides it. |
+| `experimental` | `false` | Turns on the fast-connect path. `BN_FORGE_EXPERIMENTAL=1` also turns it on. See below. |
+
+**Experimental fast connect.** With `experimental` on:
+- `workspan forge connect` connects the machine in one step. It uses a saved credential (a Forge MCP entry, the `forge login` key, or an earlier sign-in). With none, it signs in with OAuth in your default browser, the way Forge's **Settings → Family → MCP connection** describes: authorization code with PKCE over a loopback redirect. It asks once for the client secret shown there and keeps it with the tokens in `<config_dir>/forge-oauth.json` (0600, never synced); tokens refresh on their own. `--paste` takes a `fam_` agent key instead, and `--automate` mints one through a dedicated browser profile. It checks the connection, prints the round-trip time and the number of claimable tasks, and offers to set `[tasks] provider = "forge"` in **this machine's** config.toml. It never touches the shared file, because a machine whose workspan cannot sign in yet would lose `workspan task`. Then it runs a tick straight away.
+- Each tick reuses one in-process MCP session for all its calls, instead of starting a new `workspan-mcp --forge-call` process for each call.
+- `workspan forge connect --mesh` then connects every mesh machine the same way. The key travels over ssh stdin. This works with a `fam_` key only; with an OAuth sign-in, run `connect` on each machine. To make those machines' own ticks use experimental mode, set `experimental = true` in the shared config.toml.
+- `workspan forge watch [--every 30]` ticks in the foreground, so a task starts within seconds of being assigned.
 
 ### `[log]`
 

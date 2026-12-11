@@ -9,7 +9,8 @@ Configure build/verification for `{{repo}}`, not product code.
 
 1. Read manifests, CI, pinned toolchains, existing scripts, and repo references before choosing
    commands. Preserve working gates and unrelated settings.
-2. Use shared `<storage-root>/jobs/<repo>/` scripts or committed `.bn/jobs/`. Keep `/bin/sh`
+2. Use shared `<storage-root>/jobs/<repo>/` scripts or committed `.bn/jobs/`; start from
+   `workspan cmd setup-workspan`, which scaffolds them from the manifests. Keep `/bin/sh`
    scripts portable and idempotent. Add standalone test/lint scripts only when real commands
    exist; `[repo.<name>].verify` can select an existing complete native gate.
 3. Exercise the smallest relevant entry point, then `workspan verify`. Do not upgrade packages,

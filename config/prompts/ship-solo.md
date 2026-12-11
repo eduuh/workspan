@@ -21,3 +21,5 @@ Task: {{task}}. Source: {{url}}.
 5. Verify the reproduction and acceptance criteria with `workspan verify` and the relevant
    repository checks. Follow commit privacy, PR and editor handoff requirements.
    Do not claim completion without evidence.
+6. The blog documents the user's repos. If `workspan blog stale --repo <repo>` lists a post your
+   change made wrong, refresh it with `blog-refresh` and link its PR from yours.

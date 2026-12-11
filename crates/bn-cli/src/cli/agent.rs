@@ -60,10 +60,14 @@ pub(crate) enum AgentCmd {
         /// Minutes of quiet before an agent is flagged *stuck*.
         #[arg(long, default_value_t = bn_core::agent::DEFAULT_STUCK_MINS)]
         stuck: i64,
-        /// Also list the live agents on every other mesh machine (the `workspan tunnel` and `workspan mesh`
-        /// blocks in ~/.ssh/config), asked over ssh at once: who `workspan agent msg` can reach.
+        /// Also list the live agents on every other mesh machine (the tailnet, tunnel and mesh
+        /// blocks in ~/.ssh/config): who `workspan agent msg` can reach. From the mesh directory
+        /// when it is under 150s old, else asked over ssh at once.
         #[arg(long)]
         mesh: bool,
+        /// With --mesh: ask every machine now, and refresh the directory.
+        #[arg(long, requires = "mesh")]
+        fresh: bool,
     },
     /// Messages `workspan agent msg` could not deliver yet, parked for retry so none is ever lost:
     /// workspan agent outbox [--flush]. The tunnel watchdog flushes every minute.
@@ -106,6 +110,19 @@ pub(crate) enum AgentCmd {
         /// Actually push + open the PR (default: dry-run report).
         #[arg(long)]
         yes: bool,
+    },
+    /// The mechanical end of a code-changing task: refuse uncommitted work, push, find or open the
+    /// draft PR, then `agent done --pr` (or with --attn, `attn done --link`; without commits,
+    /// `attn done --notes`). Without commits and without --attn it refuses.
+    Finish {
+        /// One-line summary of what was done.
+        summary: String,
+        /// PR title when one is opened (a conventional-commit line). Default: the branch name.
+        #[arg(long)]
+        title: Option<String>,
+        /// Close this attention item instead of reporting to the orchestrator.
+        #[arg(long)]
+        attn: Option<String>,
     },
     /// Signal completion back to the orchestrator (the agent runs this when it finishes) — the
     /// event-driven push. Raises a durable, keyed attention item (source `agent`, carrying repo/
@@ -178,6 +195,40 @@ pub(crate) enum AgentCmd {
         /// Who the message is from, as `repo:branch`. Defaults to the current worktree's.
         #[arg(long, value_name = "REPO:BRANCH")]
         from: Option<String>,
+        /// The message id, minted by the sending machine and carried by relays and retries.
+        #[arg(long, hide = true)]
+        id: Option<String>,
+        /// The message is an ask (see `workspan agent ask`).
+        #[arg(long, hide = true)]
+        ask: bool,
+        /// The message answers this ask (see `workspan agent reply`).
+        #[arg(long, hide = true, value_name = "ID")]
+        reply_to: Option<String>,
+    },
+    /// Ask another live agent something and get its answer back: workspan agent ask <repo:branch>
+    /// "<question>" [--wait <secs>]. The question is delivered like `msg`, with an id and the
+    /// command that answers it (`workspan agent reply <id> "..."`). With --wait this blocks until
+    /// the answer comes and prints it; without, or after the wait, the answer is typed into your
+    /// pane as `[workspan reply from <repo:branch> to <id>] …`.
+    Ask {
+        /// `repo:branch` of the agent to ask.
+        target: String,
+        /// The question.
+        text: String,
+        /// Who is asking, as `repo:branch`. Defaults to the current worktree's.
+        #[arg(long, value_name = "REPO:BRANCH")]
+        from: Option<String>,
+        /// Wait up to this many seconds for the answer and print it.
+        #[arg(long, value_name = "SECS")]
+        wait: Option<u64>,
+    },
+    /// Answer an ask delivered to you: workspan agent reply <id> "<answer>". The id is in the
+    /// `[workspan ask from … id=<id>]` line; the answer goes back to whoever asked, wherever it runs.
+    Reply {
+        /// The ask's id.
+        id: String,
+        /// The answer.
+        text: String,
     },
     /// Kill a running agent: its process tree, its tmux window, its agent lease and its warm pool
     /// slot (`repo:branch`, the `target` from `workspan agent live`). The hard stop the web dashboard's
@@ -373,9 +424,15 @@ pub(crate) enum AgentCmd {
         /// Harness to launch: `copilot` (default) or `claude`.
         #[arg(value_name = "HARNESS")]
         harness: Option<String>,
-        /// Launch on a remote host alias from `[hosts]` / `~/.ssh/config`.
+        /// Launch on a remote host alias from `[hosts]` / `~/.ssh/config`. `auto` lets the mesh
+        /// choose: a ready machine (not under load or swap pressure) that has the harness and every
+        /// `--need` label, preferring a warm pool slot for this repo, then the most free memory.
         #[arg(long)]
         host: Option<String>,
+        /// With `--host auto`: a label the machine must advertise (`os:linux`, `pool:<repo>`,
+        /// `skill:<name>`, … as `workspan worker status` lists them). Repeatable.
+        #[arg(long = "need", value_name = "LABEL", requires = "host")]
+        needs: Vec<String>,
         /// Seed the first turn of a FRESH session with this prompt (ignored when resuming).
         #[arg(long)]
         seed: Option<String>,

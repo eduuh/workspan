@@ -4,7 +4,7 @@
 # the graph instead of re-reading files. Sourced by install.sh and its check. Full mode installs the
 # CLI with uv and registers graphify's own skill for both harnesses (~/.claude/skills/graphify,
 # ~/.copilot/skills/graphify); upstream owns that skill, so workspan ships no copy of it. Per-repo hooks
-# stay opt-in through the setup-bn skill. Set BN_SKIP_GRAPHIFY=1 to skip.
+# stay opt-in through the setup-workspan skill. Set BN_SKIP_GRAPHIFY=1 to skip.
 #
 # Best-effort, same posture as the upstream skills: no uv or a failed step is a warning, never
 # fatal, and every call is fed no stdin so a prompt cannot hang an unattended install.

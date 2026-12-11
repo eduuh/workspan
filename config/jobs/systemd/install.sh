@@ -6,13 +6,12 @@
 # run missed while WSL was down catches up on next boot, then prunes any workspan timer no longer in the
 # manifest. Idempotent: re-run any time to reconcile. Linux + systemd only (e.g. systemd-enabled
 # WSL). On WSL these fire reliably because the single Windows keepalive task
-# (config/jobs/windows/install.ps1) holds WSL up — see config/jobs/README.md.
+# (config/jobs/windows/install.ps1) holds WSL up.
 set -eu
 
 if ! command -v systemctl >/dev/null 2>&1; then
   echo "bn-systemd: systemctl not found — this installer is for systemd hosts only." >&2
-  echo "  On stock WSL (no systemd) drive 'workspan run <job>' from Windows Task Scheduler;" >&2
-  echo "  see config/jobs/README.md." >&2
+  echo "  On stock WSL (no systemd) drive 'workspan run <job>' from Windows Task Scheduler." >&2
   exit 1
 fi
 

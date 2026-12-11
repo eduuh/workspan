@@ -22,7 +22,8 @@ pub(crate) enum CmdAutomation {
     },
     /// Jump to whatever needs you (prefix `j`): an fzf popup stacking live tmux windows that need
     /// you (waiting / done / blocker badges) over the cross-repo `workspan next` queue. ↵ switches to the
-    /// window or opens the link; ctrl-r reloads. Plain list when fzf is absent.
+    /// window or opens the link; ctrl-p shows the preview; ctrl-r reloads. Plain list when fzf is
+    /// absent.
     Jump {
         /// Fast-path (prefix Tab): jump straight to the top-ranked window, no picker.
         #[arg(long)]
@@ -34,6 +35,9 @@ pub(crate) enum CmdAutomation {
         /// Session-scoped window picker (every session).
         #[arg(long)]
         session: bool,
+        /// Go back (prefix `BSpace`): return to the window the last jump left. Again goes forward.
+        #[arg(long)]
+        back: bool,
         /// Internal: the fzf callback stage a `jump` session re-invokes (list/preview).
         #[arg(long, hide = true, value_enum)]
         pick_stage: Option<jump::JumpStage>,

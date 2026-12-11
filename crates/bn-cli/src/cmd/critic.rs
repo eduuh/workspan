@@ -254,6 +254,25 @@ pub(crate) fn run_critic_dispatch(
     }
 }
 
+/// A `--pass` needs a green `workspan verify` at the head under review: a Verify proof with exit 0,
+/// taken on a clean tree at `sha`. The critique workflow says "pass only if verify is green"; this
+/// makes it a check instead of a promise.
+fn verify_green_at(proofs: &[bn_core::proof::Proof], sha: Option<&str>) -> Result<(), String> {
+    let sha = sha.ok_or("cannot resolve the head under review — run from its worktree")?;
+    let runs: Vec<&bn_core::proof::Proof> = proofs
+        .iter()
+        .filter(|p| p.kind == bn_core::proof::Kind::Verify && p.sha.as_deref() == Some(sha))
+        .collect();
+    if runs.is_empty() {
+        return Err(format!("no `workspan verify` run recorded at {}", &sha[..sha.len().min(10)]));
+    }
+    if runs.iter().any(|p| p.exit == Some(0) && !p.dirty) {
+        Ok(())
+    } else {
+        Err(format!("`workspan verify` at {} did not pass on a clean tree", &sha[..sha.len().min(10)]))
+    }
+}
+
 /// `workspan critic verdict` — record the critic's ruling and drive the loop-back (r17 §1.4).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_critic_verdict(
@@ -300,6 +319,24 @@ pub(crate) fn run_critic_verdict(
         repo: repo.clone(),
         branch: branch.replace('/', "-"),
     };
+
+    if pass {
+        let critic_ctx = Resolved {
+            repo: exec_ctx.repo.clone(),
+            branch: format!("critic-{}", exec_ctx.branch),
+        };
+        let sha = bn_core::proof::head(cfg, &exec_ctx)
+            .sha
+            .or_else(|| ctx.and_then(|c| bn_core::proof::head(cfg, c).sha));
+        let proofs: Vec<bn_core::proof::Proof> = [Some(&exec_ctx), Some(&critic_ctx), ctx]
+            .into_iter()
+            .flatten()
+            .flat_map(|c| bn_core::proof::list(cfg, c).proofs)
+            .collect();
+        if let Err(why) = verify_green_at(&proofs, sha.as_deref()) {
+            fail_json(json, "critic", "verify-not-green", &format!("refusing --pass: {why}"));
+        }
+    }
 
     let verdict = if pass { Verdict::Pass } else { Verdict::Fail };
     let key = critique_key(&repo, &branch);
@@ -505,4 +542,29 @@ fn evidence_lines(cfg: &Config, ctx: &Resolved) -> Vec<String> {
         ));
     }
     out
+}
+
+#[cfg(test)]
+mod verify_gate_tests {
+    use super::verify_green_at;
+    use bn_core::proof::{Kind, Proof};
+
+    fn run(sha: &str, exit: i32, dirty: bool) -> Proof {
+        serde_yaml::from_str::<Proof>(&format!(
+            "id: p1\nkind: verify\ntitle: t\nsha: {sha}\ndirty: {dirty}\nauthor: a\ncreated: c\nsource: s\nexit: {exit}\n"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn pass_needs_a_clean_green_verify_at_the_head() {
+        assert!(verify_green_at(&[run("abc", 0, false)], Some("abc")).is_ok());
+        assert!(verify_green_at(&[run("abc", 1, false)], Some("abc")).is_err());
+        assert!(verify_green_at(&[run("abc", 0, true)], Some("abc")).is_err());
+        assert!(verify_green_at(&[run("old", 0, false)], Some("abc")).is_err());
+        assert!(verify_green_at(&[], None).is_err());
+        let mut other = run("abc", 0, false);
+        other.kind = Kind::Test;
+        assert!(verify_green_at(&[other], Some("abc")).is_err());
+    }
 }

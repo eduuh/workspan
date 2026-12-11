@@ -19,6 +19,7 @@ pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
             json || build_json,
         )),
         CmdMisc::Cost { by, window, live } => emit_cost(cfg, by.as_deref(), window, live, json),
+        CmdMisc::Hook { action } => cmd::hook::run(action),
         CmdMisc::Worker { action } => std::process::exit(emit_worker(cfg, action, json)),
         CmdMisc::ForgeAgent { action } => std::process::exit(
             crate::cmd::forge_agent::emit_forge_agent(cfg, action, json),
@@ -114,6 +115,12 @@ pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
         }
         CmdMisc::Schema { command } => {
             let code = crate::cmd::schema::emit_schema(command, json);
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
+        CmdMisc::Blog { action } => {
+            let code = crate::cmd::blog::emit_blog(cfg, action, json);
             if code != 0 {
                 std::process::exit(code);
             }

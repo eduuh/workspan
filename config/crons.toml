@@ -16,7 +16,11 @@ description = "bn — wake reactor and sole owner of attention toasts: ONE batch
 # Merged-worktree reclamation runs on a schedule (`wt-cleanup`, below). It touches only a worktree
 # whose PR is confirmed MERGED, refuses a dirty conventional worktree, and handles a pool slot by
 # committing any uncommitted work onto its branch *before* returning it, so the reset has nothing
-# left to destroy. It still never evicts a working agent or a live pane.
+# left to destroy. It still never evicts a working agent or a live pane. The same pass also removes
+# the checkout of a branch worktree idle for two weeks (clean, nothing unpushed, nobody in it); the
+# branch is kept, so `wt add <branch>` restores it and nothing is lost. The same pass, plus
+# `wt-prune` (lost registrations, stale pool leases), also runs as `idle-cleanup` on `tick-5m`
+# whenever tmux is quiet and load is low, so an idle machine is tidied well before the next slot.
 # The rest stays MANUAL — no cron — because it can kill or delete without a merged PR behind it:
 #   workspan run fleet-reap — GC orphaned agent process trees + dead tmux windows
 #   workspan tmux-prune   — remove tmux sessions that name no repository
@@ -47,7 +51,8 @@ job = "tick-5m"
 on_calendar = "*:0/5"
 persistent = true
 randomized_delay = "30s"
-description = "bn — 5-minute tick: coord-tick (due watchdogs), attention-sync (refresh the prefix-J attention cache), tmux-reconcile, tmux-keylog"
+network = true
+description = "bn — 5-minute tick: coord-tick (due watchdogs), attention-sync (refresh the prefix-J attention cache), tmux-reconcile, tmux-keylog, forge-agent, idle-cleanup (wt-cleanup + wt-prune when tmux is quiet and load is low, at most every 15m)"
 
 [[cron]]
 job = "tick-10m"
@@ -70,7 +75,7 @@ on_calendar = "*:0/15"
 persistent = true
 randomized_delay = "1m"
 network = true
-description = "bn — 15-minute tick: main-sync (every repo has a main worktree, clean and current, and a main slot at the same commit), auto-review-poll (re-fetch active PRs, reclaim completed), cron-health (failing-cron watchdog)"
+description = "bn — 15-minute tick: main-sync (every repo has a main worktree, clean and current, and a main slot at the same commit), cron-reconcile (re-register timers when the cron manifests changed), auto-review-poll (re-fetch active PRs, reclaim completed), cron-health (failing-cron watchdog)"
 
 [[cron]]
 job = "refresh-all"
@@ -92,7 +97,7 @@ description = "bn — reinstall the CLI when bn/main advances: install.sh --core
 # (.github/workflows/release.yml), never by a workstation. The `nightly-release` job that used to
 # live here had each host build main and upload its own platform's assets to a rolling tag, which
 # meant the published release was only as fresh as the last machine that happened to be awake —
-# darwin sat two days behind linux the day this was removed. See docs/releases.md.
+# darwin sat two days behind linux the day this was removed.
 
 [[cron]]
 job = "sync-state"
@@ -115,6 +120,13 @@ on_calendar = "Mon *-*-* 06:00:00"
 persistent = true
 randomized_delay = "10m"
 description = "bn — weekly metrics scorecard snapshot"
+
+[[cron]]
+job = "blog-stale"
+on_calendar = "*-*-* 06:00:00"
+persistent = true
+randomized_delay = "10m"
+description = "bn — raise an attention item per repo whose blog posts or README links have drifted from the code (workspan blog stale)"
 
 [[cron]]
 job = "weekly-insights"
@@ -144,7 +156,7 @@ on_calendar = "*:5/30"
 persistent = true
 randomized_delay = "3m"
 network = true
-description = "bn — reclaim merged-PR worktrees across all repos: remove clean ones, rescue-commit then return merged pool slots, reap leaked pipeline scratch checkouts (wt-cleanup)"
+description = "bn — reclaim merged-PR worktrees across all repos: remove clean ones, rescue-commit then return merged pool slots, reap leaked pipeline scratch checkouts, remove checkouts idle 14d+ keeping their branch (wt-cleanup)"
 
 [[cron]]
 job = "pool-warm"

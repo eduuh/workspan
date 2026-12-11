@@ -56,12 +56,11 @@ Record {{question}} where the next session will find it. The reference notes are
    filed under a new name nobody looks at is a fact lost. Create a new note only when no existing
    one is a home for it.
 
-2. **One fact per bullet, with its provenance.** Append with `workspan_ref_append`
-   (CLI: `workspan ref append <name> --repo --section gotchas "<fact>"`), section `facts` or `gotchas`.
-   Every bullet ends with where it came from and when you checked it:
-   `(src: .nvmrc, 2026-09-03)` for something read in the source, `(observed, 2026-09-03)`
-   for something you saw happen. **Do not skip this.** An unsourced bullet is indistinguishable
-   from a guess, and a note full of guesses is worse than no note — it gets believed.
+2. **One fact per bullet, with its provenance.** CLI:
+   `workspan ref append <name> --repo --section gotchas --src <path> "<fact>"` for something read
+   in the source, `--observed` for something you saw happen; it appends `(src: <path>, <today>)` or
+   `(observed, <today>)`. `workspan_ref_append` takes the text with that suffix already on it.
+   Both refuse a fact without provenance: an unsourced bullet is indistinguishable from a guess.
 
 3. **Say what you actually established, not what you suspect.** If you fixed a symptom without
    proving the cause, record the symptom and the workaround, and say the cause is unconfirmed.

@@ -5,6 +5,7 @@
 - Answer first, then only the detail the reader needs. No preamble, no recap of what you were asked.
 - Prefer one targeted tool call over a sweep. Read the part of a file you need, not the whole file.
 - Use Copilot fleet or Claude subagents for substantial research. Keep short lookups local, start with the smallest useful team, and expand only for independent work. Return concise findings with sources.
+- The code explains itself. Write no separate docs (`docs/` pages, module READMEs, design notes) and no comments that restate the code; comment only a non-obvious "why".
 - Do only what was asked. Mention adjacent problems if needed use subagent to investigate this never the main agent.
 - Keep one owner for integration. Workers must not launch further agents without that owner's approval.
 - Run long batch commands through `workspan cmd run -- <command...>` for heartbeats, logs and inactivity warnings. Start them in the background and wait once on their completion signal; do not poll from the agent.
@@ -19,12 +20,13 @@
 
 ## Talk to other agents
 
-- Live agents are listed by `workspan agent live` (this machine) and `workspan agent live --mesh` (every machine); their `target` is `repo:branch`. Ask one for something with `workspan agent msg <repo:branch> "..."`; it lands as that agent's next prompt.
-- A prompt starting `[workspan msg from <repo:branch>]` is another agent asking you (the wire prefix remains compatible). Do what it asks, then answer with the same command, addressed to that sender. Keep both directions to one message each.
+- Live agents are listed by `workspan agent live` (this machine) and `workspan agent live --mesh` (every machine); their `target` is `repo:branch`. Tell one something with `workspan agent msg <repo:branch> "..."`; it lands as that agent's next prompt.
+- When you need an answer before you can go on, use `workspan agent ask <repo:branch> "..." --wait <secs>`: it prints the answer. Without `--wait`, or after it, the answer is typed into your pane as `[workspan reply from <repo:branch> to <id>]`.
+- A prompt starting `[workspan ask from <repo:branch> id=<id>]` wants an answer: `workspan agent reply <id> "..."`. One starting `[workspan msg from <repo:branch>]` is a plain message (the wire prefix remains compatible); answer it with `workspan agent msg` to that sender if it asks for one. Keep both directions to one message each.
 
 ## Across machines
 
-- Start with `workspan machine tunnels`: which machines are up, their nicknames, and why one is down. Reach one with `ssh <nickname>`. A box you can already ssh to (a VPS) joins with `workspan machine join <name> <user@host>`; `workspan machine mesh` shows those. The `multi-device` skill has the rest.
+- Start with `workspan machine mesh`: every machine and its route. Your Tailscale devices are the mesh (`workspan machine tailnet` says why one is not `ok`); `workspan machine tunnels` covers Dev Tunnel machines, and a box outside both joins with `workspan machine join <name> <user@host>`. Reach one with `ssh <name>`; send a file to any of your devices with `workspan machine send <file> <device>`. The `multi-device` skill has the rest.
 - Long work on another machine (build, install, clone): write it as a script there and run it in a tmux window, never on a bare ssh session. Start every machine first, then wait once.
 - A machine without git credentials: push to it over ssh (`git push ssh://<machine><repo> <ref>:refs/remotes/origin/<ref>`), then fast-forward there. Pulling there hangs on a login prompt.
 - Settings for one machine go in `~/.config/bn/`, never `~/.gitconfig`: dotfiles sync that file to every machine.
@@ -35,15 +37,34 @@
 - Edit skills at their workspan source, never generated copies. Run `workspan skills install` to overwrite stale Copilot and Claude copies; set `BN_MCP_SKILLS_DIR="$PWD/config/prompts"` for shipped worktree edits.
 - Retire what is unused: a skill with no use in 90 days and no workspan caller is a removal candidate. List it, never delete without asking.
 - Every skill description is "what it does. Use when ...". Write new ones that way.
+- A skill `.md` holds judgment only. Fixed command sequences, yes/no checks, polling loops, path or format computation and templated reports go in a script (`config/workflow/bin/`, `config/jobs/`) or a `workspan` subcommand, and the skill names that command. Before writing a mechanical step, look for an existing script; when editing a skill that spells one out, move it into code.
 
 ## Code-change handoff
 
-- Before reporting completed code edits, the delivering agent first commits, runs `git fetch origin main` and rebases the branch onto `origin/main` (stop and ask on conflicts or a dirty shared branch), then opens the diff in the floating nvim used by tmux `prefix e` (`DiffviewOpen origin/main`): `sh ~/.config/bn/repo/config/workflow/bin/tmux-git-diff.sh "$TMUX_PANE"`. Skip read-only tasks, intermediate delegated workers, empty diffs, and sessions outside tmux.
+- Before reporting completed code edits, the delivering agent first commits, runs `git fetch origin main` and updates the branch from `origin/main` (rebase if local-only, merge if pushed; stop and ask on conflicts or a dirty shared branch), then opens the diff in the floating nvim used by tmux `prefix e` (`DiffviewOpen origin/main`): `sh ~/.config/bn/repo/config/workflow/bin/tmux-git-diff.sh "$TMUX_PANE"`. Skip read-only tasks, intermediate delegated workers, empty diffs, and sessions outside tmux.
+
+## Branches live on the remote
+
+- A new feature branch gets a draft PR before any other work. When you create or enter a worktree
+  on such a branch (the SessionStart hook says so with "has no remote yet"), spawn a **background
+  subagent with `model: haiku`** to run
+  `~/.config/bn/repo/config/workflow/bin/draft-pr.sh "<title>"` in that worktree, the title being
+  a conventional-commit line from the governing task (`workspan discover`). The script makes an
+  empty `chore: start <branch>` commit, pushes with upstream, opens the draft PR on GitHub and
+  records it locally with `workspan pr <url>`; it is idempotent and skips non-GitHub remotes. Carry
+  on with the task while it runs; relay the PR URL when it reports.
+- Every commit is pushed. The `autopush.sh` PostToolUse hook pushes after each `git commit` on a
+  tracked feature branch (never the default branch, never forced); failures go to
+  `~/.local/state/workspan/autopush.log`. Turn it off for a session with `BN_AUTOPUSH_OFF=1`.
+- A merge cleans up after itself. The `merge-cleanup.sh` PostToolUse hook runs `workspan wt cleanup`
+  after a `gh pr merge` whose PR is now merged. From inside a pool slot that closes the agent's
+  window and returns the slot from a temp dir, with the outcome on `workspan attn`; expect your
+  session to end. Log: `~/.local/state/workspan/merge-cleanup.log`; off with `BN_MERGE_CLEANUP_OFF=1`.
 
 ## Git
 
 - Load `commit-privacy` before creating or publishing commits, including merges, rebases, and cherry-picks. Require the user's approved noreply identity; do not rely on `user.email` alone.
-- Before editing a feature branch, run `git fetch origin` and rebase onto the latest `origin/main`. If the worktree is dirty, the branch is shared or protected, or fetch/rebase conflicts, stop and ask before proceeding.
+- Before editing a feature branch, run `workspan wt base-check --update`: it rebases a local-only branch, merges `origin/main` into a pushed one (never rewriting it), and stops with a named exit code on a dirty tree, a detached HEAD, a conflict (aborted) or a non-noreply committer. On any stop, ask before proceeding.
 - Commit each logical unit with a conventional message (`feat:`, `fix:`, `chore:`).
 - Never bare `git stash` / `git stash pop`; the stash is shared across worktrees.
 - Never force-push, reset --hard, or delete branches without being asked.
