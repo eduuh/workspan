@@ -7,6 +7,15 @@
 use super::{Config, MachineProfile};
 
 impl Config {
+    pub fn worker_slots(&self) -> Result<usize, &'static str> {
+        let slots = self.machine_profile.as_ref().map_or(1, |p| p.worker_slots);
+        if slots == 0 {
+            Err("machine.worker_slots must be greater than zero")
+        } else {
+            Ok(slots)
+        }
+    }
+
     /// Whether `job` is allowed to run on this host.
     pub fn job_allowed_here(&self, job: &str) -> bool {
         match self.job_only_on.get(job) {
@@ -113,6 +122,22 @@ mod tests {
     use crate::test_support::EnvGuard;
 
     #[test]
+    fn worker_slots_are_local_opt_in_and_zero_is_not_unlimited() {
+        for (text, expected) in [
+            ("", Some(1)),
+            ("[machine]\nworker_slots = 2", Some(2)),
+            ("[machine]\nworker_slots = 0", None),
+        ] {
+            let file: ConfigFile = toml::from_str(text).unwrap();
+            let cfg = Config {
+                machine_profile: file.machine_profile(),
+                ..Default::default()
+            };
+            assert_eq!(cfg.worker_slots().ok(), expected);
+        }
+    }
+
+    #[test]
     fn scheduled_repo_requires_assignment_and_a_local_clone() {
         let temp = tempfile::tempdir().expect("tempdir");
         let cfg = Config {
@@ -186,6 +211,7 @@ mod tests {
                     "solo".to_string(),
                 ],
                 cron: false,
+                ..Default::default()
             }),
             ..Config::default()
         };
