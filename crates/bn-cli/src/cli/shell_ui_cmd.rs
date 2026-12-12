@@ -88,8 +88,8 @@ pub(crate) enum CmdShellUi {
         #[arg(long)]
         refresh_mesh: bool,
     },
-    /// Focus mode (prefix Z): `start <mins>` holds agent toasts back and shows a countdown,
-    /// `stop` ends it now, `end --until <epoch>` is the scheduled end. Ending toasts a summary.
+    /// Focus mode (prefix Z): `start <mins>` shows a countdown and replaces the second row,
+    /// `stop` ends it now, `end --until <epoch>` is the scheduled end. Ending shows a summary.
     TmuxFocus {
         /// start | stop | end
         action: String,

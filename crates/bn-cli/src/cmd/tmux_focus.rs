@@ -1,13 +1,13 @@
 //! `workspan tmux-focus start <mins> | stop | end --until <epoch>` — focus mode (`prefix Z`).
 //!
-//! While focus is on, agent toasts are held back (counted in `@bn_focus_missed`), the bar shows a
-//! countdown and the second row says focus instead of listing agents. The tab badges stay: they
-//! are passive, and hiding them would hide where things stand when you look up.
+//! While focus is on, the bar shows a countdown and the second row says focus instead of listing
+//! agents. The tab badges stay: they are passive, and hiding them would hide where things stand
+//! when you look up.
 //!
-//! State lives in two global tmux options, so every client and every hook sees the same answer:
-//! `@bn_focus_until` (epoch seconds) and `@bn_focus_missed` (toasts held back). `start` schedules
-//! its own end with tmux's `run-shell -d`, passing the `until` it set; `end` only acts when that
-//! still matches, so restarting or stopping focus makes the old timer a no-op.
+//! State lives in the global tmux option `@bn_focus_until` (epoch seconds), so every client and
+//! every hook sees the same answer. `start` schedules its own end with tmux's `run-shell -d`,
+//! passing the `until` it set; `end` only acts when that still matches, so restarting or stopping
+//! focus makes the old timer a no-op.
 
 fn now() -> i64 {
     std::time::SystemTime::now()
@@ -28,7 +28,7 @@ pub(crate) fn focus_active(until: &str, now: i64) -> bool {
     until.parse::<i64>().is_ok_and(|u| u > now)
 }
 
-/// Whether focus is on right now. Read by the toast path and the second row.
+/// Whether focus is on right now. Read by the second row.
 pub(crate) fn is_focused() -> bool {
     focus_active(&global("@bn_focus_until"), now())
 }
@@ -41,29 +41,15 @@ pub(crate) fn minutes_left() -> i64 {
         .unwrap_or(0)
 }
 
-/// Count one toast that focus held back.
-pub(crate) fn note_missed() {
-    let n = global("@bn_focus_missed").parse::<u64>().unwrap_or(0) + 1;
-    let _ = crate::proc::tmux_raw(&["set-option", "-g", "@bn_focus_missed", &n.to_string()]);
-}
-
-/// The end-of-focus summary from the held-back count and the windows still wanting you.
-pub(crate) fn summary_text(missed: u64, waiting: &[String]) -> String {
-    let held = match missed {
-        0 => "nothing held back".to_string(),
-        1 => "1 alert held back".to_string(),
-        n => format!("{n} alerts held back"),
-    };
+/// The end-of-focus summary of windows still wanting you.
+pub(crate) fn summary_text(waiting: &[String]) -> String {
     if waiting.is_empty() {
-        return format!("Focus over · {held} · nothing needs you now");
+        return "Focus over · nothing needs you now".to_string();
     }
     let shown: Vec<&str> = waiting.iter().take(3).map(String::as_str).collect();
     let more = waiting.len().saturating_sub(3);
     let more = if more > 0 { format!(" +{more}") } else { String::new() };
-    format!(
-        "Focus over · {held} · needs you: {}{more} · prefix Tab",
-        shown.join(", ")
-    )
+    format!("Focus over · needs you: {}{more} · prefix Tab", shown.join(", "))
 }
 
 /// `session:index name` of every window whose agent wants a human, from
@@ -96,20 +82,17 @@ fn start(mins: u64) {
     let until = now() + (mins as i64) * 60;
     let until_s = until.to_string();
     let _ = crate::proc::tmux_raw(&["set-option", "-g", "@bn_focus_until", &until_s]);
-    let _ = crate::proc::tmux_raw(&["set-option", "-g", "@bn_focus_missed", "0"]);
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "workspan".into());
     let cmd = format!("'{exe}' tmux-focus end --until {until}");
     let _ = crate::proc::tmux_raw(&["run-shell", "-b", "-d", &(mins * 60).to_string(), &cmd]);
     let _ = crate::proc::tmux_raw(&["refresh-client", "-S"]);
-    toast_all(&format!("Focus on for {mins}m · toasts held back"), "2500");
+    toast_all(&format!("Focus on for {mins}m"), "2500");
 }
 
 fn finish() {
-    let missed = global("@bn_focus_missed").parse::<u64>().unwrap_or(0);
     let _ = crate::proc::tmux_raw(&["set-option", "-gu", "@bn_focus_until"]);
-    let _ = crate::proc::tmux_raw(&["set-option", "-gu", "@bn_focus_missed"]);
     let rows = crate::proc::tmux_raw(&[
         "list-windows",
         "-a",
@@ -118,7 +101,7 @@ fn finish() {
     ])
     .unwrap_or_default();
     let _ = crate::proc::tmux_raw(&["refresh-client", "-S"]);
-    toast_all(&summary_text(missed, &waiting_windows(&rows)), "8000");
+    toast_all(&summary_text(&waiting_windows(&rows)), "8000");
 }
 
 pub(crate) fn emit_tmux_focus(action: &str, mins: Option<u64>, until: Option<i64>) {
@@ -153,20 +136,19 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_says_what_was_held_back_and_what_waits() {
+    fn the_summary_says_what_still_needs_you() {
         assert_eq!(
-            summary_text(0, &[]),
-            "Focus over · nothing held back · nothing needs you now"
+            summary_text(&[]),
+            "Focus over · nothing needs you now"
         );
         let w: Vec<String> = ["a:1 x", "a:2 y", "b:1 z", "b:2 w"]
             .iter()
             .map(|s| s.to_string())
             .collect();
         assert_eq!(
-            summary_text(3, &w),
-            "Focus over · 3 alerts held back · needs you: a:1 x, a:2 y, b:1 z +1 · prefix Tab"
+            summary_text(&w),
+            "Focus over · needs you: a:1 x, a:2 y, b:1 z +1 · prefix Tab"
         );
-        assert!(summary_text(1, &w[..1]).contains("1 alert held back"));
     }
 
     #[test]
