@@ -21,6 +21,11 @@ use std::path::{Path, PathBuf};
 /// in-flight PRs surface nowhere: there's nothing to *do* about a PR you opened an hour ago.
 const STALE_PR_DAYS: i64 = 2;
 
+/// A "ping reviewers" nudge stops after this many days. A PR still unreviewed after a month has
+/// been nudged for weeks already; repeating it daily only buries the live work. An approved PR
+/// keeps its "merge it" action whatever its age.
+const PING_PR_MAX_DAYS: i64 = 30;
+
 /// What kind of thing an action is — drives its glyph and how it's phrased.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -724,7 +729,7 @@ fn from_reviews(cfg: &Config, today: &str, now: i64) -> Vec<Action> {
 /// action: an **approved** PR flips to "merge it" (it's ready — land it), and a merged/closed PR is
 /// dropped even if the event log still thinks it open. Absent that data, every stale PR is a plain
 /// ping. Exempt from the recency cutoff: a PR is only pingable once it's already sat a couple of
-/// days, so an age cap would delete every ping.
+/// days, so an age cap would delete every ping. Pings stop at [`PING_PR_MAX_DAYS`] instead.
 fn from_in_flight(cfg: &Config, now: i64) -> Vec<Action> {
     // My own PRs the producer fetched from GitHub, carrying state + review verdict. Indexed below
     // by repo#number to enrich the event-derived list. Empty when the job hasn't run → plain pings.
@@ -748,6 +753,8 @@ fn from_in_flight(cfg: &Config, now: i64) -> Vec<Action> {
                     "approved — ready to land".to_string(),
                     action_rank::URGENT.priority(),
                 )
+            } else if p.age_days > PING_PR_MAX_DAYS {
+                return None;
             } else {
                 (
                     format!("ping reviewers on your PR {}#{}", p.repo, p.number),
