@@ -37,6 +37,8 @@ pub enum TaskProviderKind {
     File,
     /// The Forge app's MCP endpoint (forge.wira360.com): [`crate::forge_app`].
     ForgeApp,
+    /// Local todos, reconciled with Forge by `workspan forge sync` and the five-minute tick.
+    ForgeSync,
 }
 
 impl TaskProviderKind {
@@ -46,8 +48,9 @@ impl TaskProviderKind {
         match word.map(|w| w.trim().to_ascii_lowercase()).as_deref() {
             None | Some("") | Some("file") => Ok(TaskProviderKind::File),
             Some("forge") => Ok(TaskProviderKind::ForgeApp),
+            Some("forge-sync") => Ok(TaskProviderKind::ForgeSync),
             Some(other) => Err(format!(
-                "[tasks] provider = \"{other}\" is not a task provider (want \"file\" or \"forge\")"
+                "[tasks] provider = \"{other}\" is not a task provider (want \"file\", \"forge\" or \"forge-sync\")"
             )),
         }
     }
@@ -56,6 +59,7 @@ impl TaskProviderKind {
         match self {
             TaskProviderKind::File => "file",
             TaskProviderKind::ForgeApp => "forge",
+            TaskProviderKind::ForgeSync => "forge-sync",
         }
     }
 }
@@ -99,12 +103,18 @@ pub fn task_store(cfg: &Config) -> Box<dyn TaskStore> {
         TaskProviderKind::ForgeApp => {
             Box::new(crate::forge_app::store::ForgeTaskStore::from_config(cfg))
         }
+        TaskProviderKind::ForgeSync => Box::new(FileTaskStore {
+            path: cfg.tasks_file(),
+            kind: TaskProviderKind::ForgeSync,
+        }),
     }
 }
 
 pub fn load_passive(cfg: &Config) -> io::Result<TodoFile> {
     match cfg.tasks_provider {
-        TaskProviderKind::File => todo::load(&cfg.tasks_file_passive()?),
+        TaskProviderKind::File | TaskProviderKind::ForgeSync => {
+            todo::load(&cfg.tasks_file_passive()?)
+        }
         TaskProviderKind::ForgeApp => Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "Forge task reads are not audited for inspection; no network request was made",
@@ -173,7 +183,7 @@ pub fn note_best_effort(store: &dyn TaskStore, id: &str, text: &str) {
 /// best-effort. Only a store with somewhere to put a note does any work: with the file provider
 /// this returns before loading anything, so file-mode behaviour is exactly what it was.
 pub fn note_governing(cfg: &Config, repo: &str, branch: &str, text: &str) {
-    if cfg.tasks_provider == TaskProviderKind::File {
+    if cfg.tasks_provider != TaskProviderKind::ForgeApp {
         return;
     }
     let store = task_store(cfg);
@@ -193,11 +203,15 @@ pub fn note_governing(cfg: &Config, repo: &str, branch: &str, text: &str) {
 #[derive(Debug, Clone)]
 pub struct FileTaskStore {
     path: PathBuf,
+    kind: TaskProviderKind,
 }
 
 impl FileTaskStore {
     pub fn new(path: impl Into<PathBuf>) -> FileTaskStore {
-        FileTaskStore { path: path.into() }
+        FileTaskStore {
+            path: path.into(),
+            kind: TaskProviderKind::File,
+        }
     }
 
     /// The file this store reads and writes.
@@ -263,7 +277,7 @@ impl TaskStore for FileTaskStore {
     }
 
     fn kind(&self) -> TaskProviderKind {
-        TaskProviderKind::File
+        self.kind
     }
 }
 

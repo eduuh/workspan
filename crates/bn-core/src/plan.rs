@@ -311,25 +311,27 @@ mod tests {
     #[test]
     fn task_and_plan_work_without_creating_session_history() {
         let temp = tempfile::tempdir().unwrap();
-        let (cfg, ctx) = cfg_and_ctx(temp.path());
-        assert_eq!(status(&cfg, &ctx).unwrap().status, "none");
-        assert!(!cfg.artifact_dir(&ctx).exists());
-        let task =
-            crate::task_store::capture(&cfg, "Implement a tested plan", Some(ctx.rb()), "test")
-                .unwrap();
-        let draft = init_agent(&cfg, &ctx, "worker").unwrap();
-        std::fs::write(&draft, "# Approved plan\n").unwrap();
-        let active = promote(&cfg, &ctx, "plans/agents/worker.md").unwrap();
-        assert_eq!(
-            std::fs::read_to_string(active).unwrap(),
-            "# Approved plan\n"
-        );
-        assert_eq!(status(&cfg, &ctx).unwrap().status, "ready");
-        assert!(crate::task_doc::read(&cfg, &task).is_some());
-        let artifacts = cfg.artifact_dir(&ctx);
-        assert!(!artifacts.join("note.md").exists());
-        assert!(!artifacts.join("note.yaml").exists());
-        assert!(!artifacts.join("handoff.json").exists());
-        assert!(!artifacts.join("handoff.md").exists());
+        crate::test_support::with_state_and_notes_dir(temp.path(), "host", || {
+            let (cfg, ctx) = cfg_and_ctx(temp.path());
+            assert_eq!(status(&cfg, &ctx).unwrap().status, "none");
+            assert!(!cfg.artifact_dir(&ctx).exists());
+            let task =
+                crate::task_store::capture(&cfg, "Implement a tested plan", Some(ctx.rb()), "test")
+                    .unwrap();
+            let draft = init_agent(&cfg, &ctx, "worker").unwrap();
+            std::fs::write(&draft, "# Approved plan\n").unwrap();
+            let active = promote(&cfg, &ctx, "plans/agents/worker.md").unwrap();
+            assert_eq!(
+                std::fs::read_to_string(active).unwrap(),
+                "# Approved plan\n"
+            );
+            assert_eq!(status(&cfg, &ctx).unwrap().status, "ready");
+            assert!(crate::task_doc::read(&cfg, &task).is_some());
+            let artifacts = cfg.artifact_dir(&ctx);
+            assert!(!artifacts.join("note.md").exists());
+            assert!(!artifacts.join("note.yaml").exists());
+            assert!(!artifacts.join("handoff.json").exists());
+            assert!(!artifacts.join("handoff.md").exists());
+        });
     }
 }

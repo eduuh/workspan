@@ -62,23 +62,45 @@ pub fn load(path: &Path) -> Option<Stored> {
 
 /// Write `stored` to `path`, 0600 on unix from the first byte.
 pub fn save(path: &Path, stored: &Stored) -> io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(stored)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    let tmp = crate::fs::atomic_temp_path(path);
     let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    let mut f = opts.open(path)?;
+    let result = (|| {
+        let mut f = opts.open(&tmp)?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn lock_credentials(path: &Path) -> io::Result<std::fs::File> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(false);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
-    f.write_all(serde_json::to_string_pretty(stored)?.as_bytes())
+    let file = opts.open(crate::fs::lock_path(path))?;
+    file.lock()?;
+    Ok(file)
 }
 
 /// A usable access token from `path`, refreshing (and saving) it first when it is about to
@@ -94,11 +116,17 @@ pub fn access_token_at(path: &Path, now: i64) -> io::Result<Option<String>> {
     if !needs_refresh(&stored, now) {
         return Ok(Some(stored.access_token));
     }
+    // Refresh tokens rotate: a waiting process must reread the previous holder's replacement.
+    let _lock = lock_credentials(path)?;
+    stored = load(path).ok_or_else(|| io::Error::other("could not reread the Forge sign-in"))?;
+    if !needs_refresh(&stored, now) {
+        return Ok(Some(stored.access_token));
+    }
     let expired = |why: String| {
         io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!(
-                "the Forge sign-in in {} expired and could not be refreshed ({why}); sign in again with `workspan forge connect`",
+                "the Forge sign-in in {} expired and could not be refreshed ({why}); sign in again with `workspan forge login`",
                 path.display()
             ),
         )
@@ -324,6 +352,7 @@ pub fn sign_in(
     open(&url);
 
     let code = wait_for_code(&listener, &state, wait)?;
+    let _lock = lock_credentials(path)?;
     let form = [
         ("grant_type", "authorization_code"),
         ("code", code.as_str()),
@@ -539,13 +568,53 @@ mod tests {
         save(&p, &s).unwrap();
         let err = access_token_at(&p, 5_000).unwrap_err().to_string();
         assert!(err.contains("could not be refreshed"), "{err}");
-        assert!(err.contains("workspan forge connect"), "{err}");
+        assert!(err.contains("workspan forge login"), "{err}");
         assert!(!err.contains("s3cret"), "{err}");
 
         s.refresh_token = None;
         save(&p, &s).unwrap();
         let err = access_token_at(&p, 5_000).unwrap_err().to_string();
         assert!(err.contains("no refresh token"), "{err}");
+    }
+
+    #[test]
+    fn a_waiting_refresh_uses_the_previous_holders_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("forge-oauth.json");
+        let mut expired = stored(1_000);
+        expired.refresh_token = None;
+        save(&path, &expired).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(crate::fs::lock_path(&path))
+            .unwrap();
+        held.lock().unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let worker_path = path.clone();
+        let worker = std::thread::spawn(move || {
+            sender.send(access_token_at(&worker_path, 5_000)).unwrap();
+        });
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_millis(100)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+
+        let mut replacement = stored(10_000);
+        replacement.access_token = "replacement".into();
+        save(&path, &replacement).unwrap();
+        held.unlock().unwrap();
+
+        assert_eq!(
+            receiver
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap()
+                .as_deref(),
+            Some("replacement")
+        );
+        worker.join().unwrap();
     }
 
     #[test]

@@ -434,6 +434,36 @@ pub struct ActivityPatch {
     pub priority: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncTaskPage {
+    pub items: Vec<BnTaskRow>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct SyncTask {
+    pub uid: String,
+    pub goal_id: String,
+    pub title: String,
+    pub priority: String,
+    pub due_date: Option<String>,
+    pub status: ActivityStatus,
+    pub meta: BTreeMap<String, String>,
+    pub remove: Vec<String>,
+    pub id: Option<String>,
+    pub expected_version: Option<i64>,
+    pub created_at: Option<String>,
+    pub completed_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SyncTaskResult {
+    pub activity: BnTaskRow,
+    pub applied: bool,
+    pub created: bool,
+}
+
 impl ActivityPatch {
     pub fn is_empty(&self) -> bool {
         self.title.is_none()
@@ -483,6 +513,18 @@ pub enum MetaOutcome {
 
 /// The Forge tools the task store and `workspan forge` use.
 pub trait ForgeApi: Send + Sync {
+    fn list_sync_tasks(&self, _cursor: Option<&str>) -> io::Result<SyncTaskPage> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Forge does not support todo sync",
+        ))
+    }
+    fn sync_bn_task(&self, _task: &SyncTask) -> io::Result<SyncTaskResult> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Forge does not support todo sync",
+        ))
+    }
     fn list_bn_tasks(
         &self,
         include_completed_since_days: Option<u32>,
@@ -567,6 +609,43 @@ pub(crate) fn decode_claim_outcome(v: &Value) -> io::Result<ClaimOutcome> {
 }
 
 impl ForgeApi for HttpForgeApi {
+    fn list_sync_tasks(&self, cursor: Option<&str>) -> io::Result<SyncTaskPage> {
+        let mut args = json!({ "limit": 200 });
+        if let Some(cursor) = cursor {
+            args["cursor"] = json!(cursor);
+        }
+        decode(
+            "list_sync_tasks",
+            self.mcp.call_tool("list_sync_tasks", args)?,
+        )
+    }
+
+    fn sync_bn_task(&self, task: &SyncTask) -> io::Result<SyncTaskResult> {
+        let mut args = json!({
+            "uid": task.uid,
+            "goalId": task.goal_id,
+            "title": task.title,
+            "priority": task.priority,
+            "dueDate": task.due_date,
+            "status": task.status.word(),
+            "meta": task.meta,
+            "remove": task.remove,
+        });
+        if let Some(id) = &task.id {
+            args["id"] = json!(id);
+        }
+        if let Some(version) = task.expected_version {
+            args["expectedVersion"] = json!(version);
+        }
+        if let Some(created) = &task.created_at {
+            args["createdAt"] = json!(created);
+        }
+        if let Some(completed) = &task.completed_at {
+            args["completedAt"] = json!(completed);
+        }
+        decode("sync_bn_task", self.mcp.call_tool("sync_bn_task", args)?)
+    }
+
     fn list_bn_tasks(&self, since_days: Option<u32>) -> io::Result<Vec<BnTaskRow>> {
         let mut args = json!({});
         if let Some(days) = since_days {

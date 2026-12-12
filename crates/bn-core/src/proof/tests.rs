@@ -4,7 +4,19 @@ use crate::resolver::{Config, Resolved};
 const AGENT: &str = "bn:feat";
 const HUMAN: &str = "human:alice";
 
-fn setup(temp: &std::path::Path) -> (Config, Resolved) {
+struct TestEnvironment {
+    _state: crate::test_support::EnvGuard,
+    _notes: crate::test_support::EnvGuard,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+fn setup(temp: &std::path::Path) -> (Config, Resolved, TestEnvironment) {
+    let lock = crate::test_support::env_lock();
+    let environment = TestEnvironment {
+        _state: crate::test_support::EnvGuard::set("BN_STATE_DIR", temp.join("state")),
+        _notes: crate::test_support::EnvGuard::set("BN_NOTES_DIR", temp),
+        _lock: lock,
+    };
     let cfg = crate::test_support::config(temp);
     let ctx = Resolved {
         repo: "bn".into(),
@@ -19,7 +31,7 @@ fn setup(temp: &std::path::Path) -> (Config, Resolved) {
         None,
     )
     .unwrap();
-    (cfg, ctx)
+    (cfg, ctx, environment)
 }
 
 fn new(kind: Kind, for_: &[&str], sha: &str) -> NewProof {
@@ -48,8 +60,8 @@ fn ready_at(cfg: &Config, ctx: &Resolved, head: &str, f: Freshness) -> Readiness
     derive(&criteria, &listing.proofs, &v, Some(head), f, &|_, _| true)
 }
 
-fn accepted_task_proof(temp: &std::path::Path) -> (Config, Resolved) {
-    let (cfg, ctx) = setup(temp);
+fn accepted_task_proof(temp: &std::path::Path) -> (Config, Resolved, TestEnvironment) {
+    let (cfg, ctx, environment) = setup(temp);
     std::fs::write(
         cfg.tasks_file(),
         "ship evidence id:t6 uid:A repo:bn branch:feat doc:t1.md\n",
@@ -67,13 +79,13 @@ fn accepted_task_proof(temp: &std::path::Path) -> (Config, Resolved) {
         "t",
     )
     .unwrap();
-    (cfg, ctx)
+    (cfg, ctx, environment)
 }
 
 #[test]
 fn task_identity_proof_survives_union_merge_alias_healing() {
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = accepted_task_proof(temp.path());
+    let (cfg, ctx, _environment) = accepted_task_proof(temp.path());
     let original = std::fs::read_to_string(cfg.tasks_file()).unwrap();
     std::fs::write(
         cfg.tasks_file(),
@@ -93,7 +105,7 @@ fn task_identity_proof_survives_union_merge_alias_healing() {
 #[test]
 fn task_identity_proof_cannot_transfer_to_another_uid_reusing_the_alias() {
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = accepted_task_proof(temp.path());
+    let (cfg, ctx, _environment) = accepted_task_proof(temp.path());
     std::fs::write(
         cfg.tasks_file(),
         "ship evidence id:t6 uid:B repo:bn branch:feat doc:t1.md\n",
@@ -108,7 +120,7 @@ fn task_identity_proof_cannot_transfer_to_another_uid_reusing_the_alias() {
 #[test]
 fn task_identity_missing_uid_keeps_criteria_unproven_and_refuses_binding() {
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = accepted_task_proof(temp.path());
+    let (cfg, ctx, _environment) = accepted_task_proof(temp.path());
     let legacy = "ship evidence id:t6 repo:bn branch:feat doc:t1.md\n";
     std::fs::write(cfg.tasks_file(), legacy).unwrap();
     let readiness = ready_at(&cfg, &ctx, "abc", Freshness::Exact);
@@ -131,7 +143,7 @@ fn task_identity_missing_uid_keeps_criteria_unproven_and_refuses_binding() {
 #[test]
 fn review_regression_accepted_proof_follows_content_not_checklist_position() {
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
+    let (cfg, ctx, _environment) = setup(temp.path());
     add(&cfg, &ctx, &new(Kind::Test, &["w1"], "abc"), "t").unwrap();
     judge(
         &cfg,
@@ -166,7 +178,7 @@ fn review_regression_accepted_proof_follows_content_not_checklist_position() {
 #[test]
 fn legacy_unbound_proof_cannot_accept_current_criteria() {
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
+    let (cfg, ctx, _environment) = setup(temp.path());
     let mut proof = add(&cfg, &ctx, &new(Kind::Test, &["w1"], "abc"), "t").unwrap();
     judge(
         &cfg,
@@ -196,7 +208,7 @@ fn legacy_unbound_proof_cannot_accept_current_criteria() {
 #[test]
 fn linking_cannot_silently_rebind_accepted_evidence_after_an_edit() {
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
+    let (cfg, ctx, _environment) = setup(temp.path());
     add(&cfg, &ctx, &new(Kind::Test, &["w1"], "abc"), "t").unwrap();
     judge(
         &cfg,
@@ -249,7 +261,7 @@ fn identity_counts_the_worktree_only_under_a_harness() {
 #[test]
 fn add_numbers_files_and_round_trips_frontmatter() {
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
+    let (cfg, ctx, _environment) = setup(temp.path());
     let a = add(&cfg, &ctx, &new(Kind::Verify, &["w1"], "abc123"), "t1").unwrap();
     let mut with_log = new(Kind::Log, &[], "abc123");
     with_log.title = "Build log: release!".into();
@@ -275,7 +287,7 @@ fn add_numbers_files_and_round_trips_frontmatter() {
 #[test]
 fn add_refuses_unknown_criteria_and_empty_titles() {
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
+    let (cfg, ctx, _environment) = setup(temp.path());
     assert!(matches!(
         add(&cfg, &ctx, &new(Kind::Test, &["w9"], "abc"), "t"),
         Err(ProofError::Invalid(_))
@@ -288,7 +300,7 @@ fn add_refuses_unknown_criteria_and_empty_titles() {
 #[test]
 fn nobody_judges_their_own_proof() {
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
+    let (cfg, ctx, _environment) = setup(temp.path());
     add(&cfg, &ctx, &new(Kind::Verify, &["w1"], "abc"), "t").unwrap();
     let j = |who, v, why| judge(&cfg, &ctx, "p1", who, v, why, Some("abc"), "t");
     assert!(matches!(
@@ -313,7 +325,7 @@ fn nobody_judges_their_own_proof() {
 #[test]
 fn readiness_follows_evidence_and_verdicts() {
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
+    let (cfg, ctx, _environment) = setup(temp.path());
     let state = |head: &str, f| ready_at(&cfg, &ctx, head, f).items[0].state.clone();
 
     assert_eq!(state("abc", Freshness::Exact), ItemState::Unproven);
@@ -391,15 +403,17 @@ fn readiness_follows_evidence_and_verdicts() {
     assert!(!ready_at(&cfg, &ctx, "abc", Freshness::Exact).ready);
 
     // Every criterion accepted is ready.
+    drop(_environment);
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
+    let (cfg, ctx, _environment) = setup(temp.path());
     add(&cfg, &ctx, &new(Kind::Verify, &["w1", "w2"], "abc"), "t").unwrap();
     judge(&cfg, &ctx, "p1", HUMAN, Judgement::Accept, "ok", None, "t").unwrap();
     assert!(ready_at(&cfg, &ctx, "abc", Freshness::Exact).ready);
 
     // Unknown commits are never current under exact.
+    drop(_environment);
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
+    let (cfg, ctx, _environment) = setup(temp.path());
     let mut no_sha = new(Kind::Manual, &["w1"], "abc");
     no_sha.sha = None;
     add(&cfg, &ctx, &no_sha, "t").unwrap();
@@ -429,7 +443,7 @@ fn readiness_follows_evidence_and_verdicts() {
 #[test]
 fn a_failed_run_never_proves_done_and_hand_ticks_stay_visible() {
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
+    let (cfg, ctx, _environment) = setup(temp.path());
     let mut red = new(Kind::Verify, &["w1"], "abc");
     red.exit = Some(101);
     add(&cfg, &ctx, &red, "t").unwrap();
@@ -467,7 +481,7 @@ fn a_failed_run_never_proves_done_and_hand_ticks_stay_visible() {
 #[test]
 fn hand_placed_files_are_unregistered_and_bad_verdict_lines_are_counted() {
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
+    let (cfg, ctx, _environment) = setup(temp.path());
     add(&cfg, &ctx, &new(Kind::Verify, &["w1"], "abc"), "t").unwrap();
     let d = dir(&cfg, &ctx);
     std::fs::write(d.join("screenshot.png"), b"x").unwrap();
@@ -489,7 +503,7 @@ fn hand_placed_files_are_unregistered_and_bad_verdict_lines_are_counted() {
 #[test]
 fn link_is_author_only_and_merges() {
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
+    let (cfg, ctx, _environment) = setup(temp.path());
     add(&cfg, &ctx, &new(Kind::Verify, &[], "abc"), "t").unwrap();
     assert!(link(&cfg, &ctx, "p1", &["w1".into()], HUMAN).is_err());
     let p = link(&cfg, &ctx, "p1", &["w1".into(), "w2".into()], AGENT).unwrap();
@@ -501,7 +515,7 @@ fn link_is_author_only_and_merges() {
 #[test]
 fn concurrent_adds_get_distinct_ids() {
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
+    let (cfg, ctx, _environment) = setup(temp.path());
     // Collect first: every thread must be running before any is joined, or it isn't concurrent.
     #[allow(clippy::needless_collect)]
     let handles: Vec<_> = (0..6)
@@ -523,7 +537,7 @@ fn concurrent_adds_get_distinct_ids() {
 #[test]
 fn done_on_a_criterion_follows_the_policy() {
     let temp = tempfile::tempdir().unwrap();
-    let (mut cfg, ctx) = setup(temp.path());
+    let (mut cfg, ctx, _environment) = setup(temp.path());
     assert_eq!(cfg.proof_done_requires, "warn", "warn is the default");
     assert!(matches!(check_done(&cfg, &ctx, "w1"), DoneCheck::Warn(m) if m.contains("no proof")));
     assert!(matches!(
@@ -556,7 +570,7 @@ fn done_on_a_criterion_follows_the_policy() {
 fn bound_freshness_never_downgrades_and_legacy_policy_is_opt_in() {
     use super::fingerprint::{WorkspaceBinding, WorkspaceFingerprint, WorkspaceObservation};
     let temp = tempfile::tempdir().unwrap();
-    let (cfg, ctx) = setup(temp.path());
+    let (cfg, ctx, _environment) = setup(temp.path());
     let current = WorkspaceObservation::Complete {
         fingerprint: WorkspaceFingerprint {
             version: 1,

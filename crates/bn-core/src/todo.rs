@@ -619,6 +619,13 @@ impl TodoFile {
         })
     }
 
+    pub fn tasks_mut(&mut self) -> impl Iterator<Item = &mut Task> {
+        self.lines.iter_mut().filter_map(|line| match line {
+            Line::Task(task) => Some(task),
+            Line::Blank => None,
+        })
+    }
+
     /// Mutably borrow a task by its `id:`.
     pub fn task_mut(&mut self, id: &str) -> Option<&mut Task> {
         self.lines.iter_mut().find_map(|l| match l {

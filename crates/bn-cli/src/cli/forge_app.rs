@@ -9,34 +9,35 @@ use crate::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum ForgeAppCmd {
-    /// Mint a Forge key for the family's agent member and save it to `<config_dir>/forge-token`.
-    /// Opens Forge in a browser with a persistent profile (via `playwright-cli`), waits for you to
-    /// sign in, finds or creates the agent member, and runs `createAgentApiKey` inside the page, so
-    /// your session authorises it. The key is never printed. `--paste` reads a key from stdin
-    /// instead (for example one copied from Forge's Settings page).
+    /// Sign in to Forge MCP with OAuth in your default browser. Client credentials are requested
+    /// with hidden input and saved with refreshable tokens in `<config_dir>/forge-oauth.json`.
+    /// Does not change the task provider or start the agent loop.
     Login {
-        /// Read the key from stdin instead of driving a browser.
-        #[arg(long)]
+        /// Read a legacy family key from stdin instead of using OAuth.
+        #[arg(long, conflicts_with = "automate")]
         paste: bool,
-        /// The Forge web app to open.
+        /// Use legacy GraphQL agent-key automation; unsupported by OAuth-only Forge servers.
+        #[arg(long)]
+        automate: bool,
+        /// The Forge web app to open with --automate.
         #[arg(long, default_value = "https://forge.wira360.com")]
         web_url: String,
-        /// The Forge API origin for GraphQL. Defaults to `[tasks] forge_url` without its `/mcp`.
+        /// GraphQL API origin for --automate; defaults to `[tasks] forge_url` without `/mcp`.
         #[arg(long)]
         api_url: Option<String>,
-        /// The family to mint the key in, by name. Needed only when you administer more than one.
+        /// Family name for --automate. OAuth asks you to select a family in the browser.
         #[arg(long)]
         family: Option<String>,
-        /// The agent member's name, used when the family has none yet.
+        /// Agent member name for --automate, used when the family has none yet.
         #[arg(long, default_value = "Agents")]
         agent_name: String,
-        /// `playwright-cli --browser` channel: chrome or msedge.
+        /// `playwright-cli --browser` channel for --automate: chrome or msedge.
         #[arg(long, default_value = "chrome")]
         browser: String,
         /// Seconds to wait for you to finish signing in.
         #[arg(long, default_value_t = 300)]
         timeout: u64,
-        /// Create the agent member without asking when the family has none.
+        /// Create the agent member without asking when using --automate.
         #[arg(long)]
         yes: bool,
     },
@@ -44,6 +45,13 @@ pub(crate) enum ForgeAppCmd {
     /// with their repositories, how many agent tasks are open and claimed, and the agent loop's
     /// state on this machine (endpoint, claimer, held runs).
     Status,
+    /// Reconcile local todos with Forge, retaining completed history. Forge wins conflicts.
+    /// Local commands stay offline; provider = "forge-sync" also syncs every five minutes.
+    Sync {
+        /// Goal for new todos without goal: metadata; defaults to [tasks] forge_goal.
+        #[arg(long)]
+        goal: Option<String>,
+    },
     /// Experimental: connect this machine in one step. Uses a saved sign-in, Forge key or MCP
     /// entry; with none, signs in with OAuth in your default browser (as Forge's MCP connection
     /// settings describe), asking once for the client secret shown there. Then it checks the

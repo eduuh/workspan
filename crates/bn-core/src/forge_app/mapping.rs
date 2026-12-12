@@ -11,7 +11,16 @@ use crate::todo::{neutralize_meta, Task, Token};
 /// Meta keys workspan derives from Forge fields on every load. They are never read from, or written to,
 /// the activity's `agentMeta`: `src` is the activity id, `due` is the due date, and `mod` is a
 /// tasks.txt merge stamp that would otherwise turn every edit into a meta write.
-pub(crate) const DERIVED_KEYS: &[&str] = &["src", "mod", "due"];
+pub(crate) const DERIVED_KEYS: &[&str] = &[
+    "src",
+    "mod",
+    "due",
+    "forge-version",
+    "forge-hash",
+    "forge-endpoint",
+    "forge-keys",
+    "forge-id",
+];
 
 /// The `src:` prefix marking a task that lives in Forge.
 pub(crate) const SRC_PREFIX: &str = "forge:";

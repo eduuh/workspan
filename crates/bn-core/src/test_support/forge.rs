@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::forge_app::client::{
     ActivityPatch, ActivityStatus, Assignee, BnTaskRow, ClaimOutcome, FamilyMemberRow, ForgeApi,
-    GoalRow, MetaOutcome, NewActivity,
+    GoalRow, MetaOutcome, NewActivity, SyncTask, SyncTaskPage, SyncTaskResult,
 };
 use crate::forge_app::store::COMPLETED_WINDOW_DAYS;
 
@@ -29,6 +29,7 @@ pub struct FakeForge {
     pub race: Mutex<Option<String>>,
     /// Make every `create_comment` fail, as an unreachable Forge would.
     pub fail_comments: AtomicBool,
+    pub fail_sync: AtomicBool,
 }
 
 impl FakeForge {
@@ -92,6 +93,88 @@ pub fn install(url: &str, token: &str, api: Arc<FakeForge>) {
 }
 
 impl ForgeApi for FakeForge {
+    fn list_sync_tasks(&self, cursor: Option<&str>) -> io::Result<SyncTaskPage> {
+        self.log(format!("list_sync_tasks {cursor:?}"));
+        if self.fail_sync.load(Ordering::Relaxed) {
+            return Err(io::Error::other("Forge MCP: connection refused"));
+        }
+        Ok(match cursor {
+            None => SyncTaskPage {
+                items: lock(&self.rows).clone(),
+                next_cursor: (!lock(&self.archived).is_empty()).then(|| "archive".into()),
+            },
+            Some("archive") => SyncTaskPage {
+                items: lock(&self.archived).clone(),
+                next_cursor: None,
+            },
+            Some(_) => return Err(io::Error::other("invalid cursor")),
+        })
+    }
+
+    fn sync_bn_task(&self, task: &SyncTask) -> io::Result<SyncTaskResult> {
+        self.log(format!("sync_bn_task {}", task.uid));
+        let mut rows = lock(&self.rows);
+        if let Some(id) = lock(&self.race).take() {
+            if let Some(row) = rows.iter_mut().find(|r| r.id == id) {
+                row.title = "edited elsewhere".into();
+                row.version += 1;
+            }
+        }
+        let position = rows.iter().position(|r| {
+            r.agent_meta.get("uid") == Some(&task.uid) || task.id.as_deref() == Some(r.id.as_str())
+        });
+        let created = position.is_none();
+        let position = match position {
+            Some(position) => position,
+            None if task.id.is_some() => return Err(io::Error::other("activity not found")),
+            None => {
+                let id = format!("sync-{}", rows.len());
+                rows.push(row(&id, &task.title, "2026-12-12", &[]));
+                rows.len() - 1
+            }
+        };
+        let row = &mut rows[position];
+        if !created && task.expected_version != Some(row.version) {
+            return Ok(SyncTaskResult {
+                activity: row.clone(),
+                applied: false,
+                created: false,
+            });
+        }
+        row.title = task.title.clone();
+        if created {
+            if let Some(created_at) = &task.created_at {
+                row.created_at = created_at.clone();
+            }
+        }
+        row.goal_id = task.goal_id.clone();
+        row.priority = task.priority.clone();
+        row.due_date = task.due_date.clone();
+        row.agent_meta.extend(task.meta.clone());
+        for key in &task.remove {
+            row.agent_meta.remove(key);
+        }
+        row.agent_meta.insert("uid".into(), task.uid.clone());
+        let completed = task.status == ActivityStatus::Completed;
+        if completed && !row.is_completed {
+            row.completed_at = Some(
+                task.completed_at
+                    .clone()
+                    .unwrap_or_else(|| "2026-12-12".into()),
+            );
+        } else if !completed {
+            row.completed_at = None;
+        }
+        row.is_completed = completed;
+        row.started_at = (task.status == ActivityStatus::Started).then(|| "2026-12-12".into());
+        row.version += 1;
+        Ok(SyncTaskResult {
+            activity: row.clone(),
+            applied: true,
+            created,
+        })
+    }
+
     fn list_bn_tasks(&self, days: Option<u32>) -> io::Result<Vec<BnTaskRow>> {
         self.log(format!("list_bn_tasks {days:?}"));
         let mut rows = lock(&self.rows).clone();
