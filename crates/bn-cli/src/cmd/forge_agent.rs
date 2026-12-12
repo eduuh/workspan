@@ -548,7 +548,7 @@ const FORGE_KEY_PAGE: &str = "https://forge.wira360.com/settings?tab=family";
 
 /// OAuth sign-in in the default browser. The client secret comes from an earlier sign-in, or is
 /// asked for once (hidden) and kept in `forge-oauth.json`.
-fn oauth_sign_in(cfg: &Config) -> Result<(), String> {
+pub(crate) fn oauth_sign_in(cfg: &Config, timeout: std::time::Duration) -> Result<(), String> {
     use bn_core::forge_app::oauth;
     let path = oauth::path();
     let prior = oauth::load(&path);
@@ -560,7 +560,7 @@ fn oauth_sign_in(cfg: &Config) -> Result<(), String> {
         None => {
             if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
                 return Err(format!(
-                    "no Forge OAuth client secret yet: run `workspan forge connect` in a terminal \
+                    "no Forge OAuth client secret yet: run `workspan forge login` in a terminal \
                      (the secret is under MCP connection at {FORGE_KEY_PAGE})"
                 ));
             }
@@ -574,7 +574,10 @@ fn oauth_sign_in(cfg: &Config) -> Result<(), String> {
                 .ok_or("no client secret was pasted")?
         }
     };
-    eprintln!("Sign in to Forge in your browser (waiting up to 5 minutes)...");
+    eprintln!(
+        "Sign in to Forge in your browser (waiting up to {} seconds)...",
+        timeout.as_secs()
+    );
     let open = |url: &str| {
         open_in_browser(url);
         eprintln!("If no browser opened, visit:\n  {url}");
@@ -584,7 +587,7 @@ fn oauth_sign_in(cfg: &Config) -> Result<(), String> {
         &cfg.tasks_forge_url,
         &client_id,
         &secret,
-        std::time::Duration::from_secs(300),
+        timeout,
         &open,
     )
     .map(|_| eprintln!("Signed in; saved to {}", path.display()))
@@ -622,11 +625,13 @@ fn connect(cfg: &Config, paste: bool, automate: bool, mesh: bool, yes: bool, jso
             login.args(["forge", "login"]);
             if paste {
                 login.arg("--paste");
+            } else {
+                login.arg("--automate");
             }
             if !login.status().is_ok_and(|s| s.success()) {
                 fail_json(json, "forge_agent", "login_failed", "workspan forge login did not finish");
             }
-        } else if let Err(e) = oauth_sign_in(cfg) {
+        } else if let Err(e) = oauth_sign_in(cfg, std::time::Duration::from_secs(300)) {
             fail_json(json, "forge_agent", "sign_in_failed", &e);
         }
     }

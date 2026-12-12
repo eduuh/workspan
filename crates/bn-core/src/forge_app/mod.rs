@@ -14,8 +14,8 @@
 //! - [`ids`]: the per-endpoint high-water mark that keeps workspan ids from being reused.
 //! - this module: where the credential comes from ([`resolve_token`], [`write_token`]).
 //!
-//! The credential is a `fam_` API key minted for the family's agent member (`workspan forge login`). It
-//! travels only in the `Authorization` header and is never logged or printed.
+//! `workspan forge login` saves OAuth credentials; legacy keys remain available via explicit paste.
+//! Access tokens travel only in the `Authorization` header and are never logged or printed.
 
 pub mod agent;
 pub mod client;

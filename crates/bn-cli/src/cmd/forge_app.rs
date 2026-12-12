@@ -21,6 +21,32 @@ pub(crate) fn run(cfg: &Config, action: ForgeAppCmd, json: bool) -> i32 {
             ..
         } => login_paste(json),
         ForgeAppCmd::Login {
+            automate: false,
+            timeout,
+            ..
+        } => match crate::cmd::forge_agent::oauth_sign_in(
+            cfg,
+            std::time::Duration::from_secs(timeout),
+        ) {
+            Ok(()) => {
+                if json {
+                    println!(
+                        "{}",
+                        Envelope::success(
+                            "forge login",
+                            serde_json::json!({
+                                "source": "oauth",
+                                "path": forge_app::oauth::path().display().to_string(),
+                            }),
+                        )
+                        .to_json()
+                    );
+                }
+                0
+            }
+            Err(e) => report_error(json, "forge login", "login_failed", &e),
+        },
+        ForgeAppCmd::Login {
             web_url,
             api_url,
             family,
@@ -458,7 +484,7 @@ fn print_status(r: &StatusReport) {
     }
     match (&r.members_error, r.agents.is_empty()) {
         (Some(e), _) => println!("agent      error: {e}"),
-        (None, true) => println!("agent      none: add one with `workspan forge login` or Forge Settings"),
+        (None, true) => println!("agent      none: add one in Forge Settings"),
         (None, false) => println!("agent      {}", r.agents.join(", ")),
     }
     if let Some(e) = &r.tasks_error {
