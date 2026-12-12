@@ -69,7 +69,7 @@ $_steps
     printf '%s\n' "$_steps" | sed 's/^/    todo: /' >&2
     return 0
   fi
-  "$BN" dispatch "$@" >/dev/null 2>&1 || { lane_log "$LANE: dispatch failed for $_repo"; return 1; }
+  _out=$("$BN" dispatch "$@" 2>&1) || { lane_log "$LANE: dispatch failed for $_repo: $(printf '%s' "$_out" | tail -n 1 | cut -c1-300)"; return 1; }
   lane_log "$LANE: dispatched an agent on $_repo ($_branch)"
 }
 

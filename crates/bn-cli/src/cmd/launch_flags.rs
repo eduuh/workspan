@@ -73,10 +73,14 @@ fn validate_selection(
             profile.effort
         ));
     }
+    // Claude's catalog is never probed, but its tier aliases are always accepted by the CLI, so
+    // unattended lanes pinned to `sonnet`/`opus` would otherwise need --allow-unverified-model.
+    let claude_alias = matches!(native, bn_core::mcp::Harness::Claude)
+        && bn_core::harness_models::CLAUDE_ALIASES.contains(&profile.model.trim());
     validate_catalog(
         &profile.model,
         &catalog.roster.models,
-        catalog.fresh && catalog.roster.discovered,
+        (catalog.fresh && catalog.roster.discovered) || claude_alias,
         allow_unverified,
     )
 }
@@ -158,6 +162,18 @@ mod tests {
         assert!(validate_catalog("chosen", &models, false, false).is_err());
         assert!(!validate_catalog("chosen", &models, false, true).unwrap());
         assert!(validate_catalog("supported", &models, true, false).unwrap());
+    }
+
+    #[test]
+    fn model_preflight_verifies_claude_alias_without_a_probed_catalog() {
+        let _lock = bn_core::test_support::env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let _state = bn_core::test_support::EnvGuard::set("BN_STATE_DIR", dir.path());
+        let cfg = bn_core::test_support::config(dir.path());
+        let mut profile = target_profile(&cfg, "demo", Stage::Execute, None);
+        profile.model = "sonnet".into();
+        let selected = preflight(&cfg, profile, Some("claude"), false).unwrap();
+        assert!(!selected.unverified_catalog_accepted);
     }
 
     #[test]
