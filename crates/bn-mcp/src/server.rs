@@ -1,4 +1,4 @@
-//! The MCP server: commands, references and durable links, plus workflow prompts from every skill
+//! The MCP server: commands, references, blog reviews and durable links, plus prompts from every skill
 //! tier. Deliberately narrower than the CLI: cross-branch, whole-person, and explicit repo/branch
 //! targeting stay in `workspan` so an MCP-connected agent cannot discover or act on unrelated sessions.
 //! `workspan_repos` is the one cross-repo view: it reads which repos are cloned, and acts on none.
@@ -62,7 +62,7 @@ struct LinksAddArgs {
     /// The http(s) URL to store. Anything else is rejected — a stored link is handed straight
     /// to a browser.
     url: String,
-    /// Broad category this durable link fills. Must be in the configured link vocabulary.
+    /// Broad category this working link fills. Must be in the configured link vocabulary.
     category: String,
     /// What to call it in the picker. Omit and it becomes the host plus the last path segment.
     #[serde(default)]
@@ -125,6 +125,28 @@ struct CmdArgs {
     timeout_secs: Option<u64>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct BlogArgs {
+    /// Maximum topic candidates, 1..20 (default 10).
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct BlogTrackArgs {
+    slug: String,
+    /// Repo documented by the post.
+    repo: String,
+    /// Commit SHA actually checked by the author, not an unchecked current tip.
+    reviewed_commit: String,
+    /// Literal repo-relative files/directories. Omit to keep existing coverage;
+    /// an empty list restores repo-wide coverage.
+    #[serde(default)]
+    paths: Option<Vec<String>>,
+}
+
 #[tool_router]
 impl BnServer {
     pub fn new(cfg: Config, worktree: PathBuf, skill_dirs: Vec<PathBuf>) -> Self {
@@ -136,7 +158,7 @@ impl BnServer {
         }
     }
 
-    /// The retained command, reference and link tool surface.
+    /// The repo-scoped tool surface and read-only repo inventory.
     fn all_tools() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
         Self::tool_router()
     }
@@ -171,6 +193,51 @@ impl BnServer {
     }
 
     #[tool(
+        name = "workspan_blog",
+        description = "Review blogs documenting this launch worktree's repo: linked posts/drafts, posts needing review with relevant commits, and evidence-backed new-topic candidates from uncovered files. Read-only; uses locally available default-branch history (latest 100 non-merge commits for suggestions), never fetches, rewrites, stamps, or publishes. Scoped posts track all commits touching their literal files/directories; legacy repo-wide posts retain feature/breaking-commit filtering. A candidate is not proof that a new article is needed."
+    )]
+    async fn workspan_blog(
+        &self,
+        Parameters(a): Parameters<BlogArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let repo = self.resolve()?.repo;
+        let limit = a.limit.unwrap_or(10);
+        if !(1..=20).contains(&limit) {
+            return Err(ErrorData::invalid_params("limit must be 1..20", None));
+        }
+        let report = bn_core::blog::review(&self.cfg, &repo, limit)
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        Ok(CallToolResult::structured(json!(report)))
+    }
+
+    #[tool(
+        name = "workspan_blog_track",
+        description = "Explicitly link or re-stamp an existing local blog post after user-approved review, with the repo commit actually checked and optional literal file/directory coverage. Only available when launched inside the configured blog repo. Writes frontmatter in this launch worktree only; never writes article bodies, commits, pushes, or publishes. Omitted paths preserve coverage; [] restores repo-wide coverage. Tracking becomes visible to review tools once merged into the configured blog branch."
+    )]
+    async fn workspan_blog_track(
+        &self,
+        Parameters(a): Parameters<BlogTrackArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if self.resolve()?.repo != self.cfg.blog.repo {
+            return Err(ErrorData::invalid_params(
+                "launch from a worktree of the configured blog repo to update tracking",
+                None,
+            ));
+        }
+        let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let tracked = bn_core::blog::track(
+            &self.cfg,
+            &self.worktree,
+            &a.slug,
+            &a.repo,
+            &a.reviewed_commit,
+            a.paths.as_deref(),
+        )
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        Ok(CallToolResult::structured(json!(tracked)))
+    }
+
+    #[tool(
         name = "workspan_links_search",
         description = "Search the person-scoped link store before asking the user for a URL they have likely saved. Matches words against each link's name, tags and URL; this repo's links rank first. Read-only, and like workspan_links_add it works even when no branch resolves."
     )]
@@ -193,7 +260,7 @@ impl BnServer {
 
     #[tool(
         name = "workspan_links_add",
-        description = "Store one deliberately curated link. First use workspan_links_search with the proposed category and a purpose query. Add only when the link is important, repeatedly useful, expensive to rediscover, and fills a gap no saved link already covers. A configured category is required; optional tags refine it. Do not save routine PRs, work items, review comments, search results, or every URL seen in a session. Re-adding the same page updates it in place; URL fragments do not create duplicates."
+        description = "Ensure a relevant working URL is saved whenever you encounter or create it: PRs, issues, work items, useful review comments, documentation and dashboards. Call this tool rather than leaving those links only in conversation. A configured category is required; optional tags refine it. Search with workspan_links_search to reuse an existing name and category when useful, but a prior search is not required: saving the same page updates one entry without duplicates. Do not save credentials, secret-bearing URLs, or unrelated browsing links."
     )]
     async fn workspan_links_add(
         &self,
@@ -430,13 +497,18 @@ impl ServerHandler for BnServer {
         )
         .with_server_info(Implementation::new("workspan-mcp", env!("CARGO_PKG_VERSION")))
         .with_instructions(
-            "Workspan serves repo references, curated links, user commands and workflow prompts. \
+            "Workspan serves repo references, working links, user commands and workflow prompts. \
              Use workspan task doc/task do for task context and execution, workspan plan status/path \
              for plan artifacts, and workspan pipeline for execution state. Entire owns session history. \
              Read workspan_ref without a name for the reference index; append only durable repo facts. \
-             Search workspan_links_search before adding an important, repeatedly useful link with workspan_links_add. \
+             Always use workspan_links_add to save relevant URLs encountered or created during work, \
+             including PRs and work items; repeated saves update one entry without duplicates. \
+             Never store credentials or secret-bearing URLs. Search workspan_links_search to retrieve saved links. \
              workspan_cmd lists and runs configured commands. \
-             workspan_repos lists the repos cloned on this machine."
+             workspan_repos lists the repos cloned on this machine. \
+             workspan_blog reviews this repo's linked posts and proposes new topics; \
+             workspan_blog_track updates approved tracking metadata only from a blog worktree. \
+             Never treat a stale signal as permission to rewrite or publish."
                 .to_string(),
         )
     }

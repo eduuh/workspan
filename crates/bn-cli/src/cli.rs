@@ -425,16 +425,9 @@ pub(crate) enum CmdInsights {
         /// Print a single summary line (for hooks); nothing when all clear.
         #[arg(long)]
         brief: bool,
-        /// Interactive fzf attention popup (prefix C-a): the `doctor` queue with a live preview —
-        /// ↵ open · ctrl-a ack · ctrl-s snooze · ctrl-r reload. Plain list when fzf is absent.
+        /// Open the interactive attention picker — the same popup as `workspan jump`.
         #[arg(long)]
         pick: bool,
-        /// Internal: the fzf callback stage a `--pick` session re-invokes (list/preview/…).
-        #[arg(long, hide = true, value_enum)]
-        pick_stage: Option<picker::PickStage>,
-        /// Internal: the focused row's hidden columns, passed to a `--pick-stage` callback.
-        #[arg(hide = true, allow_hyphen_values = true)]
-        pick_fields: Vec<String>,
     },
     /// What to do now: one ranked action list folding cron failures, attention items, PRs
     /// awaiting your review, your stale in-flight PRs, today's open goals, and blocked tasks.

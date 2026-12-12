@@ -21,6 +21,7 @@ chrono-tz.workspace = true
 iana-time-zone.workspace = true
 rusqlite.workspace = true
 ureq.workspace = true
+url = "2"
 # OAuth sign-in to Forge (PKCE S256, randomness, base64url). Both are already in the tree via rustls.
 ring = "0.17"
 base64 = "0.22"

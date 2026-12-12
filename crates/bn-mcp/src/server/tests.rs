@@ -73,6 +73,149 @@ fn missing_worktree_and_detached_head_fail_closed() {
     assert!(detached.resolve().is_err());
 }
 
+#[tokio::test]
+async fn blog_tools_fail_closed_outside_their_launch_scope() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = bn_core::test_support::config(root.path());
+    let missing = BnServer::new(cfg.clone(), root.path().to_path_buf(), vec![]);
+    assert!(missing
+        .workspan_blog(Parameters(BlogArgs { limit: None }))
+        .await
+        .is_err());
+    let server = BnServer::new(
+        cfg,
+        worktree(&root.path().join("worktrees"), "app", "main"),
+        vec![],
+    );
+    let error = server
+        .workspan_blog_track(Parameters(BlogTrackArgs {
+            slug: "login".into(),
+            repo: "app".into(),
+            reviewed_commit: "abcdef0".into(),
+            paths: None,
+        }))
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("configured blog repo"));
+}
+
+#[test]
+fn blog_mcp_tracks_an_approved_post_and_returns_repo_scoped_topic_evidence() {
+    let _lock = bn_core::test_support::env_lock();
+    let _env = bn_core::test_support::EnvGuard::remove("WT_ROOT");
+    let root = tempfile::tempdir().unwrap();
+    let cfg = Config {
+        worktree_dir: root.path().join("worktree"),
+        blog: bn_core::blog::BlogConfig {
+            repo: "blog".into(),
+            ..Default::default()
+        },
+        ..bn_core::test_support::config(root.path())
+    };
+    let app = worktree(&cfg.worktree_dir, "app", "main");
+    let blog = worktree(&cfg.worktree_dir, "blog", "main");
+    let save = |dir: &Path| {
+        git(dir, &["add", "."]);
+        git(
+            dir,
+            &[
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "feat: export reports",
+            ],
+        );
+    };
+    std::fs::write(app.join("export.rs"), "pub fn export() {}\n").unwrap();
+    save(&app);
+    let app_bare = root.path().join("bare/app.git");
+    let blog_bare = root.path().join("bare/blog.git");
+    git(
+        root.path(),
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--initial-branch=main",
+            app_bare.to_str().unwrap(),
+        ],
+    );
+    git(
+        root.path(),
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--initial-branch=main",
+            blog_bare.to_str().unwrap(),
+        ],
+    );
+    git(
+        &app,
+        &["push", "--quiet", app_bare.to_str().unwrap(), "HEAD:main"],
+    );
+    git(
+        &blog,
+        &["push", "--quiet", blog_bare.to_str().unwrap(), "HEAD:main"],
+    );
+    let base = bn_core::blog::git(&app, &["rev-parse", "HEAD"]).unwrap();
+    let app_server = BnServer::new(cfg.clone(), app, vec![]);
+    let blog_server = BnServer::new(cfg, blog.clone(), vec![]);
+    std::fs::create_dir_all(blog.join("posts")).unwrap();
+    std::fs::write(
+        blog.join("posts/export.mdx"),
+        "---\nslug: export\nstatus: draft\n---\nBody\n",
+    )
+    .unwrap();
+
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let before = app_server
+                .workspan_blog(Parameters(BlogArgs { limit: None }))
+                .await
+                .unwrap()
+                .structured_content
+                .unwrap();
+            assert_eq!(before["repo"], "app");
+            assert_eq!(before["suggestions"][0]["paths"][0], "export.rs");
+            assert_eq!(before["suggestions"][0]["commit"], base.trim());
+            blog_server
+                .workspan_blog_track(Parameters(BlogTrackArgs {
+                    slug: "export".into(),
+                    repo: "app".into(),
+                    reviewed_commit: base.trim().into(),
+                    paths: Some(vec!["export.rs".into()]),
+                }))
+                .await
+                .unwrap();
+            save(&blog);
+            git(
+                &blog,
+                &["push", "--quiet", blog_bare.to_str().unwrap(), "HEAD:main"],
+            );
+            let after = app_server
+                .workspan_blog(Parameters(BlogArgs { limit: None }))
+                .await
+                .unwrap()
+                .structured_content
+                .unwrap();
+            assert_eq!(after["posts"][0]["published"], false);
+            assert_eq!(after["posts"][0]["repo_paths"]["app"][0], "export.rs");
+            assert!(after["suggestions"].as_array().unwrap().is_empty());
+            assert!(after["stale"].as_array().unwrap().is_empty());
+        });
+    assert!(std::fs::read_to_string(blog.join("posts/export.mdx"))
+        .unwrap()
+        .ends_with("\nBody\n"));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn bn_cmd_lists_and_runs_a_branch_command_with_its_args() {
@@ -193,6 +336,63 @@ async fn links_can_be_searched_without_session_artifacts() {
 }
 
 #[test]
+fn mcp_saves_working_links_idempotently_and_searches_them_outside_a_worktree() {
+    let _lock = bn_core::test_support::env_lock();
+    let root = tempfile::tempdir().expect("tempdir");
+    let config_file = root.path().join("config.toml");
+    std::fs::write(&config_file, "[links]\ntags = [\"code\"]\n").unwrap();
+    let _config = bn_core::test_support::EnvGuard::set("BN_CONFIG", &config_file);
+    let cfg = bn_core::test_support::config(root.path());
+    let server = BnServer::new(cfg, root.path().to_path_buf(), vec![]);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let save = |url: &str, name: Option<&str>| {
+            server.workspan_links_add(Parameters(LinksAddArgs {
+                url: url.into(),
+                category: "code".into(),
+                name: name.map(str::to_string),
+                tags: vec!["review".into()],
+                repo: None,
+                ttl: None,
+            }))
+        };
+        let first = save("https://GITHUB.com:443/owner/repo/pull/42", Some("Fix"))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        let again = save(
+            "https://github.com/owner/repo/pull/42#discussion_r123",
+            None,
+        )
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+        assert_eq!(first["id"], again["id"]);
+        let found = server
+            .workspan_links_search(Parameters(LinksSearchArgs {
+                query: Some("Fix".into()),
+                tag: Some("code".into()),
+                limit: None,
+            }))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(found["items"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            found["items"][0]["url"],
+            "https://github.com/owner/repo/pull/42"
+        );
+        assert_eq!(found["items"][0]["name"], "Fix");
+        assert_eq!(links::read(&server.cfg).len(), 1);
+    });
+}
+
+#[test]
 fn advertised_tools_exclude_session_note_runtime() {
     let mut names: Vec<_> = BnServer::all_tools()
         .list_all()
@@ -203,6 +403,8 @@ fn advertised_tools_exclude_session_note_runtime() {
     assert_eq!(
         names,
         [
+            "workspan_blog",
+            "workspan_blog_track",
             "workspan_cmd",
             "workspan_links_add",
             "workspan_links_search",

@@ -67,6 +67,9 @@ pub fn list(cfg: &Config, ctx: Option<&Resolved>) -> Vec<CmdRef> {
             continue;
         };
         for entry in entries.flatten() {
+            if !entry.path().is_file() {
+                continue;
+            }
             let file_name = entry.file_name();
             let Some(name) = file_name
                 .to_string_lossy()
@@ -360,6 +363,25 @@ mod tests {
             )
         );
         assert_eq!(parse_header("#!/bin/sh\necho hi\n"), (None, None));
+    }
+
+    #[test]
+    fn a_script_directory_does_not_shadow_a_runnable_lower_tier_command() {
+        let root = tempfile::tempdir().unwrap();
+        let cfg = Config {
+            personal_root: root.path().join("personal"),
+            ..crate::test_support::config(root.path())
+        };
+        let dirs = dirs(&cfg, None);
+        let higher = &dirs[0].1;
+        std::fs::create_dir_all(higher.join("hello.sh")).unwrap();
+        let lower = &dirs[1].1;
+        let path = scaffold(lower, "hello").unwrap();
+
+        let listed = list(&cfg, None);
+        let hello = listed.iter().find(|c| c.name == "hello").unwrap();
+        assert_eq!(hello.path, path);
+        assert_eq!(find(&cfg, None, "hello").unwrap().path, path);
     }
 
     #[test]

@@ -6,12 +6,19 @@
 //! ```yaml
 //! repos:
 //!   workspan: 1a2b3c4
+//! repo_paths:
+//!   workspan: [crates/bn-cli/src/cmd/blog.rs]
 //! ```
 //!
-//! The post is the source of truth; workspan only reads it. A post is stale for a repo once that
-//! repo has user-facing commits past the recorded one, and a repo's README carries a generated
-//! block linking the posts that document it.
+//! Frontmatter is the source of truth. Scoped posts need review after any commit touches their
+//! paths; legacy repo-wide posts retain user-facing commit filtering. Tracking writes metadata
+//! only, and the repo's README links its published posts.
 use std::collections::BTreeMap;
+
+mod repository;
+pub use repository::*;
+mod tracking;
+pub use tracking::{local_post, track, Tracked};
 
 pub const README_START: &str = "<!-- workspan:blog:start -->";
 pub const README_END: &str = "<!-- workspan:blog:end -->";
@@ -68,6 +75,8 @@ pub struct Post {
     pub published: bool,
     /// Repo → commit the post was last checked against.
     pub repos: BTreeMap<String, String>,
+    /// Optional literal files/directories covered in each repo; absent means repo-wide.
+    pub repo_paths: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -78,6 +87,8 @@ struct RawFrontmatter {
     published: Option<bool>,
     status: Option<String>,
     repos: Option<BTreeMap<String, serde_yaml::Value>>,
+    #[serde(default)]
+    repo_paths: BTreeMap<String, Vec<String>>,
 }
 
 /// The frontmatter text and the line range (`---` to `---`, exclusive) it occupies.
@@ -121,36 +132,98 @@ pub fn parse_post(file: &str, text: &str) -> Option<Post> {
         summary: raw.summary.unwrap_or_default().trim().to_string(),
         published: raw.published != Some(false) && raw.status.as_deref() != Some("draft"),
         repos,
+        repo_paths: raw.repo_paths,
     })
 }
 
-/// Record `sha` for `repo` in the post's `repos:` map, touching no other frontmatter line.
-/// `None` when the post has no frontmatter.
-pub fn set_repo_sha(text: &str, repo: &str, sha: &str) -> Option<String> {
+pub fn covers(post: &Post, repo: &str, path: &str) -> bool {
+    post.repos.contains_key(repo)
+        && post.repo_paths.get(repo).is_none_or(|paths| {
+            paths.is_empty()
+                || paths.iter().any(|prefix| {
+                    let prefix = prefix.trim_end_matches('/');
+                    prefix == "." || path == prefix || path.starts_with(&format!("{prefix}/"))
+                })
+        })
+}
+
+pub fn validate_paths(paths: &[String]) -> Result<(), String> {
+    if paths.iter().any(|p| {
+        p.is_empty()
+            || p.starts_with('/')
+            || p.contains('\\')
+            || p.chars().any(char::is_control)
+            || p.split('/')
+                .any(|part| part == ".." || part.is_empty() || (part == "." && p != "."))
+    }) {
+        return Err("coverage paths must be literal repo-relative files or directories (no trailing slash or `..`)".into());
+    }
+    Ok(())
+}
+
+pub fn set_repo_paths(text: &str, repo: &str, paths: &[String]) -> Option<String> {
+    let (start, end) = frontmatter_span(text)?;
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let yaml = lines[start..end].join("\n");
+    let mut raw: RawFrontmatter = serde_yaml::from_str(&yaml).ok()?;
+    raw.repo_paths.insert(repo.into(), paths.to_vec());
+    let replacement =
+        serde_yaml::to_string(&BTreeMap::from([("repo_paths", raw.repo_paths)])).ok()?;
+    replace_frontmatter_field(text, "repo_paths", &replacement)
+}
+
+fn replace_frontmatter_field(text: &str, key: &str, replacement: &str) -> Option<String> {
     let (start, end) = frontmatter_span(text)?;
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let entry = format!("  {repo}: {sha}");
-    match (start..end).find(|&i| lines[i].trim_end() == "repos:") {
-        Some(head) => {
-            let block_end = (head + 1..end)
-                .find(|&i| !lines[i].starts_with(' '))
-                .unwrap_or(end);
-            let key = format!("{repo}:");
-            match (head + 1..block_end).find(|&i| lines[i].trim_start().starts_with(&key)) {
-                Some(i) => lines[i] = entry,
-                None => lines.insert(block_end, entry),
-            }
-        }
-        None => {
-            lines.insert(end, entry);
-            lines.insert(end, "repos:".into());
-        }
+    let head = (start..end).find(|&i| {
+        lines[i]
+            .split_once(':')
+            .is_some_and(|(name, _)| name.trim_matches(['\'', '"']) == key)
+    });
+    let yaml = lines[start..end].join("\n");
+    let values: serde_yaml::Value = serde_yaml::from_str(&yaml).ok()?;
+    if head.is_none() && values.get(key).is_some() {
+        return None;
     }
+    let (from, to) = match head {
+        Some(head) => {
+            let mut to = (head + 1..end)
+                .find(|&i| {
+                    !lines[i].starts_with([' ', '\t', '#', '-']) && !lines[i].trim().is_empty()
+                })
+                .unwrap_or(end);
+            while to < end
+                && serde_yaml::from_str::<serde_yaml::Value>(&lines[head..to].join("\n")).is_err()
+            {
+                to += 1;
+            }
+            (head, to)
+        }
+        None => (end, end),
+    };
+    lines.splice(from..to, replacement.trim_end().lines().map(str::to_string));
     let mut out = lines.join("\n");
     if text.ends_with('\n') {
         out.push('\n');
     }
-    Some(out)
+    parse_post("post", &out).map(|_| out)
+}
+
+/// Record `sha` for `repo`, preserving frontmatter outside the `repos:` map.
+/// `None` when the post has no frontmatter.
+pub fn set_repo_sha(text: &str, repo: &str, sha: &str) -> Option<String> {
+    let (start, end) = frontmatter_span(text)?;
+    let yaml = text
+        .lines()
+        .skip(start)
+        .take(end - start)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut raw: RawFrontmatter = serde_yaml::from_str(&yaml).ok()?;
+    let repos = raw.repos.get_or_insert_default();
+    repos.insert(repo.into(), serde_yaml::Value::String(sha.into()));
+    let replacement = serde_yaml::to_string(&BTreeMap::from([("repos", repos)])).ok()?;
+    replace_frontmatter_field(text, "repos", &replacement)
 }
 
 /// Whether a commit subject changes what a reader of the docs sees. Conventional `feat` and
@@ -237,6 +310,39 @@ mod tests {
         assert_eq!(p.repos["workspan"], "def5678");
         assert_eq!(p.repos["keyflow"], "1111111");
         assert_eq!(bumped.matches("repos:").count(), 1);
+    }
+
+    #[test]
+    fn coverage_roundtrips_without_touching_other_metadata_or_body() {
+        let text = set_repo_sha(POST, "workspan", "abc1234").unwrap();
+        let text = set_repo_sha(&text, "other", "def5678").unwrap();
+        let text = set_repo_paths(&text, "workspan", &["src/auth".into()]).unwrap();
+        let text = set_repo_paths(&text, "other", &["lib".into()]).unwrap();
+        let text = set_repo_paths(&text, "workspan", &["src/login.rs".into()]).unwrap();
+        let post = parse_post("tmux.mdx", &text).unwrap();
+        assert!(text.contains("summary: >-\n  One branch,\n  one window.\ntags:\n  - Tmux\n"));
+        assert!(text.ends_with("---\n\nBody\n"));
+        assert!(covers(&post, "workspan", "src/login.rs"));
+        assert!(!covers(&post, "workspan", "src/login.rs.bak"));
+        assert!(covers(&post, "other", "lib/nested/file.rs"));
+        assert_eq!(text.matches("repo_paths:").count(), 1);
+        assert!(validate_paths(&["../outside".into()]).is_err());
+        assert!(validate_paths(&["./src/auth".into()]).is_err());
+        let inline = "---\nrepos: {workspan: old, other: keep}\nrepo_paths: {other: [lib]}\ntitle: Inline\n---\nBody\n";
+        let updated = set_repo_sha(inline, "workspan", "abcdef0").unwrap();
+        let updated = set_repo_paths(&updated, "workspan", &["src/auth".into()]).unwrap();
+        let parsed = parse_post("inline.md", &updated).unwrap();
+        assert_eq!(parsed.repos["other"], "keep");
+        assert_eq!(parsed.repos["workspan"], "abcdef0");
+        assert_eq!(parsed.repo_paths["other"], ["lib"]);
+        assert_eq!(parsed.title, "Inline");
+        let flow = "---\nrepos: {\nworkspan: old,\nother: keep\n}\nrepo_paths: {\nworkspan: [src]\n}\ntitle: Flow\n---\nBody\n";
+        let updated = set_repo_sha(flow, "workspan", "abcdef0").unwrap();
+        let updated = set_repo_paths(&updated, "workspan", &["src/auth".into()]).unwrap();
+        let parsed = parse_post("flow.md", &updated).unwrap();
+        assert_eq!(parsed.repos["other"], "keep");
+        assert_eq!(parsed.repo_paths["workspan"], ["src/auth"]);
+        assert_eq!(parsed.title, "Flow");
     }
 
     #[test]
