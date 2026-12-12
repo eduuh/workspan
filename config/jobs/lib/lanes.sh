@@ -1,4 +1,4 @@
-# Sourced helper for the cross-repo worker lanes (red-main.sh, pr-babysit.sh): settings, guards,
+# Sourced helper for the cross-repo worker lanes (red-main.sh, pr-babysit.sh, blog-refresh.sh): settings, guards,
 # a deterministic checklist in the dispatch packet, and the one report message back.
 # Source it from a job:  . "$(dirname "$0")/lib/lanes.sh"
 #
@@ -49,6 +49,7 @@ lane_dispatch() {
   case "$LANE" in
     red-main) _agent=${BN_RED_MAIN_AGENT:-} ;;
     pr-babysit) _agent=${BN_PR_BABYSIT_AGENT:-} ;;
+    blog-refresh) _agent=${BN_BLOG_REFRESH_AGENT:-} ;;
     *) _agent="" ;;
   esac
   # --one-shot: the agent runs its pass non-interactively and exits, closing its window, when the
@@ -68,7 +69,7 @@ $_steps
     printf '%s\n' "$_steps" | sed 's/^/    todo: /' >&2
     return 0
   fi
-  "$BN" dispatch "$@" >/dev/null 2>&1 || { lane_log "$LANE: dispatch failed for $_repo"; return 1; }
+  _out=$("$BN" dispatch "$@" 2>&1) || { lane_log "$LANE: dispatch failed for $_repo: $(printf '%s' "$_out" | tail -n 1 | cut -c1-300)"; return 1; }
   lane_log "$LANE: dispatched an agent on $_repo ($_branch)"
 }
 
