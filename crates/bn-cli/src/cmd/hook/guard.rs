@@ -243,8 +243,31 @@ pub(super) fn code_only(cmd: &str) -> String {
     let mut chars = cmd.chars();
     let mut quote: Option<char> = None;
     let mut keep = false;
+    let mut heredocs = Vec::new();
+    let mut literal_heredocs = true;
     while let Some(c) = chars.next() {
         match quote {
+            None if c == '#' => {
+                literal_heredocs = false;
+                out.push(c);
+            }
+            None if c == '<' && chars.as_str().starts_with('<') => {
+                if let Some((delimiter, tabs, rest)) = quoted_heredoc(chars.as_str()) {
+                    heredocs.push((delimiter, tabs));
+                    chars = rest.chars();
+                    out.push_str("<<_");
+                } else {
+                    literal_heredocs = false;
+                    out.push(c);
+                }
+            }
+            None if c == '\n' => {
+                out.push(c);
+                if literal_heredocs {
+                    chars = skip_heredocs(chars.as_str(), &heredocs).chars();
+                }
+                heredocs.clear();
+            }
             None if c == '\\' => {
                 out.push(c);
                 out.extend(chars.next());
@@ -273,6 +296,50 @@ pub(super) fn code_only(cmd: &str) -> String {
         }
     }
     out
+}
+
+fn quoted_heredoc(rest: &str) -> Option<(&str, bool, &str)> {
+    let rest = rest.strip_prefix('<')?;
+    let tabs = rest.starts_with('-');
+    let rest = rest
+        .strip_prefix('-')
+        .unwrap_or(rest)
+        .trim_start_matches([' ', '\t']);
+    let quote = rest.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+    let rest = &rest[1..];
+    let end = rest.find(quote)?;
+    let delimiter = &rest[..end];
+    let rest = &rest[end + 1..];
+    if delimiter.is_empty()
+        || delimiter.contains(['\\', '\n'])
+        || rest
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_whitespace() && !";&|<>()".contains(c))
+    {
+        return None;
+    }
+    Some((delimiter, tabs, rest))
+}
+
+fn skip_heredocs<'a>(mut rest: &'a str, heredocs: &[(&str, bool)]) -> &'a str {
+    // Quoted delimiters disable expansion: their bodies are data, not commands to guard.
+    for (delimiter, tabs) in heredocs {
+        while !rest.is_empty() {
+            let end = rest.find('\n').map_or(rest.len(), |i| i + 1);
+            let line = rest[..end].trim_end_matches('\n');
+            let line = if *tabs {
+                line.trim_start_matches('\t')
+            } else {
+                line
+            };
+            rest = &rest[end..];
+            if line == *delimiter {
+                break;
+            }
+        }
+    }
+    rest
 }
 
 /// Does `out` end with `sh -c ` (any of sh/bash/zsh/dash/ksh, any flag cluster holding `c`)?

@@ -176,6 +176,31 @@ fn a_large_heredoc_stays_fast() {
 }
 
 #[test]
+fn literal_heredocs_are_data_but_following_commands_and_expansions_are_guarded() {
+    for command in [
+        "cat <<'EOF'\ngit push -f\nEOF\n",
+        "cat <<-\"EOF\"\n\tgit push -f\n\tEOF\n",
+        "cat <<'FIRST' <<'SECOND'\ngit push -f\nFIRST\ngit reset --hard\nSECOND\n",
+    ] {
+        assert_eq!(decide(command), None, "{command}");
+        assert_eq!(
+            decide(&format!("{command}git push -f")),
+            Some("force-push"),
+            "{command}"
+        );
+    }
+    for command in [
+        "cat <<EOF\n$(git push -f)\nEOF",
+        "cat <<'EOF'suffix\n$(git push -f)\nEOFsuffix",
+        "cat <<RAW <<'LITERAL'\n$(git push -f)\nRAW\ndata\nLITERAL",
+        "cat <<RAW\ncat <<'NESTED'\n$(git push -f)\nNESTED\nRAW",
+        "echo ok # <<'EOF'\ngit push -f\nEOF",
+    ] {
+        assert_eq!(decide(command), Some("force-push"), "{command}");
+    }
+}
+
+#[test]
 fn multibyte_text_before_a_quote_does_not_panic() {
     let cmd = format!("echo {} 'x'", "é".repeat(40));
     assert_eq!(decide(&cmd), None);
