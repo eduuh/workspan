@@ -45,7 +45,7 @@ image() {
 available() {
   pmset -g batt | head -1 | grep -q "AC Power" || { log "on battery"; return 1; }
   local free
-  free=$(df -g "$HOME" | awk 'NR == 2 { print $4 }')
+  free=$(df -Pk "$HOME" | awk 'NR == 2 { print int($4 / 1048576) }')
   [ "$free" -ge "$MIN_FREE_GB" ] || { log "only ${free} GB free, need $MIN_FREE_GB"; return 1; }
   limactl list --format '{{.Name}} {{.Status}}' | grep -qx "$BASE Stopped" ||
     { log "$BASE missing or running; run: $0 image"; return 1; }
