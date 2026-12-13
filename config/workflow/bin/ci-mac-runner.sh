@@ -107,7 +107,7 @@ run_job() {
   # Expanded now: the trap runs after these locals are gone. A failure before this line leaves
   # the clone for the next tick's sweep.
   # shellcheck disable=SC2064
-  trap "kill $pid 2>/dev/null; limactl delete -f $name >/dev/null 2>&1; deregister $repo $name" EXIT
+  trap "kill $pid 2>/dev/null; limactl delete -f $name >/dev/null 2>&1; deregister $repo $name; rm -rf \"$HOME/.local/state/workspan/ci-mac-runner.lock\"" EXIT
   started=$(date +%s)
   while kill -0 "$pid" 2>/dev/null; do
     sleep 30
@@ -128,7 +128,23 @@ run_job() {
   log "$name: done"
 }
 
+# One tick at a time, whether launchd or a person started it: sweep() deletes every ci-job-* VM,
+# so a second tick would kill the first one's job. mkdir is atomic; a lock whose pid is gone is
+# stale and taken over.
+lock() {
+  local dir="$HOME/.local/state/workspan/ci-mac-runner.lock"
+  mkdir -p "$(dirname "$dir")"
+  if ! mkdir "$dir" 2>/dev/null; then
+    kill -0 "$(cat "$dir/pid" 2>/dev/null)" 2>/dev/null && return 1
+    rm -rf "$dir"
+    mkdir "$dir" 2>/dev/null || return 1
+  fi
+  echo $$ >"$dir/pid"
+  trap 'rm -rf "$dir"' EXIT
+}
+
 tick() {
+  lock || return 0
   sweep
   available || return 0
   local entry repo extra ours
