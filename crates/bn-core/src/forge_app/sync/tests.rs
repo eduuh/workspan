@@ -279,3 +279,42 @@ fn sync_pulls_only_repo_goals_and_keeps_local_work_under_other_goals() {
     assert_eq!((report.uploaded, report.downloaded), (0, 0));
     assert_eq!(store.load().unwrap().tasks().count(), 2);
 }
+
+#[test]
+fn sync_routes_by_area_and_repo_alias_and_marks_area_on_the_way_down() {
+    let mut till = row("r1", "Count the till", "2026-12-01", &[]);
+    till.goal_id = "g-area".into();
+    let mut env = ForgeEnv::new("todo-sync-routing", vec![till]).unwrap();
+    env.cfg.tasks_provider = TaskProviderKind::ForgeSync;
+    env.cfg.tasks_forge_routing = mapping::Routing::new(
+        [("bn".into(), [("sokoni".into(), "g-area".into())].into())].into(),
+        [("old".into(), "bn".into())].into(),
+    );
+    let store = crate::task_store::task_store(&env.cfg);
+    for (id, text) in [
+        ("t1", "Till screen +sokoni repo:bn"),
+        ("t2", "Rename repo:old"),
+    ] {
+        store
+            .append(&Task::new_todo(id, text, None, "", "manual", "2026-12-12"))
+            .unwrap();
+    }
+
+    let report = run(&env.cfg, None).unwrap();
+    assert!(report.failures.is_empty(), "{report:?}");
+    let file = store.load().unwrap();
+    let goal_of = |summary: &str| {
+        file.tasks()
+            .find(|task| task.summary().starts_with(summary))
+            .and_then(|task| task.meta("goal"))
+            .map(str::to_string)
+    };
+    assert_eq!(goal_of("Till screen").as_deref(), Some("g-area"));
+    assert_eq!(goal_of("Rename").as_deref(), Some("g-bn"));
+    let pulled = file
+        .tasks()
+        .find(|task| task.summary() == "Count the till")
+        .unwrap();
+    assert_eq!(pulled.meta("area"), Some("sokoni"));
+    assert_eq!(run(&env.cfg, None).unwrap().uploaded, 0);
+}

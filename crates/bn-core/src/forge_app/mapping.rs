@@ -297,33 +297,112 @@ pub(crate) fn task_from_row(row: &BnTaskRow, id: &str, today: &str) -> Task {
     }
 }
 
-/// The goal a new task belongs under: the goal whose repository matches the task's `repo:` (full
-/// slug first, then a unique repo-name match), else the goal named Inbox.
-pub(crate) fn pick_goal<'a>(goals: &'a [GoalRow], repo: Option<&str>) -> Option<&'a GoalRow> {
+/// How a task in a repo with several product goals finds its goal: `aliases` renames a repo
+/// (`bn` → `workspan`) before matching, and `areas[repo][key]` is the goal for a task tagged
+/// `+key` or `area:key`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Routing {
+    areas: BTreeMap<String, BTreeMap<String, String>>,
+    aliases: BTreeMap<String, String>,
+}
+
+impl Routing {
+    pub fn new(
+        areas: BTreeMap<String, BTreeMap<String, String>>,
+        aliases: BTreeMap<String, String>,
+    ) -> Routing {
+        let lower = |k: String| k.trim().to_ascii_lowercase();
+        Routing {
+            areas: areas
+                .into_iter()
+                .map(|(repo, keys)| {
+                    (
+                        lower(repo),
+                        keys.into_iter().map(|(k, v)| (lower(k), v)).collect(),
+                    )
+                })
+                .collect(),
+            aliases: aliases
+                .into_iter()
+                .map(|(k, v)| (lower(k), lower(v)))
+                .collect(),
+        }
+    }
+
+    /// The repo name after aliasing, lowercased.
+    pub(crate) fn repo(&self, repo: &str) -> String {
+        let repo = repo.trim().to_ascii_lowercase();
+        self.aliases.get(&repo).cloned().unwrap_or(repo)
+    }
+
+    /// The area goal for `task`: its `area:` key, else the first `+project` that names an area of
+    /// its repo.
+    pub(crate) fn area_goal(&self, task: &Task) -> Option<&str> {
+        let areas = self.areas.get(&self.repo(task.meta("repo")?))?;
+        task.meta("area")
+            .into_iter()
+            .chain(task.projects())
+            .find_map(|key| areas.get(&key.to_ascii_lowercase()))
+            .map(String::as_str)
+    }
+
+    /// The area key whose goal is `goal_id`, if any.
+    pub(crate) fn area_of(&self, goal_id: &str) -> Option<&str> {
+        self.areas
+            .values()
+            .flat_map(|keys| keys.iter())
+            .find(|(_, id)| id.as_str() == goal_id)
+            .map(|(key, _)| key.as_str())
+    }
+}
+
+/// The goal whose repository matches `repo`: full slug first, then repo name. When several goals
+/// share it (a monorepo with product goals), the one named after the repo is its home goal.
+pub(crate) fn repo_goal<'a>(goals: &'a [GoalRow], repo: &str) -> Option<&'a GoalRow> {
+    let repo = repo.trim().to_ascii_lowercase();
+    if repo.is_empty() {
+        return None;
+    }
+    let name = repo.rsplit('/').next().unwrap_or(&repo).to_string();
     let with_slug: Vec<(&GoalRow, String)> = goals
         .iter()
         .filter_map(|g| g.repo_url.as_deref().and_then(repo_slug).map(|s| (g, s)))
         .collect();
-    if let Some(repo) = repo.map(|r| r.trim().to_ascii_lowercase()) {
-        if !repo.is_empty() {
-            if let Some((g, _)) = with_slug.iter().find(|(_, s)| *s == repo) {
-                return Some(g);
-            }
-            let name = repo.rsplit('/').next().unwrap_or(&repo).to_string();
-            let by_name: Vec<&GoalRow> = with_slug
-                .iter()
-                .filter(|(_, s)| s.rsplit('/').next() == Some(name.as_str()))
-                .map(|(g, _)| *g)
-                .collect();
-            if let [only] = by_name.as_slice() {
-                return Some(only);
-            }
-        }
+    let by_slug: Vec<&GoalRow> = with_slug
+        .iter()
+        .filter(|(_, s)| *s == repo)
+        .map(|(g, _)| *g)
+        .collect();
+    let matches = if by_slug.is_empty() {
+        with_slug
+            .iter()
+            .filter(|(_, s)| s.rsplit('/').next() == Some(name.as_str()))
+            .map(|(g, _)| *g)
+            .collect()
+    } else {
+        by_slug
+    };
+    match matches.as_slice() {
+        [only] => Some(only),
+        many => many
+            .iter()
+            .copied()
+            .find(|g| g.name.trim().eq_ignore_ascii_case(&name)),
     }
+}
+
+/// The family's Inbox goal (top level preferred).
+pub(crate) fn inbox_goal(goals: &[GoalRow]) -> Option<&GoalRow> {
     goals
         .iter()
         .filter(|g| g.name.trim().eq_ignore_ascii_case("inbox"))
         .min_by_key(|g| g.parent_goal_id.is_some())
+}
+
+/// The goal a new task belongs under: its repo's goal ([`repo_goal`]), else Inbox.
+pub(crate) fn pick_goal<'a>(goals: &'a [GoalRow], repo: Option<&str>) -> Option<&'a GoalRow> {
+    repo.and_then(|r| repo_goal(goals, r))
+        .or_else(|| inbox_goal(goals))
 }
 
 #[cfg(test)]
@@ -448,6 +527,22 @@ mod tests {
             pick(Some("wira360")),
             Some("g0"),
             "ambiguous name falls to Inbox"
+        );
+        let mut monorepo = goals.clone();
+        monorepo.push(goal(
+            "g4",
+            "wira360",
+            Some("https://github.com/eduuh/wira360"),
+        ));
+        monorepo.push(goal(
+            "g5",
+            "Sokoni POS",
+            Some("https://github.com/eduuh/wira360"),
+        ));
+        assert_eq!(
+            pick_goal(&monorepo, Some("eduuh/wira360")).map(|g| g.id.as_str()),
+            Some("g4"),
+            "several goals share a repo: the one named after it is home"
         );
         assert_eq!(pick(Some("nothing")), Some("g0"));
         assert_eq!(pick(None), Some("g0"));

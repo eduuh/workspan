@@ -144,6 +144,10 @@ Config {
     tasks_forge_goal: Some(
         "ongoing-development",
     ),
+    tasks_forge_routing: Routing {
+        areas: {},
+        aliases: {},
+    },
 }
 
 --- JobConfig

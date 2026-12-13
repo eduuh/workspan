@@ -167,6 +167,19 @@ impl ConfigFile {
         self.tasks.as_ref().and_then(|t| t.forge_goal.clone())
     }
 
+    /// `[tasks.forge_areas.<repo>]` and `[tasks.forge_repo_alias]`, raw.
+    pub(super) fn tasks_forge_routing(&self) -> crate::forge_app::Routing {
+        let tasks = self.tasks.as_ref();
+        crate::forge_app::Routing::new(
+            tasks
+                .and_then(|t| t.forge_areas.clone())
+                .unwrap_or_default(),
+            tasks
+                .and_then(|t| t.forge_repo_alias.clone())
+                .unwrap_or_default(),
+        )
+    }
+
     pub(super) fn work_repos(&self) -> Option<Vec<String>> {
         self.work.as_ref().and_then(|w| w.work_repos.clone())
     }
