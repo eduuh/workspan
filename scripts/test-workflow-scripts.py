@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """The shell scripts skills call instead of spelling out mechanical steps."""
 
+import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -13,6 +15,25 @@ REPO = Path(__file__).resolve().parents[1]
 BIN = REPO / "config/workflow/bin"
 JOBS = REPO / "config/jobs"
 NOREPLY = "1+t@users.noreply.github.com"
+
+
+class RunnerRoutingTests(unittest.TestCase):
+    def test_self_hosted_defaults_require_station_not_retired_contabo(self):
+        workflows = REPO / ".github/workflows"
+        selectors = [
+            line
+            for path in workflows.glob("*.yml")
+            for line in path.read_text().splitlines()
+            if "runs-on:" in line and "fromJSON(" in line and "CI_RUNNER" in line
+        ]
+        self.assertTrue(selectors)
+        station = {"self-hosted", "Linux", "X64", "bn-ci", "station"}
+        contabo = {"self-hosted", "Linux", "X64", "bn-ci", "contabo"}
+        for selector in selectors:
+            with self.subTest(selector=selector):
+                labels = set(json.loads(re.search(r"\|\| '(\[[^']+\])'", selector)[1]))
+                self.assertTrue(labels.issubset(station), labels)
+                self.assertFalse(labels.issubset(contabo), labels)
 
 
 class ScriptTest(unittest.TestCase):

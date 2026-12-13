@@ -31,7 +31,7 @@ permissions:
 jobs:
   cleanup:
     name: prune old artifacts + caches
-    runs-on: ${{ fromJSON(vars.CI_RUNNER || '["self-hosted","Linux","X64","fedora"]') }}
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Delete old artifacts and caches
