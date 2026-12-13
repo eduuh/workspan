@@ -612,10 +612,10 @@ mod prompt_command_tests {
         }
         // A refactor that renamed the frontmatter keys would otherwise leave this test passing
         // vacuously, which is worse than not having it. The floor was 10 while the staff roster
-        // shipped a dozen agents; retiring that roster left 4, so it tracks the smaller catalog —
+        // shipped a dozen agents; retiring that roster and task-triage left 2, so it tracks the smaller catalog —
         // the guard is "did we check anything at all", not a target headcount.
         assert!(
-            checked >= 3,
+            checked >= 2,
             "expected the shipped roster to declare run:/gather: lines, found {checked}"
         );
     }

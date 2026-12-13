@@ -148,8 +148,8 @@ pub(crate) enum TaskCmd {
         #[arg(long, requires = "id", conflicts_with_all = ["due", "dry_run"])]
         check: bool,
     },
-    /// Rank every open task deterministically and print today's shortlist with the triage note's
-    /// path. The `task-triage` skill decides; `--apply` records its decisions.
+    /// Rank every open task deterministically and print today's shortlist and the path of its
+    /// triage note. The `task-triage` skill decides; `--apply` records its decisions.
     Triage {
         /// The day to triage for (default today).
         #[arg(long, value_name = "DATE")]
