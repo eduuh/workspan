@@ -11,7 +11,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -yq ca-certificates curl gnupg git jq tmux zstd xz-utils unzip zip \
   build-essential pkg-config libssl-dev python3 python3-venv python3-pip \
-  nftables uidmap dbus-user-session slirp4netns
+  nftables uidmap dbus-user-session slirp4netns fzf stow
 
 install -m 0755 -d /etc/apt/keyrings
 curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
