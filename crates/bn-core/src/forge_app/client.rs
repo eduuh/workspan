@@ -513,6 +513,18 @@ pub enum MetaOutcome {
 
 /// The Forge tools the task store and `workspan forge` use.
 pub trait ForgeApi: Send + Sync {
+    /// Create an ongoing goal tagged with Forge's system Projects tag; returns its id.
+    fn create_project_goal(
+        &self,
+        _name: &str,
+        _parent_goal_id: Option<&str>,
+        _repo_url: &str,
+    ) -> io::Result<String> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Forge does not support creating goals",
+        ))
+    }
     fn list_sync_tasks(&self, _cursor: Option<&str>) -> io::Result<SyncTaskPage> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -745,6 +757,41 @@ impl ForgeApi for HttpForgeApi {
                 json!({ "activityId": activity_id, "text": text }),
             )
             .map(|_| ())
+    }
+
+    fn create_project_goal(
+        &self,
+        name: &str,
+        parent_goal_id: Option<&str>,
+        repo_url: &str,
+    ) -> io::Result<String> {
+        let tags = self.mcp.call_tool("get_tags", json!({}))?;
+        let projects = tags
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|t| {
+                t.get("isSystem").and_then(Value::as_bool) == Some(true)
+                    && t.get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|n| n.eq_ignore_ascii_case("projects"))
+            })
+            .and_then(|t| t.get("id").and_then(Value::as_str))
+            .ok_or_else(|| io::Error::other("Forge has no system Projects tag"))?;
+        let mut args = json!({
+            "name": name,
+            "repoUrl": repo_url,
+            "ongoing": true,
+            "tagIds": [projects],
+        });
+        if let Some(parent) = parent_goal_id {
+            args["parentGoalId"] = json!(parent);
+        }
+        let v = self.mcp.call_tool("create_goal", args)?;
+        v.get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| io::Error::other("create_goal returned no id"))
     }
 
     fn get_goals(&self) -> io::Result<Vec<GoalRow>> {

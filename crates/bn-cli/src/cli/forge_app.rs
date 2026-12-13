@@ -52,6 +52,14 @@ pub(crate) enum ForgeAppCmd {
         #[arg(long)]
         goal: Option<String>,
     },
+    /// Give every cloned repo owned by `[tasks] forge_project_owners` a Forge project goal (named
+    /// after the repo, tagged Projects, repository set, under the top-level Projects goal). A repo
+    /// whose goal already exists is left alone.
+    Projects {
+        /// List the goals that would be created, and create nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Experimental: connect this machine in one step. Uses a saved sign-in, Forge key or MCP
     /// entry; with none, signs in with OAuth in your default browser (as Forge's MCP connection
     /// settings describe), asking once for the client secret shown there. Then it checks the

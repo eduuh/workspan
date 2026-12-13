@@ -88,6 +88,7 @@ pub(super) struct TasksSection {
     pub(super) forge_areas:
         Option<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
     pub(super) forge_repo_alias: Option<std::collections::BTreeMap<String, String>>,
+    pub(super) forge_project_owners: Option<Vec<String>>,
 }
 
 /// `[log]`: the opt-in verbose/debug **action log** (structured JSONL of every high-value action

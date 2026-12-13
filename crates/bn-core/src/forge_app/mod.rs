@@ -23,6 +23,7 @@ pub mod ids;
 mod mapping;
 pub use mapping::Routing;
 pub mod oauth;
+pub mod projects;
 pub mod session;
 pub mod store;
 pub mod sync;

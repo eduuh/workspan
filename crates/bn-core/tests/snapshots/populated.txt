@@ -148,6 +148,7 @@ Config {
         areas: {},
         aliases: {},
     },
+    tasks_forge_project_owners: [],
 }
 
 --- JobConfig
