@@ -140,7 +140,8 @@ lock() {
     mkdir "$dir" 2>/dev/null || return 1
   fi
   echo $$ >"$dir/pid"
-  trap 'rm -rf "$dir"' EXIT
+  # shellcheck disable=SC2064 # expanded now: $dir is local and gone when the trap runs
+  trap "rm -rf '$dir'" EXIT
 }
 
 tick() {
