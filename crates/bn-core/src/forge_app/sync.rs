@@ -93,6 +93,7 @@ fn reconcile(
     let mut matched = HashSet::new();
     let mut report = SyncReport::default();
     let mut goals = None;
+    let mut dropped = HashSet::new();
     for task in file.tasks() {
         if task
             .meta("forge-endpoint")
@@ -111,6 +112,10 @@ fn reconcile(
             .or_else(|| activity_id(task).and_then(|id| by_id.get(id).copied()));
         if let Some(row) = remote {
             matched.insert(row.id.clone());
+            if !has_repo(row) && from_forge(task) {
+                dropped.insert(row.id.clone());
+                continue;
+            }
             let version = task
                 .meta("forge-version")
                 .and_then(|v| v.parse::<i64>().ok());
@@ -146,8 +151,9 @@ fn reconcile(
                 .push(format!("{}: {error}", task.id().unwrap_or("(no id)"))),
         }
     }
+    file.retain_tasks(|task| !activity_id(task).is_some_and(|id| dropped.contains(id)));
     for row in rows {
-        if matched.contains(&row.id) {
+        if matched.contains(&row.id) || !has_repo(&row) {
             continue;
         }
         let mut task = Task::default();
@@ -240,6 +246,19 @@ fn push(
             })
             .flatten(),
     })
+}
+
+/// Only work under a goal with a repository comes down; family and personal goals stay in Forge.
+fn has_repo(row: &BnTaskRow) -> bool {
+    row.goal_repo_url
+        .as_deref()
+        .is_some_and(|url| !url.trim().is_empty())
+}
+
+/// A task that Forge made and sync pulled down, as opposed to one made locally.
+fn from_forge(task: &Task) -> bool {
+    task.meta("src")
+        .is_some_and(|src| src.starts_with(mapping::SRC_PREFIX))
 }
 
 fn activity_id(task: &Task) -> Option<&str> {
