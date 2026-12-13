@@ -107,6 +107,11 @@ Config {
     tasks_provider: File,
     tasks_forge_url: "https://api.wira360.com/mcp",
     tasks_forge_goal: None,
+    tasks_forge_routing: Routing {
+        areas: {},
+        aliases: {},
+    },
+    tasks_forge_project_owners: [],
 }
 
 --- JobConfig

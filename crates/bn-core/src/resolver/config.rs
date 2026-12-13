@@ -323,6 +323,12 @@ pub struct Config {
     pub tasks_forge_url: String,
     /// Default goal for local todos without a `goal:` binding in Forge-sync mode.
     pub tasks_forge_goal: Option<String>,
+    /// `[tasks.forge_areas.<repo>]` (area key → goal id) and `[tasks.forge_repo_alias]`
+    /// (repo → repo): how a task finds its Forge goal in a repo with several product goals.
+    pub tasks_forge_routing: crate::forge_app::Routing,
+    /// `[tasks].forge_project_owners`: the git hosts' owners (e.g. `eduuh`) whose cloned repos
+    /// `workspan forge projects` gives a Forge project goal. Empty means none.
+    pub tasks_forge_project_owners: Vec<String>,
 }
 
 impl Default for Config {
@@ -389,6 +395,8 @@ impl Default for Config {
             tasks_provider: crate::task_store::TaskProviderKind::File,
             tasks_forge_url: crate::forge_app::DEFAULT_FORGE_URL.to_string(),
             tasks_forge_goal: None,
+            tasks_forge_routing: Default::default(),
+            tasks_forge_project_owners: Vec::new(),
         }
     }
 }
@@ -672,6 +680,10 @@ impl Config {
                 .and_then(|f| f.tasks_forge_goal())
                 .map(|g| g.trim().to_string())
                 .filter(|g| !g.is_empty()),
+            tasks_forge_routing: file.map(|f| f.tasks_forge_routing()).unwrap_or_default(),
+            tasks_forge_project_owners: file
+                .and_then(|f| f.tasks_forge_project_owners())
+                .unwrap_or_default(),
         }
     }
 

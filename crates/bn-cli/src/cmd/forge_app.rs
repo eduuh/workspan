@@ -87,6 +87,7 @@ pub(crate) fn run(cfg: &Config, action: ForgeAppCmd, json: bool) -> i32 {
         }
         ForgeAppCmd::Status => status(cfg, json),
         ForgeAppCmd::Sync { goal } => sync(cfg, goal.as_deref(), json),
+        ForgeAppCmd::Projects { dry_run } => projects(cfg, dry_run, json),
         ForgeAppCmd::Connect {
             paste,
             automate,
@@ -181,6 +182,28 @@ pub(crate) fn run(cfg: &Config, action: ForgeAppCmd, json: bool) -> i32 {
             );
             0
         }
+    }
+}
+
+fn projects(cfg: &Config, dry_run: bool, json: bool) -> i32 {
+    match forge_app::projects::ensure(cfg, dry_run) {
+        Ok(report) => {
+            if json {
+                println!(
+                    "{}",
+                    Envelope::success("forge_projects", serde_json::json!(report)).to_json()
+                );
+            } else if report.missing.is_empty() {
+                println!("Every repo already has a Forge project goal.");
+            } else {
+                let verb = if dry_run { "would create" } else { "created" };
+                for m in &report.missing {
+                    println!("{verb} {} ({})", m.repo, m.repo_url);
+                }
+            }
+            0
+        }
+        Err(error) => report_error(json, "forge_projects", "projects_failed", &error.to_string()),
     }
 }
 

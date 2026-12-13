@@ -39,6 +39,7 @@ pub fn run(cfg: &Config, goal: Option<&str>) -> io::Result<SyncReport> {
         &mut file,
         goal.or(cfg.tasks_forge_goal.as_deref()),
         &cfg.tasks_forge_url,
+        &cfg.tasks_forge_routing,
     )?;
     store.save(&file)?;
     Ok(report)
@@ -76,6 +77,7 @@ fn reconcile(
     file: &mut TodoFile,
     goal: Option<&str>,
     endpoint: &str,
+    routing: &mapping::Routing,
 ) -> io::Result<SyncReport> {
     let rows = list_all(api)?;
     let mut by_uid = HashMap::new();
@@ -126,7 +128,7 @@ fn reconcile(
                 {
                     report.conflicts += 1;
                 }
-                adopt(task, row, &endpoint);
+                adopt(task, row, &endpoint, routing);
                 report.downloaded += 1;
                 continue;
             }
@@ -134,7 +136,7 @@ fn reconcile(
                 continue;
             }
         }
-        let result = push(api, task, remote, goal, &mut goals);
+        let result = push(api, task, remote, goal, &mut goals, routing);
         match result {
             Ok(result) => {
                 matched.insert(result.activity.id.clone());
@@ -144,7 +146,7 @@ fn reconcile(
                     report.conflicts += 1;
                     report.downloaded += 1;
                 }
-                adopt(task, &result.activity, &endpoint);
+                adopt(task, &result.activity, &endpoint, routing);
             }
             Err(error) => report
                 .failures
@@ -158,7 +160,7 @@ fn reconcile(
         }
         let mut task = Task::default();
         task.set_meta_raw("id", &file.next_id());
-        adopt(&mut task, &row, &endpoint);
+        adopt(&mut task, &row, &endpoint, routing);
         file.push_task(task);
         report.downloaded += 1;
     }
@@ -171,22 +173,28 @@ fn push(
     remote: Option<&BnTaskRow>,
     default_goal: Option<&str>,
     goals: &mut Option<Vec<super::client::GoalRow>>,
+    routing: &mapping::Routing,
 ) -> io::Result<super::client::SyncTaskResult> {
     let uid = task
         .uid()
         .ok_or_else(|| io::Error::other("task has no durable uid"))?;
-    let goal = task
+    let bound = task
         .meta("goal")
         .or_else(|| remote.map(|row| row.goal_id.as_str()))
-        .or(default_goal);
-    let goal = match goal {
+        .or_else(|| routing.area_goal(task));
+    let goal = match bound {
         Some(goal) => goal.to_string(),
         None => {
             if goals.is_none() {
                 *goals = Some(api.get_goals()?);
             }
-            mapping::pick_goal(goals.as_deref().unwrap_or_default(), task.meta("repo"))
-                .map(|g| g.id.clone())
+            let goals = goals.as_deref().unwrap_or_default();
+            task.meta("repo")
+                .and_then(|repo| mapping::repo_goal(goals, &routing.repo(repo)))
+                .map(|g| g.id.as_str())
+                .or(default_goal)
+                .or_else(|| mapping::inbox_goal(goals).map(|g| g.id.as_str()))
+                .map(str::to_string)
                 .ok_or_else(|| {
                     io::Error::other(
                         "no matching Forge goal; set goal:<id>, --goal <id>, or [tasks] forge_goal",
@@ -271,7 +279,7 @@ fn mapped_task(row: &BnTaskRow, id: &str) -> Task {
     mapping::task_from_row(&row, id, &crate::util::today())
 }
 
-fn adopt(task: &mut Task, row: &BnTaskRow, endpoint: &str) {
+fn adopt(task: &mut Task, row: &BnTaskRow, endpoint: &str, routing: &mapping::Routing) {
     let id = task.id().unwrap_or_default().to_string();
     let uid = task.uid().map(str::to_string);
     let source = row
@@ -310,6 +318,9 @@ fn adopt(task: &mut Task, row: &BnTaskRow, endpoint: &str) {
         task.priority = Some('D');
     }
     task.set_meta_raw("goal", &row.goal_id);
+    if let Some(area) = routing.area_of(&row.goal_id) {
+        task.set_meta_raw("area", area);
+    }
     task.set_meta_raw("forge-version", &row.version.to_string());
     task.set_meta_raw("forge-endpoint", endpoint);
     let state = sync_state(task);
