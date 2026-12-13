@@ -10,7 +10,7 @@
 - Do only what was asked. Mention adjacent problems if needed use subagent to investigate this never the main agent.
 - Keep one owner for integration. Workers must not launch further agents without that owner's approval.
 - Run long batch commands through `workspan cmd run -- <command...>` for heartbeats, logs and inactivity warnings. Start them in the background and wait once on their completion signal; do not poll from the agent.
-- Commands that need the user (sudo, logins, confirmations; what you would hand back as `! <command>`) run beside you with `~/.config/bn/repo/config/workflow/bin/tmux-bang.sh --wait '<command>'` in the background. Its `sudo` takes the password from 1Password; never handle secrets yourself.
+- Commands that need the user (sudo, logins, confirmations, 1Password approvals; what you would hand back as `! <command>`) run beside you with `~/.config/bn/repo/config/workflow/bin/tmux-bang.sh --wait '<command>'` in the background, following the `tmux-run` skill. For several steps, write one idempotent script and run that. Never hand the user a command block to paste: they answer the pane's prompt, you read the outcome. Fall back to `! <command>` only outside tmux. Its `sudo` takes the password from 1Password; never handle secrets yourself.
 
 ## Track work with Workspan
 
