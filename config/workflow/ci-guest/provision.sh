@@ -32,6 +32,14 @@ bash /tmp/dotnet-install.sh --channel 10.0 --install-dir /usr/share/dotnet
 ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet
 echo 'DOTNET_CLI_TELEMETRY_OPTOUT=1' >>/etc/environment
 
+# workspan's e2e lane needs tmux at its workflow floor (scripts/install-tmux.sh); noble has 3.4.
+tmux_version=${2:?usage: provision.sh <actions-runner version> <tmux version>}
+apt-get install -yq libevent-dev libncurses-dev bison
+curl -fsSL "https://github.com/tmux/tmux/releases/download/$tmux_version/tmux-$tmux_version.tar.gz" | tar -xz -C /tmp
+(cd "/tmp/tmux-$tmux_version" && ./configure --prefix=/usr/local >/dev/null && make -j"$(nproc)" >/dev/null && make install >/dev/null)
+rm -rf "/tmp/tmux-$tmux_version"
+apt-get remove -yq tmux
+
 cat >/etc/nftables.conf <<'NFT'
 #!/usr/sbin/nft -f
 flush ruleset
@@ -72,7 +80,7 @@ sudo -iu runner env XDG_RUNTIME_DIR="/run/user/$uid" \
   DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" dockerd-rootless-setuptool.sh install
 
 # Passed in by the host: the guest's anonymous GitHub API calls hit the rate limit.
-version=${1:?usage: provision.sh <actions-runner version>}
+version=${1:?usage: provision.sh <actions-runner version> <tmux version>}
 dir=/opt/actions-runner
 rm -rf "$dir"
 mkdir -p "$dir"
@@ -88,4 +96,4 @@ ENV
 chown -R runner: "$dir"
 
 apt-get clean
-echo "ci-base ready: runner $version, $(dotnet --version), $(docker --version)"
+echo "ci-base ready: runner $version, $(dotnet --version), $(docker --version), $(/usr/local/bin/tmux -V)"

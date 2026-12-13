@@ -35,9 +35,11 @@ image() {
   limactl create --name="$BASE" --tty=false --plain --vm-type=vz \
     --cpus="$CPUS" --memory="$MEMORY_GB" --disk="$DISK_GB" template:ubuntu-24.04
   limactl start --tty=false "$BASE"
-  local version
+  local version tmux_version
   version=$(gh api repos/actions/runner/releases/latest -q .tag_name | sed 's/^v//')
-  limactl shell "$BASE" sudo sh -s -- "$version" <"$here/../ci-guest/provision.sh"
+  tmux_version=$(grep -m1 '^BN_TMUX_VERSION=' "$here/../../../scripts/install-tmux.sh" | sed 's/.*:-\([^}]*\)}.*/\1/')
+  limactl shell "$BASE" sudo sh -s -- "$version" "${tmux_version:?no BN_TMUX_VERSION in scripts/install-tmux.sh}" \
+    <"$here/../ci-guest/provision.sh"
   limactl stop "$BASE"
   log "$BASE built"
 }
