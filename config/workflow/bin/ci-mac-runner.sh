@@ -35,7 +35,9 @@ image() {
   limactl create --name="$BASE" --tty=false --plain --vm-type=vz \
     --cpus="$CPUS" --memory="$MEMORY_GB" --disk="$DISK_GB" template:ubuntu-24.04
   limactl start --tty=false "$BASE"
-  limactl shell "$BASE" sudo sh -s <"$here/../ci-guest/provision.sh"
+  local version
+  version=$(gh api repos/actions/runner/releases/latest -q .tag_name | sed 's/^v//')
+  limactl shell "$BASE" sudo sh -s -- "$version" <"$here/../ci-guest/provision.sh"
   limactl stop "$BASE"
   log "$BASE built"
 }
