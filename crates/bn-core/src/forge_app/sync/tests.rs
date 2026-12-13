@@ -271,7 +271,7 @@ fn sync_pulls_only_repo_goals_and_keeps_local_work_under_other_goals() {
         .load()
         .unwrap()
         .tasks()
-        .map(|task| task.summary().to_string())
+        .map(|task| task.summary())
         .collect();
     assert_eq!(summaries, ["Jot an idea", "Fix the build"]);
 
