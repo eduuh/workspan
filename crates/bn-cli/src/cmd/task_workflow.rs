@@ -1,5 +1,5 @@
-//! The two task agents: **enhance**, which makes one task executable, and **triage**, which decides
-//! what is doable today.
+//! The task agent **enhance**, which makes one task executable, and **triage**, which prints what
+//! might be doable today for the interactive skill to decide.
 //!
 //! Split out of `cmd/task.rs` (which is at the 1000-line limit) because it is one coherent thing:
 //! the pair of headless agent runs that move a task through the SMART gate. `cmd/task.rs` owns the
@@ -266,20 +266,9 @@ pub(crate) fn emit_task_enhance(
     }
 }
 
-/// `workspan task triage` — decide what is doable today.
-pub(crate) fn emit_task_triage(
-    cfg: &Config,
-    day: Option<&str>,
-    agent: &str,
-    dry_run: bool,
-    as_json: bool,
-) {
-    if !dry_run && !triage_allowed_here(cfg) {
-        fail(&format!(
-            "workspan task triage: this machine is not the staff home ({}); triage rewrites the shared store, so it runs in one place",
-            cfg.staff_home.as_deref().unwrap_or("?")
-        ));
-    }
+/// `workspan task triage` — print today's ranked shortlist and the triage note's path. Deciding
+/// is the interactive `task-triage` skill's job; it records with `workspan task triage --apply`.
+pub(crate) fn emit_task_triage(cfg: &Config, day: Option<&str>, as_json: bool) {
     let day = day.map(str::to_string).unwrap_or_else(today);
     if bn_core::util::epoch_day(&day).is_none() {
         fail("workspan task triage: --day must be YYYY-MM-DD");
@@ -289,9 +278,8 @@ pub(crate) fn emit_task_triage(
     let file = store
         .load()
         .unwrap_or_else(|e| fail(&format!("workspan task: {e}")));
-    // Machine bookkeeping is never triaged onto a person's day. Without this the ranking agent
-    // stamps `day:` on cron chores — `pre_score` even boosts them, since the gate auto-admits
-    // machine tasks as `smart:ok` — and the store accretes dated `auto:1` rows forever after.
+    // Machine bookkeeping is never triaged onto a person's day: `pre_score` would boost cron
+    // chores, since the gate auto-admits machine tasks as `smart:ok`.
     let open: Vec<&bn_core::todo::Task> = file
         .tasks()
         .filter(|t| t.is_open(&day) && !bn_core::task_owner::is_machine(t))
@@ -302,65 +290,28 @@ pub(crate) fn emit_task_triage(
     }
     let ranked = bn_core::task_priority::rank(&open, &day);
     let packet = bn_core::task_priority::triage_packet(&ranked, &day, None);
-    let shortlist: Vec<serde_json::Value> = ranked
-        .iter()
-        .take(bn_core::task_priority::TRIAGE_WINDOW)
-        .map(|t| {
-            serde_json::json!({
-                "id": t.id(),
-                "summary": t.summary(),
-                "score": bn_core::task_priority::pre_score(t, &day),
-            })
-        })
-        .collect();
-
-    if !as_json && !dry_run {
-        println!("Ranked shortlist for {day} ({} open):", open.len());
-        for t in ranked.iter().take(bn_core::task_priority::TRIAGE_WINDOW) {
-            println!(
-                "  {:>5}  {}  {}",
-                bn_core::task_priority::pre_score(t, &day),
-                t.id().unwrap_or("?"),
-                t.summary()
-            );
-        }
-    }
-    let run = run_task_agent(cfg, agent, &packet, dry_run);
-    // The agent's reply is its one line per decision; keep it as the day's triage note, so
-    // tomorrow's ordering can be argued with instead of re-derived. A dry run (the interactive
-    // skill) writes the note itself, so it is told the path.
     let note_file = cfg.triage_file(&day);
-    let written = run.launched
-        && !run.output.trim().is_empty()
-        && append_triage_note(
-            &note_file,
-            &day,
-            &bn_core::util::clock_hm(bn_core::util::now_epoch_secs()),
-            &run.output,
-        )
-        .map_err(|e| eprintln!("workspan task triage: could not write {}: {e}", note_file.display()))
-        .is_ok();
     if as_json {
+        let shortlist: Vec<serde_json::Value> = ranked
+            .iter()
+            .take(bn_core::task_priority::TRIAGE_WINDOW)
+            .map(|t| {
+                serde_json::json!({
+                    "id": t.id(),
+                    "summary": t.summary(),
+                    "score": bn_core::task_priority::pre_score(t, &day),
+                })
+            })
+            .collect();
         let data = serde_json::json!({
             "day": day,
             "note_file": note_file.display().to_string(),
-            "note_written": written,
             "shortlist": shortlist,
-            "prompt": run.prompt,
-            "launched": run.launched,
-            "output": run.output,
         });
         println!("{}", Envelope::success("task_triage", data).to_json());
-    } else if dry_run {
-        println!("{}", run.prompt);
-        println!("Triage note (append one line per decision): {}", note_file.display());
     } else {
-        if !run.output.trim().is_empty() {
-            println!("{}", run.output.trim());
-        }
-        if written {
-            println!("Triage note: {}", note_file.display());
-        }
+        println!("{packet}");
+        println!("Triage note: {}", note_file.display());
     }
 }
 

@@ -9,8 +9,8 @@ tasks, and stamp the day. **Do not implement anything.**
 
 ## 1. Read the packet
 
-Run `workspan task triage --dry-run`. It prints today's date, any capacity hint, the deterministic
-ranked shortlist, and on its last line the path of today's triage note. That shortlist is your
+Run `workspan task triage`. It prints today's date, any capacity hint, the deterministic ranked
+shortlist, and on its last line the path of today's triage note. That shortlist is your
 candidate set.
 
 ## 2. Decide
