@@ -39,7 +39,7 @@ pub(crate) enum EditCmd {
     /// Park the editor in the hidden hold session — nvim keeps running, the window gets its full
     /// width back. The inverse of `show`, and what the in-editor keymap calls.
     Hide(EditArgs),
-    /// Park it if it is showing, show it otherwise. What `prefix e` is bound to.
+    /// Park it if it is showing, show it otherwise. No key runs it; `prefix C-e` runs `land`.
     Toggle(EditArgs),
     /// Report what workspan knows about this worktree's editor without changing anything.
     #[command(visible_alias = "status")]
