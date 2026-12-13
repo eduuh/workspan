@@ -227,7 +227,6 @@ fn shipped_agent_catalog_is_valid() {
 
     assert!(!catalog.is_empty());
     assert!(catalog.find("controller").is_some());
-    assert!(catalog.find("task-triage").is_some());
 
     for agent in catalog.iter() {
         let args: Map<String, Value> = agent
@@ -257,7 +256,6 @@ fn shipped_agent_catalog_is_valid() {
     // logged in to GitHub, and that rule was already deleted once by an unrelated refactor.
     for (name, contract) in [
         ("attention-agent", "the single ranked list"),
-        ("task-triage", "Do not implement"),
         ("controller", "Keep the user in the loop"),
     ] {
         assert!(

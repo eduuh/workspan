@@ -148,20 +148,13 @@ pub(crate) enum TaskCmd {
         #[arg(long, requires = "id", conflicts_with_all = ["due", "dry_run"])]
         check: bool,
     },
-    /// Decide what is genuinely doable today: rank every open task deterministically, then let an
-    /// agent reorder the shortlist and stamp `day:`. Writes its reasoning to the day's triage note.
+    /// Rank every open task deterministically and print today's shortlist with the triage note's
+    /// path. The `task-triage` skill decides; `--apply` records its decisions.
     Triage {
         /// The day to triage for (default today).
         #[arg(long, value_name = "DATE")]
         day: Option<String>,
-        /// The agent manifest whose body is the prompt. The scheduled run passes its own name
-        /// from its `run:` line, which is the only place that name should appear.
-        #[arg(long, default_value = "task-triage")]
-        agent: String,
-        /// Print the rendered prompt instead of launching an agent.
-        #[arg(long)]
-        dry_run: bool,
-        /// Record decisions instead of running the agent: `<id>:in:<A|B|C>:<why>` stamps day and
+        /// Record decisions: `<id>:in:<A|B|C>:<why>` stamps day and
         /// priority, `<id>:out:<why>` only notes it. Every decision lands in the triage note; an id
         /// off today's shortlist is refused.
         #[arg(long, num_args = 1.., value_name = "DECISION")]

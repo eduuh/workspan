@@ -177,7 +177,7 @@ impl Config {
         Ok(legacy)
     }
 
-    /// `<work_root>/triage/<date>.md` — the day's triage note: the triage agent's one line per
+    /// `<work_root>/triage/<date>.md` — the day's triage note: the triage skill's one line per
     /// decision on what made the day and why. Person-scoped like [`Config::tasks_file`], because
     /// triage rewrites that shared store, and it syncs with it.
     pub fn triage_file(&self, date: &str) -> PathBuf {
