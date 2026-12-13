@@ -33,6 +33,10 @@
 - A machine without git credentials: push to it over ssh (`git push ssh://<machine><repo> <ref>:refs/remotes/origin/<ref>`), then fast-forward there. Pulling there hangs on a login prompt.
 - Settings for one machine go in `~/.config/bn/`, never `~/.gitconfig`: dotfiles sync that file to every machine.
 
+## Browser
+
+- Browser work uses Claude in Chrome on the machine the session runs on. When several browsers are connected, select this machine's (`list_connected_browsers`: `onThisComputer`, else `isLocal` and the matching OS); never drive a browser on another device. Clipboard steps (`wl-paste`, `pbpaste`) only see that machine's clipboard.
+
 ## Skills
 
 - Keep reusable workflows, shared config, and automation in Workspan. Stow home dotfiles from `config/stow/`; keep repo-only files such as `.github/workflows/ci.yml` in the source checkout.
