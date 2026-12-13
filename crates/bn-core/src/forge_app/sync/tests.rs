@@ -237,3 +237,45 @@ fn migrating_todos_preserves_history_and_offline_source_idempotency() {
     run(&env.cfg, None).unwrap();
     assert!(!env.fake.row(&activity).agent_meta.contains_key("origin"));
 }
+
+#[test]
+fn sync_pulls_only_repo_goals_and_keeps_local_work_under_other_goals() {
+    let mut family = row("f1", "Buy school shoes", "2026-12-01", &[]);
+    family.goal_id = "g-family".into();
+    family.goal_repo_url = None;
+    let mut env = ForgeEnv::new(
+        "todo-sync-repo-goals",
+        vec![row("r1", "Fix the build", "2026-12-01", &[]), family],
+    )
+    .unwrap();
+    env.cfg.tasks_provider = TaskProviderKind::ForgeSync;
+    env.cfg.tasks_forge_goal = Some("g-inbox".into());
+    let store = crate::task_store::task_store(&env.cfg);
+    let mut stale = mapped_task(&env.fake.row("f1"), "t1");
+    stale.set_meta_raw("forge-id", "f1");
+    store.append(&stale).unwrap();
+    store
+        .append(&Task::new_todo(
+            "t2",
+            "Jot an idea",
+            None,
+            "",
+            "manual",
+            "2026-12-12",
+        ))
+        .unwrap();
+
+    let report = run(&env.cfg, None).unwrap();
+    assert!(report.failures.is_empty(), "{report:?}");
+    let summaries: Vec<_> = store
+        .load()
+        .unwrap()
+        .tasks()
+        .map(|task| task.summary())
+        .collect();
+    assert_eq!(summaries, ["Jot an idea", "Fix the build"]);
+
+    let report = run(&env.cfg, None).unwrap();
+    assert_eq!((report.uploaded, report.downloaded), (0, 0));
+    assert_eq!(store.load().unwrap().tasks().count(), 2);
+}

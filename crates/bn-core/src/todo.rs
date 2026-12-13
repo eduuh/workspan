@@ -658,6 +658,14 @@ impl TodoFile {
         self.lines.push(Line::Task(task));
     }
 
+    /// Keep only the tasks `keep` accepts; blank lines stay.
+    pub fn retain_tasks(&mut self, mut keep: impl FnMut(&Task) -> bool) {
+        self.lines.retain(|line| match line {
+            Line::Task(task) => keep(task),
+            Line::Blank => true,
+        });
+    }
+
     /// Collapse lines that a union merge duplicated, keeping each task's newest version.
     ///
     /// Two lines are the same task when they share a [`Task::uid`] — the identity minted once at
