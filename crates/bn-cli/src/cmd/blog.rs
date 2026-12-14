@@ -59,6 +59,12 @@ fn list(cfg: &Config, repo: Option<&str>, json: bool) -> i32 {
         let repos: Vec<String> = p.repos.iter().map(|(r, s)| format!("{r}@{s}")).collect();
         let draft = if p.published { "" } else { " (draft)" };
         println!("{:<44} {}{draft}", p.slug, repos.join(" "));
+        for r in p.repos.keys() {
+            match p.repo_paths.get(r).filter(|paths| !paths.is_empty()) {
+                Some(paths) => println!("    {r}: {}", paths.join(", ")),
+                None => println!("    {r}: whole repo (scope it: `workspan blog mark {} --repo {r} --path <path>`)", p.slug),
+            }
+        }
     }
     0
 }
