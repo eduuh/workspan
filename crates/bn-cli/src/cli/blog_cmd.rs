@@ -8,7 +8,8 @@ use crate::*;
 #[derive(Subcommand, Debug)]
 pub(crate) enum BlogCmd {
     /// Posts that document a repo, drafts included, with the commit each was last checked
-    /// against. The default.
+    /// against and the paths whose changes mark it stale: the index of what affects what. The
+    /// default.
     List {
         /// Only posts documenting this repo.
         #[arg(long, value_name = "NAME")]

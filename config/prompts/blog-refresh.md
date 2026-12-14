@@ -21,7 +21,11 @@ Your assignment: **{{task}}**
    If the repo changed so much that the post tells a different story, say so to the user instead
    of rewriting it.
 3. Run every command the post shows against the current build where you can.
-4. `workspan blog mark <slug>` re-stamps each refreshed post at the repo's current commit.
+4. `workspan blog mark <slug>` re-stamps each refreshed post at the repo's current commit. If
+   `workspan blog list` shows the post as `whole repo`, scope it in the same step: name the
+   files and directories whose changes would make the post wrong
+   (`workspan blog mark <slug> --repo <repo> --path <path> --path <path>`). A repo-wide post goes
+   stale on every commit and buries the posts that really drifted.
 5. Commit (no `Co-Authored-By` lines in the blog repo), push, and open a PR to `main`. Never merge it:
    merging deploys the site.
 6. If the README block is stale, `workspan blog readme` in a worktree of that repo, and open a PR
