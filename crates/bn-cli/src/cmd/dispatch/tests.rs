@@ -211,3 +211,18 @@ fn explicit_repo_dispatch_is_not_blocked_by_a_different_session_repo() {
     assert!(cross_repo_session_block(true, Some("bn"), "bn").is_none());
     assert!(cross_repo_session_block(false, Some("bigmono"), "bn").is_none());
 }
+
+#[test]
+fn a_long_prompt_keeps_its_first_line_as_a_title_that_fits_forge() {
+    assert_eq!(short_title("Fix the build"), None);
+    let lane = format!(
+        "Refresh the posts.\n--- BEGIN CHECKLIST ---\n{}\n--- END CHECKLIST ---",
+        "x ".repeat(400)
+    );
+    assert_eq!(
+        short_title(&lane).as_deref(),
+        Some("Refresh the posts. (full prompt in task doc)")
+    );
+    let one_line = "y".repeat(900);
+    assert!(short_title(&one_line).unwrap().chars().count() < 500);
+}
