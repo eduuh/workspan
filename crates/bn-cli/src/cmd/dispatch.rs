@@ -32,6 +32,22 @@ pub(crate) use policy::{
 };
 use slot_reuse::may_reuse_occupied_worktree;
 
+/// Forge caps a task title at 500 characters, and lanes dispatch whole checklists as the prompt.
+/// A prompt over [`TITLE_MAX`] keeps its first line, cut to fit, as the title; `None` when it fits.
+const TITLE_MAX: usize = 200;
+
+fn short_title(prompt: &str) -> Option<String> {
+    if prompt.chars().count() <= TITLE_MAX {
+        return None;
+    }
+    let line = prompt.lines().find(|l| !l.trim().is_empty()).unwrap_or(prompt).trim();
+    let mut short: String = line.chars().take(TITLE_MAX - 1).collect();
+    if line.chars().count() >= TITLE_MAX {
+        short.push('…');
+    }
+    Some(format!("{short} (full prompt in task doc)"))
+}
+
 /// Slugify a title into a branch-safe segment: lowercase, runs of non-alphanumerics → one '-',
 /// trimmed, capped so branch/dir names stay sane.
 pub(crate) fn slugify(s: &str) -> String {
@@ -747,9 +763,10 @@ pub(crate) fn run_dispatch(
             fail_json(json, "dispatch", "task-provider", &error.to_string())
         });
         if bn_core::pipeline::gate::governing_in(&tasks, &repo, &sanitized).is_none() {
+            let short = short_title(&title);
             bn_core::task_store::capture(
                 cfg,
-                &title,
+                short.as_deref().unwrap_or(&title),
                 Some(bn_core::resolver::RepoBranch {
                     repo: &repo,
                     branch: &sanitized,
@@ -759,6 +776,11 @@ pub(crate) fn run_dispatch(
             .unwrap_or_else(|error| {
                 fail_json(json, "dispatch", "task-capture", &error.to_string())
             });
+            if short.is_some() {
+                bn_core::task_doc::append_context(cfg, &target, "Prompt", &title).unwrap_or_else(
+                    |error| fail_json(json, "dispatch", "task-context", &error.to_string()),
+                );
+            }
         }
     }
 
