@@ -525,7 +525,66 @@ fn tat_ctrl_d_refuses_a_dirty_worktree_and_removes_a_clean_one() -> anyhow::Resu
     sb.assert_host_untouched()
 }
 
-/// A bare repo's `main` window is the main slot: reachable by typing "main", never a listed row.
+#[test]
+#[ignore = "e2e: needs a built workspan binary (cargo build --workspace)"]
+fn tat_opening_a_flat_repo_does_not_seed_a_main_window() -> anyhow::Result<()> {
+    require_tmux!();
+    let sb = Sandbox::new()?;
+    let flat = sb.path("projects/flat");
+    std::fs::create_dir_all(&flat)?;
+    sb.git_in(&flat, ["init", "-q"])?.expect_success()?;
+
+    sb.workspan(["tat", "flat"])?.expect_success()?;
+    assert!(
+        !sb.tmux_sessions()?.iter().any(|session| session == "flat"),
+        "opening a project without selecting work must not seed a session"
+    );
+    sb.assert_host_untouched()
+}
+
+#[test]
+#[ignore = "e2e: needs a built workspan binary (cargo build --workspace)"]
+fn tat_first_job_window_keeps_a_failure_without_a_landing_window() -> anyhow::Result<()> {
+    require_tmux!();
+    let (sb, _bare, _worktree) = picker_sandbox()?;
+    sb.tmux(&["kill-session", "-t", "=repo"])?;
+    let jobs = sb.path("notes/jobs/repo");
+    std::fs::create_dir_all(&jobs)?;
+    std::fs::write(jobs.join("check.sh"), "#!/bin/sh\nexit 7\n")?;
+
+    sb.workspan([
+        "tat",
+        "repo",
+        "--pick-stage",
+        "runcmd",
+        "--pick-arg",
+        "cmd~script:check",
+    ])?
+    .expect_success()?;
+    let args = [
+        "list-panes",
+        "-s",
+        "-t",
+        "=repo",
+        "-F",
+        "#{window_name}|#{pane_dead}",
+    ];
+    sb.wait_for(
+        "the first job's failed pane",
+        std::time::Duration::from_secs(5),
+        |sb| {
+            sb.tmux(&args)
+                .is_ok_and(|run| String::from_utf8_lossy(&run.stdout).contains("check|1"))
+        },
+    )?;
+    assert_eq!(
+        String::from_utf8_lossy(&sb.tmux(&args)?.stdout).trim(),
+        "check|1"
+    );
+    sb.assert_host_untouched()
+}
+
+/// Legacy main windows stay out of the bare repo's worktree picker.
 #[test]
 #[ignore = "e2e: needs a built workspan binary (cargo build --workspace)"]
 fn tat_sublist_hides_the_main_window_of_a_bare_repo() -> anyhow::Result<()> {

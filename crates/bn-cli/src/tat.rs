@@ -32,7 +32,7 @@ use codespaces::{
 use commands::{command_from_pick, Step};
 use discovery::{remote_prs, remote_prs_fetch_blocking, spawn_remote_warm};
 use keys::{kill_from_line, release_pool, rm_worktree, warm_pool};
-use paths::{bare_repo_main_path, is_bare_repo, project_path, resolve_project_path};
+use paths::{is_bare_repo, project_path, resolve_project_path};
 use pick::{sub as pick_sub, top_level as pick_top_level};
 use preview::preview;
 use rows::{build_list, build_sub_rows, sub_rows_feed, SubRow};
@@ -408,8 +408,7 @@ fn list_worktrees(roots: &Roots, r: &str) -> Vec<String> {
             let pooled = Path::new(&p).components().any(|c| c.as_os_str() == "_pool");
             if !*is_bare && !pooled {
                 if let Some(base) = Path::new(&p).file_name() {
-                    // …and skip the main worktree: picking "main" opens the main slot instead, so
-                    // listing it here would offer a checkout nothing is supposed to work in.
+                    // The main checkout stays clean and is not a session destination.
                     let name = base.to_string_lossy().to_string();
                     if !crate::main_slot::is_main_selection(&name) {
                         res.push(name);
@@ -905,14 +904,8 @@ fn open_worktree(cfg: &Config, roots: &Roots, r: &str, branch: &str) {
     let wt_path = worktree_dir.join(repo).join(&sanitized);
     let sess = ref_session(r);
 
-    // "main" is a request for the main slot, never for the `worktree/<repo>/main` checkout — that
-    // one exists to stay clean and current, and is not a place to work. Falls through to the
-    // normal path only when the repo has no main slot (opted out of pooling, or no bare clone).
     if crate::main_slot::is_main_selection(branch) {
-        let landing = bare_repo_main_path(roots, r);
-        ensure_session(r, &sanitized, &landing);
-        open_or_select_window(&sess, &sanitized, &landing);
-        goto_session(&sess);
+        eprintln!("Pick a task or worktree branch instead of main/master.");
         return;
     }
 
@@ -1013,20 +1006,21 @@ fn open_project_step(cfg: &Config, roots: &Roots, name: &str) -> Step {
     let sess = ref_session(name);
     let repo = ref_repo(name);
     let bare = is_bare_repo(roots, name);
-    // A bare repo's session starts on whatever gets picked, never on the main checkout.
-    if !bare {
-        ensure_session(name, "main", &resolve_project_path(roots, name));
-    }
-
     // Build the rows once, in-process, for the initial paint; a post-action `reload()` re-runs the
     // identical builder via `--pick-stage sublist` so the list refreshes in place. Identical means
     // `refresh = true` here too: the worktree discovery cache is for the 700ms repaint (`subtick`),
     // not for the open. Served from the cache, a worktree cut or removed in the last thirty seconds
     // — exactly the one the person just acted on — was missing from, or still on, the first paint.
     let (rows, win_count, states) = build_sub_rows(cfg, roots, name, true);
-    // A quiet flat clone (≤ 1 window, no worktrees) just switches to its session.
-    if !bare && win_count <= 1 {
-        goto_session(&sess);
+    // A quiet flat clone with one task window goes straight to that window.
+    if !bare && win_count == 1 {
+        if let Some(SubRow::Window(index)) = rows
+            .iter()
+            .map(|item| &item.row)
+            .find(|row| matches!(row, SubRow::Window(_)))
+        {
+            goto_session(&format!("{sess}:{index}"));
+        }
         return Step::Done;
     }
     let worktree_dir = roots.worktree_dir(name);

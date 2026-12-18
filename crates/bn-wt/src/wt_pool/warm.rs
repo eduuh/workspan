@@ -45,11 +45,6 @@ fn warm_in_window(ctx: &PoolCtx, new: bool, slot: Option<u32>) -> bool {
     use std::io::IsTerminal;
     let session = ctx.repo.clone();
     let target = format!("={session}");
-    // Create the repo's session if it isn't open yet.
-    let has = crate::proc::tmux_run(&["has-session", "-t", &target]);
-    if !has && !crate::proc::tmux_run(&["new-session", "-d", "-s", &session]) {
-        return false; // tmux unavailable → inline fallback
-    }
     let self_exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|_| "workspan".to_string());
@@ -61,7 +56,16 @@ fn warm_in_window(ctx: &PoolCtx, new: bool, slot: Option<u32>) -> bool {
         wt::shq(&ctx.repo),
         ctx.repo
     );
-    if !crate::proc::tmux_run(&["new-window", "-t", &target, "-n", "pool-warm", &runner]) {
+    let cwd = wt::respawn_fallback(&ctx.worktree_dir, &session);
+    if !wt::open_worktree_window_cmd_named_quiet(
+        &session,
+        "pool-warm",
+        "pool-warm",
+        &cwd,
+        true,
+        Some(&runner),
+        false,
+    ) {
         return false;
     }
     println!(
