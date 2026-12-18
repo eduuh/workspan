@@ -391,6 +391,10 @@ fn open_worktree_window_cmd_impl(
     prime_agent: bool,
     announce: bool,
 ) -> bool {
+    if crate::main_slot::is_main_selection(window_name) {
+        ceprintln!("Pick a task or worktree branch instead of main/master.");
+        return false;
+    }
     let session = repo;
     let wt = wt_path.to_string_lossy().to_string();
     let target = format!("={session}");
@@ -647,6 +651,7 @@ fn close_window(win: &str, fallback: &Path) {
             let name = cwd
                 .file_name()
                 .map(|s| s.to_string_lossy().into_owned())
+                .filter(|name| !crate::main_slot::is_main_selection(name))
                 .unwrap_or_else(|| "shell".to_string());
             let _ = tmux_run(&["rename-window", "-t", win, &name]);
         }
@@ -741,6 +746,20 @@ mod window_match_tests {
 #[cfg(test)]
 mod session_guard_tests {
     use super::*;
+
+    #[test]
+    fn main_and_master_windows_are_refused_before_tmux_is_called() {
+        for branch in ["main", "master"] {
+            assert!(!open_worktree_window_cmd(
+                "repo",
+                branch,
+                Path::new("/tmp"),
+                false,
+                None,
+                false,
+            ));
+        }
+    }
 
     #[test]
     fn a_window_with_siblings_is_killed() {

@@ -15,13 +15,6 @@ pub(super) fn is_bare_repo(roots: &Roots, r: &str) -> bool {
         .is_dir()
 }
 
-/// Where picking a bare repo lands you: its **main slot** (`_pool/1`), not the `main` worktree.
-/// See [`crate::main_slot`] for why main-branch work happens one directory over. Creates the slot
-/// if the repo hasn't got one, so this is only for callers about to open a window there.
-pub(super) fn bare_repo_main_path(roots: &Roots, r: &str) -> PathBuf {
-    crate::main_slot::resolve(&roots.bare_dir(r), &roots.worktree_dir(r), ref_repo(r))
-}
-
 /// `ref` → path. `ref/branch` → a worktree path; a bare `ref` → the project root checkout.
 pub(super) fn resolve_project_path(roots: &Roots, r: &str) -> PathBuf {
     let refpart = r.split_once('/').map(|(a, _)| a).unwrap_or(r);

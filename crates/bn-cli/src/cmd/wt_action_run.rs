@@ -139,21 +139,25 @@ pub(crate) enum WindowOpen {
 /// The window lands in the session of the repository the work serves, and nowhere else — a job may
 /// open a window in a repo's session, never a session of its own.
 pub(crate) fn open_window(cfg: &Config, session: &str, window: &str, command: &str) -> WindowOpen {
+    if crate::main_slot::is_main_selection(window) {
+        return WindowOpen::Unavailable;
+    }
     let (_, worktree_dir) = crate::wt::layout(cfg);
     let home = crate::wt::respawn_fallback(&worktree_dir, session);
     let home = home.to_string_lossy().to_string();
     let target = format!("={session}");
     let has = crate::proc::tmux_run(&["has-session", "-t", &target]);
-    if !has && !crate::proc::tmux_run(&["new-session", "-d", "-s", session, "-c", &home]) {
-        return WindowOpen::Unavailable;
-    }
     // `exec` so the command *is* the pane's process: its exit status becomes the pane's, which is
     // what `remain-on-exit failed` reads to decide whether to keep the pane.
-    let command = format!("PATH={}; exec {}", shq(&crate::cmd::cron::job_path()), command);
+    let command = format!(
+        "PATH={}; exec {}",
+        shq(&crate::cmd::cron::job_path()),
+        command
+    );
     let keep = crate::proc::keep_failed_pane(crate::proc::tmux_version());
     let argvs = match existing_window(session, window) {
         WindowSlot::Live => return WindowOpen::Live,
-        WindowSlot::Vacant => window_argv(session, window, &home, &command, keep),
+        WindowSlot::Vacant => window_argv(session, window, &home, &command, keep, has),
         WindowSlot::Dead(id) => respawn_argv(&id, &home, &command, keep),
     };
     for argv in argvs {
@@ -161,7 +165,10 @@ pub(crate) fn open_window(cfg: &Config, session: &str, window: &str, command: &s
             // The first command opens the window; a failure there means no window. The trailing
             // one only tunes it, so a tmux too old for `remain-on-exit failed` degrades to a
             // window that also closes on failure — worse observability, never a leak.
-            if matches!(argv.first().map(String::as_str), Some("new-window" | "respawn-window")) {
+            if matches!(
+                argv.first().map(String::as_str),
+                Some("new-session" | "new-window" | "respawn-window")
+            ) {
                 return WindowOpen::Unavailable;
             }
         }
@@ -233,9 +240,10 @@ fn window_argv(
     home: &str,
     command: &str,
     keep: &str,
+    session_exists: bool,
 ) -> Vec<Vec<String>> {
     let argv = |parts: &[&str]| parts.iter().map(|s| s.to_string()).collect::<Vec<String>>();
-    vec![
+    let create = if session_exists {
         argv(&[
             "new-window",
             "-d",
@@ -246,15 +254,36 @@ fn window_argv(
             "-n",
             window,
             command,
-        ]),
+        ])
+    } else {
         argv(&[
-            "set-window-option",
-            "-t",
-            &crate::proc::exact_target(&format!("{session}:{window}")),
-            "remain-on-exit",
-            keep,
-        ]),
-    ]
+            "new-session",
+            "-d",
+            "-s",
+            session,
+            "-c",
+            home,
+            "-n",
+            window,
+            command,
+        ])
+    };
+    let keep_pane = argv(&[
+        "set-window-option",
+        "-t",
+        &crate::proc::exact_target(&format!("{session}:{window}")),
+        "remain-on-exit",
+        keep,
+    ]);
+    if session_exists {
+        vec![create, keep_pane]
+    } else {
+        // Tune the first window in the same tmux queue before a fast exit can destroy its session.
+        let mut create = create;
+        create.push(";".to_string());
+        create.extend(keep_pane);
+        vec![create]
+    }
 }
 
 /// The tmux commands that rerun a job in its last failed run's window `id`. Pure.
@@ -286,6 +315,7 @@ mod tests {
             "/home/me/projects/worktree/bn/main",
             "true",
             "failed",
+            true,
         );
         let new_window = &cmds[0];
         assert_eq!(new_window[0], "new-window");
@@ -306,6 +336,34 @@ mod tests {
                 "failed"
             ]
         );
+        let first = window_argv(
+            "bn",
+            "pool-warm",
+            "/home/me/projects/worktree/bn/main",
+            "true",
+            "failed",
+            false,
+        );
+        assert_eq!(
+            first[0],
+            vec![
+                "new-session",
+                "-d",
+                "-s",
+                "bn",
+                "-c",
+                "/home/me/projects/worktree/bn/main",
+                "-n",
+                "pool-warm",
+                "true",
+                ";",
+                "set-window-option",
+                "-t",
+                "=bn:=pool-warm",
+                "remain-on-exit",
+                "failed",
+            ]
+        );
     }
 
     #[test]
@@ -323,7 +381,12 @@ mod tests {
 
     #[test]
     fn a_failed_runs_window_is_respawned_in_place_never_killed() {
-        let cmds = respawn_argv("@9", "/home/me/projects/worktree/bn/main", "true", "failed-key");
+        let cmds = respawn_argv(
+            "@9",
+            "/home/me/projects/worktree/bn/main",
+            "true",
+            "failed-key",
+        );
         assert_eq!(cmds[1][3..], ["remain-on-exit", "failed-key"]);
         assert_eq!(cmds[0][..3], ["respawn-window", "-t", "@9"]);
         assert!(cmds.iter().all(|argv| argv[0] != "kill-window"));
@@ -350,7 +413,10 @@ mod tests {
 
     #[test]
     fn a_window_with_any_live_pane_reads_live_whatever_the_order() {
-        for panes in ["@7\tpool-warm\t1\t1\n@7\tpool-warm\t0\t\n", "@7\tpool-warm\t0\t\n@7\tpool-warm\t1\t1\n"] {
+        for panes in [
+            "@7\tpool-warm\t1\t1\n@7\tpool-warm\t0\t\n",
+            "@7\tpool-warm\t0\t\n@7\tpool-warm\t1\t1\n",
+        ] {
             assert_eq!(
                 classify_windows(panes).get("pool-warm"),
                 Some(&WindowState::Live),
