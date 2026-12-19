@@ -271,6 +271,10 @@ fn main() {
         cmd::hook::run(action);
         return;
     }
+    #[cfg(unix)]
+    if let Some(Command::ShellUi(CmdShellUi::TmuxRuns { args })) = &cli.command {
+        std::process::exit(cmd::user_cmd::tmux_runs(args));
+    }
     // Background owners and peer protocols must not run cron catch-up,
     // print migration notices into the wire protocol, or log private arguments.
     if let Some(

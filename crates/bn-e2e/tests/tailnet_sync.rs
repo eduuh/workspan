@@ -135,6 +135,9 @@ fn sync_writes_one_block_per_machine_and_is_idempotent() -> anyhow::Result<()> {
     std::fs::write(sb.path("home/.ssh/config"), &damaged)?;
     let rejected = sb.workspan(["machine", "tailnet", "--sync"])?;
     assert_ne!(rejected.code, Some(0));
-    assert_eq!(std::fs::read_to_string(sb.path("home/.ssh/config"))?, damaged);
+    assert_eq!(
+        std::fs::read_to_string(sb.path("home/.ssh/config"))?,
+        damaged
+    );
     Ok(())
 }

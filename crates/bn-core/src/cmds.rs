@@ -1,5 +1,4 @@
-//! `workspan cmd` — your own commands: the thing you do over and over, written once as `<name>.sh` and
-//! run with arguments by you (`workspan cmd <name> ...`) or an agent (the `workspan_cmd` MCP tool).
+//! `workspan cmd` — native foreground runs and user commands invoked by the CLI or MCP.
 //!
 //! A command is a job script in everything but intent. It resolves through the same tiers
 //! (branch → project → repo → global, see [`resolver::script_tier_dirs`]) under `cmds/` instead
@@ -8,13 +7,19 @@
 //!
 //! The script's leading comments describe it: `# description: ...` is the one line `workspan cmd` and
 //! agents see, `# usage: ...` says what arguments it takes.
-use std::io::Read;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use crate::resolver::{self, Config, JobScope, Resolved};
+
+mod records;
+mod timeline;
+
+pub use records::{history, records_root, valid_id, workspace, Correlation, Record, State};
+pub use timeline::{display_text, TimelineRead};
 
 /// How many leading lines are searched for the `# description:` / `# usage:` header.
 const HEADER_LINES: usize = 20;
@@ -33,6 +38,27 @@ pub struct CmdRef {
     /// The `# usage:` line, when the script has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<String>,
+    #[serde(skip)]
+    pub native: bool,
+}
+
+const BUILTINS: [(&str, &str, &str); 2] = [
+    ("run", "Run a foreground command with live output, private logs, heartbeats and inactivity warnings",
+     "run [--label name] [--interval seconds] [--idle-after seconds] [--timeout seconds] [--log path] -- command..."),
+    ("runs", "Inspect retained command runs, task timelines, logs and exact-command reruns",
+     "runs [--json | --status | --badge | --logs id | --rerun id | --pick] [--timeline TASK_UID [--source NODE=RUNS_ROOT]]"),
+];
+
+fn builtin(name: &str) -> Option<CmdRef> {
+    let (_, description, usage) = BUILTINS.iter().find(|(key, ..)| *key == name)?;
+    Some(CmdRef {
+        name: name.into(),
+        scope: JobScope::Global,
+        path: format!("native:{name}").into(),
+        description: (*description).into(),
+        usage: Some((*usage).into()),
+        native: true,
+    })
 }
 
 /// The `cmds/` dirs for `ctx`, highest precedence first.
@@ -48,15 +74,34 @@ pub fn valid_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
-/// Resolve `name` to the highest-tier `<dir>/<name>.sh`.
+/// The bridge still ships scripts for old binaries. Only replace those, not users'
+/// scripts in the private tiers, a standalone config directory or `$BN_CMDS_DIR`.
+fn shipped_bridge(dir: &Path) -> bool {
+    if std::env::var_os("BN_CMDS_DIR").is_some_and(|v| !v.is_empty()) {
+        return false;
+    }
+    resolver::shipped_root().is_some_and(|root| {
+        let shipped = root.join("config/cmds");
+        dir == shipped
+            || matches!((dir.canonicalize(), shipped.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    })
+}
+
+/// Resolve `name` to the highest-tier command or its built-in default.
 pub fn find(cfg: &Config, ctx: Option<&Resolved>, name: &str) -> Option<CmdRef> {
     if !valid_name(name) {
         return None;
     }
-    dirs(cfg, ctx).into_iter().find_map(|(scope, dir)| {
+    for (scope, dir) in dirs(cfg, ctx) {
         let path = dir.join(format!("{name}.sh"));
-        path.is_file().then(|| describe(name, scope, path))
-    })
+        if path.is_file() {
+            if let Some(native) = builtin(name).filter(|_| shipped_bridge(&dir)) {
+                return Some(native);
+            }
+            return Some(describe(name, scope, path));
+        }
+    }
+    builtin(name)
 }
 
 /// Every command in scope, one per name (the tier that would run it), sorted by name.
@@ -78,9 +123,17 @@ pub fn list(cfg: &Config, ctx: Option<&Resolved>) -> Vec<CmdRef> {
             else {
                 continue;
             };
-            if valid_name(&name) && !out.iter().any(|c| c.name == name) {
+            if valid_name(&name)
+                && !out.iter().any(|c| c.name == name)
+                && !(builtin(&name).is_some() && shipped_bridge(&dir))
+            {
                 out.push(describe(&name, scope, entry.path()));
             }
+        }
+    }
+    for (name, ..) in BUILTINS {
+        if !out.iter().any(|cmd| cmd.name == name) {
+            out.extend(builtin(name));
         }
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -96,6 +149,7 @@ fn describe(name: &str, scope: JobScope, path: PathBuf) -> CmdRef {
         path,
         description: description.unwrap_or_default(),
         usage,
+        native: false,
     }
 }
 
@@ -165,84 +219,42 @@ pub fn command(
     cwd: &Path,
     ctx: Option<&Resolved>,
 ) -> std::process::Command {
-    let mut command = std::process::Command::new("/bin/sh");
+    let mut command = if cmd.native {
+        let bin = std::env::var_os("BN_BIN")
+            .map(PathBuf::from)
+            .filter(|path| path.is_file())
+            .or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .map(|path| path.with_file_name("workspan"))
+                    .filter(|path| path.is_file())
+            })
+            .unwrap_or_else(|| "workspan".into());
+        let mut command = std::process::Command::new(bin);
+        command
+            .args(["cmd", &cmd.name, "--"])
+            .env("BN_NO_CATCHUP", "1");
+        command
+    } else {
+        let mut command = std::process::Command::new("/bin/sh");
+        command.arg(&cmd.path);
+        command
+    };
+    command.args(args).current_dir(cwd);
+    set_env(&mut command, &cmd.name, ctx);
     command
-        .arg(&cmd.path)
-        .args(args)
-        .current_dir(cwd)
+}
+
+pub fn set_env(command: &mut std::process::Command, name: &str, ctx: Option<&Resolved>) {
+    command
         .env("PATH", job_path())
-        .env("BN_CMD_NAME", &cmd.name)
+        .env("BN_CMD_NAME", name)
         .env("BN_CMD_REPO", ctx.map(|c| c.repo.as_str()).unwrap_or(""))
         .env(
             "BN_CMD_BRANCH",
             ctx.map(|c| c.branch.as_str()).unwrap_or(""),
         )
         .env("BN_CMD_LIB", resolver::jobs_dir().join("lib"));
-    command
-}
-
-pub struct TimelineRead {
-    args: Vec<String>,
-}
-
-impl TimelineRead {
-    pub fn parse(args: &[String]) -> Option<Self> {
-        let [mode, uid, rest @ ..] = args else {
-            return None;
-        };
-        if cfg!(windows)
-            || mode != "--timeline"
-            || uid.trim().is_empty()
-            || uid.starts_with('-')
-            || uid.chars().count() > 256
-            || uid.chars().any(char::is_control)
-        {
-            return None;
-        }
-        let mut rest = rest.iter();
-        let mut json = false;
-        let mut sources = std::collections::BTreeSet::new();
-        while let Some(arg) = rest.next() {
-            match arg.as_str() {
-                "--json" if !json => json = true,
-                "--source" => {
-                    let (node, root) = rest.next()?.split_once('=')?;
-                    if node.trim().is_empty()
-                        || node == "local"
-                        || node.starts_with('-')
-                        || node.chars().count() > 256
-                        || node.chars().any(char::is_control)
-                        || root.is_empty()
-                        || root.chars().any(char::is_control)
-                        || !sources.insert(node)
-                    {
-                        return None;
-                    }
-                }
-                _ => return None,
-            }
-        }
-        Some(Self {
-            args: args.to_vec(),
-        })
-    }
-
-    pub fn command(&self, json: bool) -> std::process::Command {
-        let mut command = std::process::Command::new("python3");
-        // Embed the audited reader: mutable installed copies and shadowing scripts are not trusted.
-        command.args([
-            "-I",
-            "-S",
-            "-B",
-            "-c",
-            include_str!("../../../config/cmds/runs.py"),
-        ]);
-        command.args(&self.args).stdin(std::process::Stdio::null());
-        if json && !self.args.iter().any(|arg| arg == "--json") {
-            command.arg("--json");
-        }
-        command
-    }
 }
 
 /// The PATH every process workspan spawns to run the user's own scripts gets.
@@ -292,8 +304,55 @@ pub struct Captured {
 /// at `timeout`. A script that leaves a background child holding its stdout open (a tmux server, a
 /// daemon) still returns once the script itself exits: the readers are not waited on past that.
 pub fn run_captured(
+    command: std::process::Command,
+    timeout: Duration,
+) -> std::io::Result<Captured> {
+    capture(command, timeout, false)
+}
+
+/// Passive reads need no binary. Keep execution, signal handling and interactive
+/// I/O in the CLI process, separate from the MCP server's stdio transport.
+pub fn run_for_agent(
+    cmd: &CmdRef,
+    args: &[String],
+    cwd: &Path,
+    ctx: Option<&Resolved>,
+    timeout: Duration,
+) -> std::io::Result<Captured> {
+    if cmd.native && cmd.name == "runs" {
+        if let Some(read) = TimelineRead::parse(args) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let (mut stdout, mut stderr) = (Tail::default(), Tail::default());
+                let result = read
+                    .emit(false, &mut stdout, &mut stderr)
+                    .map(|code| Captured {
+                        code: Some(code),
+                        timed_out: false,
+                        stdout: stdout.text(),
+                        stderr: stderr.text(),
+                    });
+                let _ = tx.send(result);
+            });
+            return match rx.recv_timeout(timeout) {
+                Ok(result) => result,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(Captured {
+                    code: None,
+                    timed_out: true,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                }),
+                Err(_) => Err(io::Error::other("timeline reader stopped")),
+            };
+        }
+    }
+    capture(command(cmd, args, cwd, ctx), timeout, cmd.native)
+}
+
+fn capture(
     mut command: std::process::Command,
     timeout: Duration,
+    supervised: bool,
 ) -> std::io::Result<Captured> {
     use std::process::Stdio;
     command
@@ -309,6 +368,16 @@ pub fn run_captured(
             break (status.code(), false);
         }
         if Instant::now() >= deadline {
+            // Killing the supervisor outright would orphan its owned process group.
+            if supervised
+                && crate::signal::send_signal(child.id() as i32, crate::signal::signal_term())
+                    .is_ok()
+            {
+                let grace = Instant::now() + Duration::from_secs(8);
+                while child.try_wait()?.is_none() && Instant::now() < grace {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            }
             let _ = child.kill();
             let _ = child.wait();
             break (None, true);
@@ -324,14 +393,36 @@ pub fn run_captured(
     })
 }
 
+#[derive(Default)]
+struct Tail(std::collections::VecDeque<u8>);
+
+impl Tail {
+    fn text(mut self) -> String {
+        String::from_utf8_lossy(self.0.make_contiguous()).into_owned()
+    }
+}
+
+impl Write for Tail {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let kept = &bytes[bytes.len().saturating_sub(CAPTURE_BYTES)..];
+        self.0
+            .drain(..(self.0.len() + kept.len()).saturating_sub(CAPTURE_BYTES));
+        self.0.extend(kept);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 fn spawn_reader(stream: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     if let Some(mut stream) = stream {
         std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = stream.read_to_end(&mut buf);
-            let start = buf.len().saturating_sub(CAPTURE_BYTES);
-            let _ = tx.send(String::from_utf8_lossy(&buf[start..]).into_owned());
+            let mut tail = Tail::default();
+            let _ = io::copy(&mut stream, &mut tail);
+            let _ = tx.send(tail.text());
         });
     } else {
         let _ = tx.send(String::new());
@@ -393,6 +484,30 @@ mod tests {
         assert_eq!(usage.as_deref(), Some("hello [args...]"));
         assert!(scaffold(dir.path(), "hello").is_err(), "never overwrites");
         assert!(scaffold(dir.path(), "../evil").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agent_timeline_reads_even_without_a_cli_and_never_creates_the_cache() {
+        use crate::test_support::{env_lock, EnvGuard};
+
+        let _guard = env_lock();
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("absent");
+        let _cache = EnvGuard::set("XDG_CACHE_HOME", &cache);
+        let _bin = EnvGuard::set("BN_BIN", "/bin/false");
+        let out = run_for_agent(
+            &builtin("runs").unwrap(),
+            &["--timeline".into(), "fixture".into(), "--json".into()],
+            root.path(),
+            None,
+            Duration::from_secs(3),
+        )
+        .unwrap();
+        assert_eq!(out.code, Some(0));
+        let data: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(data["sources"][0]["status"], "no_retained_data");
+        assert!(!cache.exists());
     }
 
     #[cfg(unix)]

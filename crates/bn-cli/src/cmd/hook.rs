@@ -13,7 +13,12 @@ use std::process::Command;
 
 /// `git -C dir args…`, trimmed stdout on success.
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -29,7 +34,9 @@ fn log_path(name: &str) -> PathBuf {
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 /// Append one timestamped line to a hook's log. Logging must never fail the hook.
@@ -38,7 +45,11 @@ fn log_line(name: &str, line: &str) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
         let _ = writeln!(f, "{} {line}", bn_core::util::now_rfc3339_utc());
     }
 }
@@ -109,7 +120,9 @@ fn payload_command(p: &Value) -> Option<String> {
         Some(s) => serde_json::from_str(s).ok()?,
         None => args.clone(),
     };
-    args.get("command").and_then(Value::as_str).map(str::to_string)
+    args.get("command")
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 /// The deny decision in the payload's own shape: Copilot sends `toolName`, Claude `tool_name`.
@@ -136,6 +149,19 @@ pub(crate) fn guard_answer(p: &Value) -> Option<Value> {
 pub(crate) fn run(action: crate::cli::HookCmd) {
     use crate::cli::HookCmd;
     match action {
+        HookCmd::SessionStart => {
+            let Ok(exe) = std::env::current_exe() else {
+                return;
+            };
+            for args in [["doctor", "--brief"], ["agent", "live"]] {
+                if let Ok(out) = Command::new(&exe).args(args).output() {
+                    let message = String::from_utf8_lossy(&out.stdout);
+                    if !message.trim().is_empty() {
+                        eprintln!("[workspan] {}", message.trim_end());
+                    }
+                }
+            }
+        }
         HookCmd::GuardGit => run_guard_git(),
         HookCmd::Autopush { push: None } => autopush::run(&read_payload()),
         HookCmd::Autopush { push: Some(dir) } => autopush::push(&dir),

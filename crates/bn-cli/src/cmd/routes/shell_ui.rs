@@ -5,6 +5,15 @@ pub(super) fn route(cfg: &Config, action: CmdShellUi, json: bool) {
         CmdShellUi::Edit { action } => crate::edit::route(cfg, *action, json),
         CmdShellUi::TmuxStatus { path } => emit_tmux_status(cfg, path),
         CmdShellUi::TmuxTunnels => print!("{}", crate::cmd::machine::mesh::segment()),
+        #[cfg(unix)]
+        CmdShellUi::TmuxRuns { args } => std::process::exit(crate::cmd::user_cmd::tmux_runs(&args)),
+        CmdShellUi::TmuxSelection { pane, action, engine } => {
+            if let Err(e) = tmux_tools::selection::run(&pane, &action, engine.as_deref()) {
+                let message = format!("tmux-open: {e}");
+                let _ = crate::proc::tmux_run(&["display-message", "-l", "-t", &pane, "--", &message]);
+                fail(&message);
+            }
+        }
         CmdShellUi::TmuxPrune { force } => emit_tmux_prune(cfg, force, json),
         CmdShellUi::TmuxSnapshotFilter { path } => emit_snapshot_filter(cfg, &path),
         CmdShellUi::TmuxGit { path, refresh } => {

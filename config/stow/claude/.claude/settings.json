@@ -70,7 +70,7 @@
   },
   "statusLine": {
     "type": "command",
-    "command": "$HOME/.config/bn/repo/config/workflow/bin/claude-statusline.sh"
+    "command": "$HOME/.config/bn/workspan hook statusline"
   },
   "hooks": {
     "SessionStart": [
@@ -79,12 +79,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "{ $HOME/.config/bn/workspan doctor --brief 2>/dev/null; } >&2; echo \"[workspan] $($HOME/.config/bn/workspan agent live 2>/dev/null)\" >&2",
+            "command": "$HOME/.config/bn/workspan hook session-start",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "$HOME/.config/bn/repo/config/workflow/bin/draft-pr-nudge.sh",
+            "command": "$HOME/.config/bn/workspan hook draft-pr-nudge",
             "timeout": 5
           }
         ]
@@ -146,12 +146,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.config/bn/repo/config/workflow/bin/autopush.sh",
+            "command": "$HOME/.config/bn/workspan hook autopush",
             "timeout": 5
           },
           {
             "type": "command",
-            "command": "$HOME/.config/bn/repo/config/workflow/bin/merge-cleanup.sh",
+            "command": "$HOME/.config/bn/workspan hook merge-cleanup",
             "timeout": 10
           }
         ]

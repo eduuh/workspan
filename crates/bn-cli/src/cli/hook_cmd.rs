@@ -3,6 +3,8 @@ use crate::*;
 /// Agent hooks, fed a Claude or Copilot payload on stdin. Run by the config/workflow/bin shims.
 #[derive(Subcommand, Debug)]
 pub(crate) enum HookCmd {
+    /// Show the local health summary and live agents on session startup.
+    SessionStart,
     /// Deny destructive git commands and unnamed tmux sessions (PreToolUse / preToolUse).
     GuardGit,
     /// After a `git commit` (PostToolUse), push the branch to its own upstream, detached. Never the

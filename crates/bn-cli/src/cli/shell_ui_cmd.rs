@@ -21,6 +21,19 @@ pub(crate) enum CmdShellUi {
     TmuxStatus { path: Option<String> },
     /// Render the cached mesh segment without consulting peers.
     TmuxTunnels,
+    /// Native command history for tmux. Never invoke a project command on a status repaint.
+    #[cfg(unix)]
+    TmuxRuns {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Open a copy-mode selection from stdin relative to the source pane.
+    TmuxSelection {
+        pane: String,
+        #[arg(value_parser = ["open", "editor", "search"])]
+        action: String,
+        engine: Option<String>,
+    },
     /// Report tmux sessions that name no repository on this machine, and with `--force` kill them.
     /// workspan opens a session per repo and a window per worktree; anything else is left over from an
     /// older layout or made by hand. Dry run by default. Never automated — killing a session is

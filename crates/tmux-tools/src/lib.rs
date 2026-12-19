@@ -2,3 +2,4 @@
 //! `src/bin/`; workspan also calls them in-process for its own `workspan tmux-*` subcommands.
 
 pub mod git_seg;
+pub mod selection;

@@ -4,9 +4,38 @@ use crate::*;
 use bn_core::cmds;
 use bn_core::resolver::JobScope;
 
+#[cfg(unix)]
+mod run;
+#[cfg(unix)]
+mod runs;
+
+/// The tmux status line and runs picker must never dispatch a worktree's `runs.sh`.
+pub(crate) fn tmux_runs(args: &[String]) -> i32 {
+    #[cfg(unix)]
+    {
+        let ctx = if args
+            .iter()
+            .any(|arg| arg == "--pick" || arg == "--rerun" || arg.starts_with("--rerun="))
+        {
+            std::env::current_dir()
+                .ok()
+                .and_then(|cwd| resolver::resolve(&Config::load(), &cwd).ok())
+        } else {
+            None
+        };
+        runs::parse(args, ctx.as_ref(), false)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = args;
+        eprintln!("workspan: command runs require a POSIX platform");
+        2
+    }
+}
+
 pub(crate) fn emit_inspected_timeline(read: bn_core::cmds::TimelineRead, json: bool) -> i32 {
-    match read.command(json).status() {
-        Ok(status) => status.code().unwrap_or(1),
+    match read.emit(json, std::io::stdout().lock(), std::io::stderr().lock()) {
+        Ok(code) => code,
         Err(error) => crate::fail_json(
             json,
             "inspect",
@@ -50,7 +79,25 @@ pub(crate) fn emit_cmd(
         eprintln!("workspan cmd: commands are sh scripts; not supported on native Windows");
         return 2;
     }
-    match cmds::command(&cmd, &args, &cwd, ctx.as_ref()).status() {
+    execute(&cmd, &args, &cwd, ctx.as_ref(), json)
+}
+
+fn execute(
+    cmd: &cmds::CmdRef,
+    args: &[String],
+    cwd: &std::path::Path,
+    ctx: Option<&Resolved>,
+    _json: bool,
+) -> i32 {
+    #[cfg(unix)]
+    if cmd.native {
+        return match cmd.name.as_str() {
+            "run" => run::parse(args, cwd, ctx),
+            "runs" => runs::parse(args, ctx, _json),
+            _ => unreachable!(),
+        };
+    }
+    match cmds::command(cmd, args, cwd, ctx).status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(e) => {
             eprintln!("workspan cmd: failed to run {}: {e}", cmd.path.display());
@@ -155,14 +202,7 @@ pub(crate) fn emit_pick(cfg: &Config) -> i32 {
             return hold(2);
         }
     };
-    let code = match cmds::command(cmd, &args, &cwd, ctx.as_ref()).status() {
-        Ok(status) => status.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("workspan cmd: failed to run {}: {e}", cmd.path.display());
-            127
-        }
-    };
-    hold(code)
+    hold(execute(cmd, &args, &cwd, ctx.as_ref(), false))
 }
 
 /// One fzf row per command: `name<TAB>scope<TAB>description<TAB>path`. fzf shows the first three
