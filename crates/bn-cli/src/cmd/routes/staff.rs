@@ -52,6 +52,10 @@ pub(super) fn route(cfg: &Config, action: CmdStaff, json: bool) {
             crate::cmd::user_cmd::emit_cmd(cfg, name, args, new, &scope, which, json)
         }),
         CmdStaff::Machine { action } => match action {
+            #[cfg(unix)]
+            MachineCmd::Ports { action } => crate::cmd::ports::run(cfg, action, json),
+            #[cfg(not(unix))]
+            MachineCmd::Ports { .. } => fail_json(json, "machine-ports", "unsupported", "Managed ports need Unix sockets and tmux. On Windows, use WSL."),
             MachineCmd::List => crate::cmd::machine::emit_machine_list(cfg, json),
             MachineCmd::Merge { from, dry_run } => {
                 crate::cmd::machine::emit_machine_merge(cfg, &from, dry_run, json)

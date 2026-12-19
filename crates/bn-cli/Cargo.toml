@@ -20,6 +20,7 @@ clap.workspace = true
 clap_complete.workspace = true
 dirs.workspace = true
 netstat2.workspace = true
+tempfile = "3"
 notify.workspace = true
 tui-picker.workspace = true
 tmux-tools.workspace = true
@@ -33,4 +34,3 @@ libc = "0.2"
 
 [dev-dependencies]
 bn-core = { workspace = true, features = ["test-support"] }
-tempfile = "3"

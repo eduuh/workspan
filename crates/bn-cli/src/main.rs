@@ -271,6 +271,17 @@ fn main() {
         cmd::hook::run(action);
         return;
     }
+    // Port owners and relay peers must not run cron catch-up, print migration
+    // notices into the wire protocol, or log browser URLs.
+    if let Some(
+        command @ Command::Staff(CmdStaff::Machine {
+            action: MachineCmd::Ports { .. },
+        }),
+    ) = cli.command
+    {
+        route_command(&Config::load(), command, cli.json);
+        return;
+    }
     // The first workspan after the upgrade moves an old `config.toml` into the notes tree, before
     // anything reads config. Every later run costs one failed stat.
     if let Some(report) = bn_core::config_migrate::run() {

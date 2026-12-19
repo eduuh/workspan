@@ -1,0 +1,399 @@
+//! Private SSH port mappings. Only pinned endpoints survive the local owner.
+use crate::cli::machine_cmd::PortsCmd;
+use crate::{fail_json, Config, Envelope};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, IsTerminal, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
+use std::time::Duration;
+
+mod owner;
+mod relay;
+mod ssh;
+mod store;
+
+const TAG: &str = "machine-ports";
+const CLI: &str = "cli";
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Error {
+    code: String,
+    message: String,
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+fn error(code: &str, message: impl ToString) -> Error {
+    Error {
+        code: code.into(),
+        message: message.to_string(),
+    }
+}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Self {
+        error("io", e)
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(e: serde_json::Error) -> Self {
+        error("invalid_data", e)
+    }
+}
+
+fn loopback(ipv6: bool) -> IpAddr {
+    if ipv6 {
+        Ipv6Addr::LOCALHOST.into()
+    } else {
+        Ipv4Addr::LOCALHOST.into()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Spec {
+    host: String,
+    local: u16,
+    remote: u16,
+    reverse: bool,
+    ipv6: bool,
+    fixed: bool,
+}
+
+impl Spec {
+    fn id(&self) -> String {
+        let direction = if self.reverse { "r" } else { "l" };
+        let family = if self.ipv6 { 6 } else { 4 };
+        format!(
+            "{}:{direction}{family}:{}:{}",
+            self.host, self.local, self.remote
+        )
+    }
+
+    fn local_addr(&self) -> SocketAddr {
+        SocketAddr::new(loopback(self.ipv6), self.local)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.local == 0 || self.remote == 0 {
+            return Err(error("invalid_port", "ports must be between 1 and 65535"));
+        }
+        if self.fixed && self.local != self.remote {
+            return Err(error(
+                "fixed_port",
+                "fixed callbacks require the original port",
+            ));
+        }
+        Ok(())
+    }
+
+    fn row(&self, state: &str) -> Row {
+        Row {
+            id: self.id(),
+            spec: self.clone(),
+            state: state.into(),
+            reason: None,
+            pinned: false,
+            consumers: BTreeSet::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Row {
+    id: String,
+    #[serde(flatten)]
+    spec: Spec,
+    state: String,
+    reason: Option<String>,
+    pinned: bool,
+    consumers: BTreeSet<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+enum Request {
+    List,
+    Add(Spec, String),
+    Remove(String, String),
+    Check(String),
+}
+
+fn validate_host(cfg: &Config, host: &str) -> Result<()> {
+    if !crate::cmd::agent::safe_ssh_host(host)
+        || !bn_core::hosts::load(&crate::connect::ssh_dir(), &cfg.hosts)
+            .iter()
+            .any(|h| h.alias == host)
+    {
+        return Err(error("unknown_host", "choose a configured SSH host alias"));
+    }
+    Ok(())
+}
+
+fn forward(cfg: &Config, mut spec: Spec, interactive: bool) -> Result<Row> {
+    spec.validate()?;
+    validate_host(cfg, &spec.host)?;
+    let request = |s: &Spec| store::one(&s.host, Request::Add(s.clone(), CLI.into()));
+    let mut conflict = match request(&spec) {
+        Err(e) if e.code == "port_in_use" && !spec.fixed && !spec.reverse => e,
+        result => return result,
+    };
+    let alternative = TcpListener::bind((loopback(spec.ipv6), 0))?
+        .local_addr()?
+        .port();
+    if interactive {
+        eprint!(
+            "{} is busy. Use local port {alternative} instead? [y/N] ",
+            spec.local
+        );
+        io::stderr().flush()?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        if matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            spec.local = alternative;
+            return request(&spec);
+        }
+    }
+    conflict
+        .message
+        .push_str(&format!("; try --local {alternative}"));
+    Err(conflict)
+}
+
+fn by_id(id: &str, request: Request) -> Result<Row> {
+    let (host, _) = id
+        .split_once(':')
+        .ok_or_else(|| error("invalid_id", "use an ID from machine ports list"))?;
+    store::one(host, request)
+}
+
+fn open(id: &str, scheme: &str, path: &str) -> Result<Row> {
+    if !path.starts_with('/')
+        || path.starts_with("//")
+        || path.contains('\\')
+        || path.chars().any(char::is_control)
+    {
+        return Err(error(
+            "invalid_path",
+            "expected an absolute application path",
+        ));
+    }
+    let check = || by_id(id, Request::Check(id.into()));
+    let row = check()?;
+    if row.spec.reverse {
+        return Err(error("reverse_only", "reverse listeners are on the peer"));
+    }
+    let url = format!("{scheme}://{}{path}", row.spec.local_addr());
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(5)))
+        .max_redirects(0)
+        .proxy(None)
+        .http_status_as_error(false)
+        .build()
+        .into();
+    agent
+        .head(url.split('#').next().unwrap_or(&url))
+        .call()
+        .map_err(|_| {
+            error(
+                "not_ready",
+                "the forwarded service did not answer over the requested protocol",
+            )
+        })?;
+    check()?;
+    if !super::plan_view::open_here(&url) {
+        return Err(error("browser_failed", "could not open the local browser"));
+    }
+    Ok(row)
+}
+
+fn app_ports() -> BTreeSet<(String, u16)> {
+    let mut declared = BTreeSet::new();
+    if let (Ok(host), Ok(ports)) = (std::env::var("BN_TUNNEL_TO"), std::env::var("BN_APP_PORTS")) {
+        if crate::cmd::agent::safe_ssh_host(&host) {
+            for port in ports
+                .split(',')
+                .filter_map(|s| s.trim().parse::<u16>().ok())
+                .filter(|&p| p != 0)
+            {
+                declared.insert((host.clone(), port));
+            }
+        }
+    }
+    // Only the fixed-port mappings declared by remote-app, never arbitrary listeners.
+    let windows = bn_core::tmux::tmux_raw(&[
+        "list-panes",
+        "-s",
+        "-t",
+        "=bn-tunnels:",
+        "-f",
+        "#{m:app-*,#{window_name}}",
+        "-F",
+        "#{window_name}\t#{pane_start_command}",
+    ])
+    .unwrap_or_default();
+    for line in windows.lines() {
+        let Some((host, command)) = line.strip_prefix("app-").and_then(|l| l.split_once('\t'))
+        else {
+            continue;
+        };
+        if !crate::cmd::agent::safe_ssh_host(host) {
+            continue;
+        }
+        for rule in command.split(" -L ").skip(1) {
+            let Some((local, remote)) = rule
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.split_once(":127.0.0.1:"))
+            else {
+                continue;
+            };
+            if let Ok(port) = local.parse::<u16>() {
+                if local == remote && port > 0 {
+                    declared.insert((host.into(), port));
+                }
+            }
+        }
+    }
+    declared
+}
+
+fn list() -> Result<Vec<Row>> {
+    let mut rows = BTreeMap::new();
+    for (host, port) in app_ports() {
+        let spec = Spec {
+            host,
+            local: port,
+            remote: port,
+            fixed: true,
+            reverse: false,
+            ipv6: false,
+        };
+        rows.insert(spec.id(), spec.row("declared"));
+    }
+    for spec in store::pins()?.into_values() {
+        rows.insert(spec.id(), spec.row("stopped"));
+    }
+    for row in store::live()? {
+        rows.insert(row.id.clone(), row);
+    }
+    Ok(rows.into_values().collect())
+}
+
+fn execute(cfg: &Config, action: PortsCmd, interactive: bool) -> Result<Vec<Row>> {
+    let row = match action {
+        PortsCmd::List => return list(),
+        PortsCmd::Forward {
+            host,
+            port,
+            local,
+            fixed,
+            ipv6,
+        } => {
+            let fixed = fixed || app_ports().contains(&(host.clone(), port));
+            forward(
+                cfg,
+                Spec {
+                    host,
+                    local: local.unwrap_or(port),
+                    remote: port,
+                    fixed,
+                    ipv6,
+                    reverse: false,
+                },
+                interactive && local.is_none(),
+            )?
+        }
+        PortsCmd::Reverse {
+            host,
+            port,
+            remote,
+            ipv6,
+        } => forward(
+            cfg,
+            Spec {
+                host,
+                local: port,
+                remote: remote.unwrap_or(port),
+                fixed: false,
+                ipv6,
+                reverse: true,
+            },
+            false,
+        )?,
+        PortsCmd::Stop { id } => by_id(&id, Request::Remove(id.clone(), CLI.into()))?,
+        PortsCmd::Open { id, scheme, path } => open(&id, &scheme, &path)?,
+        PortsCmd::Pin { id } => {
+            let row = by_id(&id, Request::Check(id.clone()))?;
+            if row.spec.reverse {
+                return Err(error(
+                    "reverse_not_pinnable",
+                    "reverse forwards require a new explicit request",
+                ));
+            }
+            store::set_pin(&id, Some(row.spec.clone()))?;
+            row
+        }
+        PortsCmd::Unpin { id } => {
+            let saved = store::set_pin(&id, None)?.ok_or_else(|| error("not_pinned", &id))?;
+            by_id(&id, Request::Check(id.clone())).unwrap_or_else(|_| saved.row("stopped"))
+        }
+        PortsCmd::Restore => {
+            let mut rows = Vec::new();
+            for spec in store::pins()?.into_values() {
+                rows.push(forward(cfg, spec.clone(), false).unwrap_or_else(|e| {
+                    let mut pending = spec.row("pending");
+                    pending.reason = Some(e.code);
+                    pending
+                }));
+            }
+            return Ok(rows);
+        }
+        PortsCmd::Owner { host } => {
+            validate_host(cfg, &host)?;
+            owner::serve(&host)?;
+            return Ok(Vec::new());
+        }
+        PortsCmd::Relay { port, ipv6 } => {
+            relay::serve(port, ipv6)?;
+            return Ok(Vec::new());
+        }
+    };
+    Ok(vec![row])
+}
+
+pub(crate) fn run(cfg: &Config, action: Option<PortsCmd>, json: bool) {
+    let action = action.unwrap_or(PortsCmd::List);
+    let internal = matches!(action, PortsCmd::Owner { .. } | PortsCmd::Relay { .. });
+    let mut rows = execute(cfg, action, !json && io::stdin().is_terminal())
+        .unwrap_or_else(|e| fail_json(json, TAG, &e.code, &e.message));
+    if internal {
+        return;
+    }
+    let pins = store::pins().unwrap_or_else(|e| fail_json(json, TAG, &e.code, &e.message));
+    for row in &mut rows {
+        row.pinned = pins.contains_key(&row.id);
+    }
+    if json {
+        println!(
+            "{}",
+            Envelope::success(TAG, serde_json::json!({"ports": rows})).to_json()
+        );
+    } else if rows.is_empty() {
+        println!("No managed ports.");
+    } else {
+        for row in rows {
+            let pin = if row.pinned { " (pinned)" } else { "" };
+            let direction = if row.spec.reverse { "<-" } else { "->" };
+            println!(
+                "{}  {} {} {}:{}  {}{pin} {}",
+                row.id,
+                row.spec.local_addr(),
+                direction,
+                row.spec.host,
+                row.spec.remote,
+                row.state,
+                row.reason.unwrap_or_default()
+            );
+        }
+    }
+}
