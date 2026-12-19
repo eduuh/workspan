@@ -377,6 +377,9 @@ fn is_internal_callback(command: &Option<Command>) -> bool {
             } | CmdAutomation::Connect {
                 pick_stage: Some(_),
                 ..
+            } | CmdAutomation::Connect {
+                supervise: true,
+                ..
             } | CmdAutomation::Attn {
                 action: Some(AttnCmd::Badge),
                 ..

@@ -14,6 +14,8 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod view;
+
 /// The hidden callback stages a `connect` fzf session re-invokes (`workspan connect --pick-stage <s>`).
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 pub enum ConnectStage {
@@ -52,8 +54,7 @@ const INTERACTIVE_SSH_OPTIONS: &[&str] = &[
 
 const PREVIEW_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The remote session every `workspan connect` attaches to. `new-session -A` re-attaches an existing
-/// `workspan` session, so a dropped pipe resumes work instead of killing it.
+/// The default is shared with the terminal machine picker.
 const REMOTE_TMUX_SESSION: &str = "bn";
 
 fn ssh_command(options: &[&str]) -> Command {
@@ -260,6 +261,7 @@ fn load_hosts(cfg: &Config) -> Vec<Host> {
 }
 
 fn host_by_alias<'a>(all: &'a [Host], alias: &str) -> Option<&'a Host> {
+    bn_core::worker::transport::validate_alias(alias).ok()?;
     all.iter().find(|h| h.alias == alias)
 }
 
@@ -295,6 +297,17 @@ pub fn run(cfg: &Config, host: Option<&str>, window: bool, read_only: bool) {
         }
         _ => pick(cfg, window, read_only),
     }
+}
+
+pub(crate) fn managed(
+    cfg: &Config,
+    alias: &str,
+    session: Option<&str>,
+    read_only: bool,
+    supervise: bool,
+) {
+    let host = find_host(cfg, alias);
+    view::run(&host.alias, session, read_only, supervise);
 }
 
 /// The hidden `--pick-stage` callbacks an fzf session re-invokes.
@@ -343,7 +356,8 @@ fn preview(cfg: &Config, alias: &str) {
     if alias.is_empty() {
         return;
     }
-    let Some(h) = load_hosts(cfg).into_iter().find(|h| h.alias == alias) else {
+    let all = load_hosts(cfg);
+    let Some(h) = host_by_alias(&all, alias) else {
         println!("unknown host: {alias}");
         return;
     };
@@ -437,8 +451,8 @@ fn pick(cfg: &Config, window: bool, read_only: bool) {
         .unwrap_or("")
         .trim()
         .to_string();
-    if !alias.is_empty() {
-        attach(&alias, window, read_only);
+    if let Some(host) = host_by_alias(&all, &alias) {
+        attach(&host.alias, window, read_only);
     }
 }
 
@@ -474,69 +488,29 @@ fn selected_host<'a>(all: &'a [Host], selection: &str) -> Result<Option<&'a Host
         .ok_or_else(|| format!("unknown host '{alias}'\n{}", ssh_next_steps(alias)))
 }
 
-fn remote_attach_command(read_only: bool) -> String {
-    if read_only {
-        format!(
-            "{REMOTE_PATH} command -v tmux >/dev/null 2>&1 && tmux has-session -t {REMOTE_TMUX_SESSION} 2>/dev/null && exec tmux attach-session -r -t {REMOTE_TMUX_SESSION}; exec \"${{SHELL:-/bin/sh}}\" -l"
-        )
-    } else {
-        format!(
-            "{REMOTE_PATH} command -v tmux >/dev/null 2>&1 && exec tmux new-session -A -s {REMOTE_TMUX_SESSION}; exec \"${{SHELL:-/bin/sh}}\" -l"
-        )
-    }
-}
-
-fn ssh_args(alias: &str, read_only: bool) -> Vec<String> {
-    INTERACTIVE_SSH_OPTIONS
-        .iter()
-        .copied()
-        .chain(["-t", alias])
-        .map(str::to_string)
-        .chain(std::iter::once(remote_attach_command(read_only)))
-        .collect()
+fn existing_session(session: &str, read_only: bool) -> String {
+    let flag = if read_only { "-r " } else { "" };
+    // The trailing colon keeps a dot in the name from being parsed as a pane selector.
+    let target = bn_core::worker::transport::shq(&format!("={session}:"));
+    format!("{REMOTE_PATH} exec tmux attach-session {flag}-t {target}")
 }
 
 fn interactive_ssh(alias: &str, read_only: bool) -> Command {
     let mut command = ssh_command(INTERACTIVE_SSH_OPTIONS);
-    command
-        .arg("-t")
-        .arg(alias)
-        .arg(remote_attach_command(read_only));
-    command
-}
-
-fn ssh_shell_command(alias: &str, read_only: bool) -> String {
-    let ssh = std::iter::once("ssh".to_string())
-        .chain(
-            ssh_args(alias, read_only)
-                .into_iter()
-                .map(|arg| crate::shq(&arg)),
+    let remote = if read_only {
+        existing_session(REMOTE_TMUX_SESSION, true)
+    } else {
+        format!(
+            "{REMOTE_PATH} command -v tmux >/dev/null 2>&1 && exec tmux new-session -A -s {REMOTE_TMUX_SESSION}; exec \"${{SHELL:-/bin/sh}}\" -l"
         )
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!(
-        "{ssh}; status=$?; if [ \"$status\" -ne 0 ]; then \
-         printf '\\nbn connect: ssh to %s failed (exit status: %s)\\n' {} \"$status\" >&2; \
-         printf 'SSH stderr is shown above; exit this local shell to close the pane.\\n' >&2; \
-         printf '%s\\n' {} >&2; \
-         exec \"${{SHELL:-/bin/sh}}\" -l; fi",
-        crate::shq(alias),
-        crate::shq(&ssh_next_steps(alias))
-    )
+    };
+    command.arg("-t").arg(alias).arg(remote);
+    command
 }
 
-/// `ssh -t <alias>` into `tmux new-session -A -s workspan` on the target. One remote command handles
-/// both worlds: tmux present → attach/create the persistent session (a dropped pipe re-attaches
-/// on the next connect); tmux absent → degrade to a plain login shell. No probe round-trip.
-///
-/// Bounded so a dead/blackholed host errors instead of hanging forever (gap #714): a
-/// `ConnectTimeout` caps the initial handshake and `ServerAliveInterval`/`ServerAliveCountMax`
-/// tear down a mid-session TCP blackhole. `BatchMode` is deliberately NOT set here — this is the
-/// interactive human path, so passphrase/2FA prompting must still work (the non-interactive
-/// key-auth-only path is `bn_core::worker::transport`).
 fn attach(alias: &str, window: bool, read_only: bool) {
     if window {
-        attach_window(alias, read_only);
+        view::run(alias, None, read_only, false);
     } else {
         attach_direct(alias, read_only);
     }
@@ -557,77 +531,3 @@ fn attach_direct(alias: &str, read_only: bool) {
         )),
     }
 }
-
-fn local_session_id(session: &str) -> Option<String> {
-    let listing =
-        crate::proc::tmux_raw(&["list-sessions", "-F", "#{session_name}\t#{session_id}"])?;
-    session_id_from_listing(&listing, session)
-}
-
-fn session_id_from_listing(listing: &str, session: &str) -> Option<String> {
-    listing
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .find_map(|(name, id)| (name == session).then(|| id.to_string()))
-}
-
-fn attach_window(alias: &str, read_only: bool) {
-    let session = format!("host:{alias}");
-    let command = ssh_shell_command(alias, read_only);
-
-    if std::env::var_os("TMUX").is_none() {
-        let existing = local_session_id(&session);
-        let status = match existing {
-            Some(id) => crate::proc::tmux_command(&["attach-session", "-t", &id]).status(),
-            None => crate::proc::tmux_command(&["new-session", "-s", &session])
-                .arg(command)
-                .status(),
-        }
-        .unwrap_or_else(|e| crate::fail(&format!("workspan connect: failed to run tmux: {e}")));
-        if !status.success() {
-            crate::fail(&format!(
-                "workspan connect: failed to attach local tmux session '{session}'"
-            ));
-        }
-        return;
-    }
-
-    let id = match local_session_id(&session) {
-        Some(id) => id,
-        None => {
-            let out = crate::proc::tmux_command(&[
-                "new-session",
-                "-d",
-                "-P",
-                "-F",
-                "#{session_id}",
-                "-s",
-                &session,
-            ])
-            .arg(command)
-            .output()
-            .unwrap_or_else(|e| crate::fail(&format!("workspan connect: failed to run tmux: {e}")));
-            if !out.status.success() {
-                crate::fail(&format!(
-                    "workspan connect: failed to create local tmux session '{session}'"
-                ));
-            }
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
-        }
-    };
-    if id.is_empty() {
-        crate::fail(&format!(
-            "workspan connect: tmux returned no id for local session '{session}'"
-        ));
-    }
-
-    if !crate::proc::tmux_run(&["switch-client", "-t", &id]) {
-        crate::fail(&format!(
-            "workspan connect: failed to switch to local tmux session '{session}'"
-        ));
-    }
-}
-
-#[cfg(test)]
-#[path = "connect_tests.rs"]
-mod tests;
