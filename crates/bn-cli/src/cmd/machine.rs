@@ -179,7 +179,7 @@ pub(crate) fn run_mesh(cfg: &Config, action: MachineCmd, json: bool) {
 }
 
 pub(crate) fn job_maintain(cfg: &Config, _: Option<&Resolved>) -> i32 {
-    match maintenance::maintain(cfg, false, false) {
+    match maintenance::scheduled(cfg) {
         Ok(_) => 0,
         Err(e) => {
             eprintln!("machine maintenance: {e}");

@@ -27,6 +27,44 @@ fn sandbox() -> Result<Sandbox> {
 
 #[test]
 #[ignore = "e2e: needs a built workspan binary"]
+fn status_reads_the_agent_directory_without_starting_a_remote_probe() -> Result<()> {
+    let sb = sandbox()?;
+    sb.fake_agent("ssh", &Behavior::Fail(255))?;
+    std::fs::write(
+        sb.path("home/.ssh/config"),
+        "# >>> bn mesh fixture >>>\nHost fixture\n  HostName fixture.invalid\n# <<< bn mesh fixture <<<\n",
+    )?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let directory = serde_json::json!({
+        "fetched_at": now.as_secs(),
+        "entries": [{"host":"fixture", "reachable":true, "worker":null,
+            "agents":[{"target":"api:work", "has_window":true, "state":"waiting"}]}]
+    });
+    std::fs::write(
+        sb.path("state/mesh-directory.json"),
+        serde_json::to_vec(&directory)?,
+    )?;
+    let row = sb.workspan(["tmux-row"])?;
+    ensure!(
+        row.expect_success()?.stdout.contains("api:work"),
+        "{}",
+        row.output()
+    );
+    ensure!(ssh_calls(&sb).is_empty());
+    sb.workspan(["tmux-row", "--refresh-mesh"])?
+        .expect_success()?;
+    let calls = ssh_calls(&sb);
+    ensure!(
+        calls.len() == 1 && calls[0].contains("BN_MESH_SNAPSHOT_V1=1"),
+        "{calls:?}"
+    );
+    ensure!(!sb.workspan(["tmux-row"])?.stdout.contains("api:work"));
+    ensure!(ssh_calls(&sb).len() == 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "e2e: needs a built workspan binary"]
 fn connect_picker_and_attach_cost() -> Result<()> {
     let sb = sandbox()?;
     sb.fake_agent("ssh", &Behavior::Succeed)?;

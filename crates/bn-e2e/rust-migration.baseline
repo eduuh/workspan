@@ -112,7 +112,6 @@ program config/jobs/machine-upgrade.sh
 program config/jobs/remote-app.sh
 program config/jobs/remote-job.sh
 embedded 5 crates/bn-cli/src/cmd/agent/remote.rs
-embedded 1 crates/bn-cli/src/cmd/agent/ssh_transport.rs
 embedded 2 crates/bn-cli/src/cmd/plan_view.rs
 embedded 2 crates/bn-cli/src/connect.rs
 embedded 3 crates/bn-cli/src/edit/remote.rs

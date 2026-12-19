@@ -182,10 +182,14 @@ pub(super) fn ssh_args(path: Option<&Path>) -> Vec<String> {
     args
 }
 
-pub(super) fn probe(name: &str, command: &str) -> Option<String> {
+fn probe_result(name: &str, command: &str) -> SshRun {
     let mut argv = ssh_args(None);
     argv.extend(["--", name, command].map(String::from));
-    match RealSshRunner.run(&argv, None, Duration::from_secs(20)) {
+    RealSshRunner.run(&argv, None, Duration::from_secs(20))
+}
+
+pub(super) fn probe(name: &str, command: &str) -> Option<String> {
+    match probe_result(name, command) {
         SshRun::Spawned {
             status: Some(0),
             stdout,
@@ -196,31 +200,47 @@ pub(super) fn probe(name: &str, command: &str) -> Option<String> {
 }
 
 fn line(name: &str, node: &Node, me: &str, windows: &str) -> String {
-    let online = probe(name, "true").is_some();
+    let snapshot = crate::cmd::agent::mesh::directory::remote_command();
+    let (online, reply) = match probe_result(name, &snapshot) {
+        SshRun::Spawned {
+            status: Some(0),
+            stdout,
+            ..
+        } => (true, serde_json::from_str::<Value>(&stdout).ok()),
+        // SSH reached the host but its Workspan is missing or incompatible.
+        SshRun::Spawned {
+            status: Some(code), ..
+        } if code != 255 => (true, None),
+        _ => (false, None),
+    };
     let mut version = None;
     let mut agents = None;
     let mut back = if node.back == "none" { "off" } else { "-" };
     if online {
-        version = probe(name, &format!("{REMOTE_PATH} workspan --version"))
-            .and_then(|s| s.split_whitespace().nth(1).map(str::to_owned));
-        agents = probe(name, &format!("{REMOTE_PATH} workspan agent live --json"))
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .and_then(|v| {
-                v.pointer("/data/agents")
-                    .or_else(|| v.get("agents"))
-                    .and_then(Value::as_array)
-                    .map(|rows| {
-                        rows.iter()
-                            .filter(|r| r["has_window"] == true)
-                            .count()
-                            .to_string()
-                    })
+        version = reply
+            .as_ref()
+            .and_then(|v| v.pointer("/data/version")?.as_str())
+            .map(str::to_owned)
+            .or_else(|| {
+                probe(name, &format!("{REMOTE_PATH} workspan --version"))
+                    .and_then(|s| s.split_whitespace().nth(1).map(str::to_owned))
             });
+        agents = reply.and_then(|v| {
+            v.pointer("/data/agents")
+                .or_else(|| v.get("agents"))
+                .and_then(Value::as_array)
+                .map(|rows| {
+                    rows.iter()
+                        .filter(|r| r["has_window"] == true)
+                        .count()
+                        .to_string()
+                })
+        });
         if node.back != "none" && safe_ssh_host(me) {
             back = if probe(
                 name,
                 &format!(
-                    "ssh -oBatchMode=yes -oConnectTimeout=6 -oClearAllForwardings=yes -- {me} true"
+                    "ssh -oBatchMode=yes -oConnectTimeout=6 -oStrictHostKeyChecking=yes -oClearAllForwardings=yes -- {me} true"
                 ),
             )
             .is_some()

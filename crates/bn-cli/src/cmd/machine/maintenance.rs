@@ -414,12 +414,29 @@ pub(super) fn maintain(cfg: &Config, once: bool, dry_run: bool) -> io::Result<St
             prefs.preview()
         ));
     }
-    let _pass = match exclusive() {
+    reconcile(cfg, once, false)
+}
+
+pub(super) fn scheduled(cfg: &Config) -> io::Result<String> {
+    reconcile(cfg, false, true)
+}
+
+fn reconcile(cfg: &Config, once: bool, scheduled: bool) -> io::Result<String> {
+    let guard = match exclusive() {
         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
             return Ok("machine maintenance already running".into())
         }
         lock => lock?,
     };
-    pass(cfg, &Preferences::load(cfg)?, once, false)?;
+    let result = pass(cfg, &Preferences::load(cfg)?, once, false);
+    if scheduled {
+        let hosts = crate::cmd::agent::mesh::tunnel_hosts();
+        if !hosts.is_empty() {
+            crate::cmd::agent::mesh::directory::sync(&hosts);
+        }
+        drop(guard);
+        crate::cmd::agent::outbox::flush();
+    }
+    result?;
     Ok("mesh checked".into())
 }

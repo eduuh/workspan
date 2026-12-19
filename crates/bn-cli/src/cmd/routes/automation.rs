@@ -31,7 +31,13 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
             pick_arg,
         } => {
             if let Some(s) = pick_stage {
-                tat::stage(cfg, s, name.as_deref(), root.as_deref(), pick_arg.as_deref())
+                tat::stage(
+                    cfg,
+                    s,
+                    name.as_deref(),
+                    root.as_deref(),
+                    pick_arg.as_deref(),
+                )
             } else {
                 tat::run(cfg, name.as_deref(), root.as_deref())
             }
@@ -155,14 +161,30 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
             Some(AttnCmd::Notified { id }) => emit_attn_notified(&id, json),
         },
         CmdAutomation::Agent { action } => match action {
+            Some(AgentCmd::LivenessV1 { target }) => {
+                use bn_core::agent::{AgentTransport, Liveness, TmuxTransport};
+                let state = match TmuxTransport::new(&target).liveness() {
+                    Liveness::Live => "live",
+                    Liveness::Exited => "exited",
+                    Liveness::Unreachable => "unreachable",
+                };
+                println!("{state}");
+            }
             Some(AgentCmd::Ingest { reingest }) => emit_agent_ingest(cfg, reingest, json),
             Some(AgentCmd::Supervise { idle, stuck }) => {
                 emit_agent_supervise(cfg, idle, stuck, json)
             }
-            Some(AgentCmd::Live { idle, stuck, mesh, fresh }) => agent_live::run(cfg, idle, stuck, mesh, fresh, json),
+            Some(AgentCmd::Live {
+                idle,
+                stuck,
+                mesh,
+                fresh,
+            }) => agent_live::run(cfg, idle, stuck, mesh, fresh, json),
             Some(AgentCmd::Pause { reason }) => crate::cmd::agent::emit_pause(Some(&reason), json),
             Some(AgentCmd::Unpause) => crate::cmd::agent::emit_pause(None, json),
-            Some(AgentCmd::Outbox { flush, drop }) => crate::cmd::agent::outbox::emit(flush, drop.as_deref(), json),
+            Some(AgentCmd::Outbox { flush, drop }) => {
+                crate::cmd::agent::outbox::emit(flush, drop.as_deref(), json)
+            }
             Some(AgentCmd::Checkin { mins, note, target }) => {
                 emit_agent_checkin(cfg, mins, &note, target, json)
             }
@@ -180,14 +202,27 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
                 detach,
                 json,
             ),
-            Some(AgentCmd::Msg { target, text, from, id, ask, reply_to, fanout }) => {
+            Some(AgentCmd::Msg {
+                target,
+                text,
+                from,
+                id,
+                ask,
+                reply_to,
+                fanout,
+            }) => {
                 let wire = crate::cmd::agent::wire::Wire { id, ask, reply_to };
                 emit_agent_msg(cfg, &target, &text, from.as_deref(), wire, fanout, json)
             }
-            Some(AgentCmd::Ask { target, text, from, wait }) => {
-                crate::cmd::agent::wire::emit_ask(&target, &text, from.as_deref(), wait, json)
+            Some(AgentCmd::Ask {
+                target,
+                text,
+                from,
+                wait,
+            }) => crate::cmd::agent::wire::emit_ask(&target, &text, from.as_deref(), wait, json),
+            Some(AgentCmd::Reply { id, text }) => {
+                crate::cmd::agent::wire::emit_reply(cfg, &id, &text, json)
             }
-            Some(AgentCmd::Reply { id, text }) => crate::cmd::agent::wire::emit_reply(cfg, &id, &text, json),
             Some(AgentCmd::Finish {
                 summary,
                 title,
@@ -201,19 +236,17 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
                 failed,
                 repo,
                 branch,
-            }) => {
-                emit_agent_done(
-                    cfg,
-                    summary,
-                    pr,
-                    notify,
-                    report_only,
-                    failed,
-                    repo,
-                    branch,
-                    json,
-                )
-            }
+            }) => emit_agent_done(
+                cfg,
+                summary,
+                pr,
+                notify,
+                report_only,
+                failed,
+                repo,
+                branch,
+                json,
+            ),
             Some(AgentCmd::Recover {
                 repo,
                 branch,
@@ -227,13 +260,7 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
                 repo,
                 hard,
                 harness,
-            }) => crate::cmd::agent_relaunch::emit_repo(
-                cfg,
-                &repo,
-                hard,
-                harness.as_deref(),
-                json,
-            ),
+            }) => crate::cmd::agent_relaunch::emit_repo(cfg, &repo, hard, harness.as_deref(), json),
             Some(AgentCmd::Relaunch {
                 target,
                 hard,
@@ -367,24 +394,26 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
                 passthrough,
             }) => {
                 let host = match host.as_deref() {
-                    Some("auto") => cmd::agent::mesh::place::choose(cfg, harness.as_deref(), &needs),
+                    Some("auto") => {
+                        cmd::agent::mesh::place::choose(cfg, harness.as_deref(), &needs)
+                    }
                     _ => host,
                 };
                 cmd::agent::emit_agent_launch(
-                cfg,
-                harness,
-                host.as_deref(),
-                seed,
-                seed_file,
-                yolo,
-                fresh,
-                session,
-                resume_session,
-                resume_prompt,
-                add_dir,
-                one_shot,
-                passthrough,
-            )
+                    cfg,
+                    harness,
+                    host.as_deref(),
+                    seed,
+                    seed_file,
+                    yolo,
+                    fresh,
+                    session,
+                    resume_session,
+                    resume_prompt,
+                    add_dir,
+                    one_shot,
+                    passthrough,
+                )
             }
         },
         CmdAutomation::Sessions { action } => match action {

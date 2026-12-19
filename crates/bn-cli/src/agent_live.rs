@@ -634,12 +634,14 @@ pub(crate) fn mesh_agents(fresh: bool) -> (MeshAgents, i64) {
     let hosts = crate::cmd::agent::mesh::tunnel_hosts();
     let dir = crate::cmd::agent::mesh::directory::current(&hosts, fresh);
     let age = dir.age_secs();
-    let rows = dir
-        .entries
+    (mesh_rows(dir), age)
+}
+
+pub(crate) fn mesh_rows(dir: crate::cmd::agent::mesh::directory::Directory) -> MeshAgents {
+    dir.entries
         .into_iter()
         .map(|e| (e.host, e.reachable.then_some(e.agents)))
-        .collect();
-    (rows, age)
+        .collect()
 }
 
 fn print_mesh(mesh: &[(String, Option<Vec<serde_json::Value>>)], age: i64) {
@@ -678,12 +680,15 @@ pub fn run(cfg: &Config, idle: i64, stuck: i64, with_mesh: bool, fresh: bool, as
 
     if as_json {
         let total_tokens: i64 = rows.iter().filter_map(|r| r.tokens).sum();
-        let data = serde_json::json!({
+        let mut data = serde_json::json!({
             "agents": rows,
             "count": rows.len(),
             "total_tokens": total_tokens,
         });
-        let mut data = data;
+        if !with_mesh && crate::cmd::agent::mesh::directory::snapshot_requested() {
+            data["worker"] = crate::cmd::agent::mesh::directory::snapshot(cfg);
+            data["version"] = env!("BN_VERSION").into();
+        }
         if with_mesh {
             data["mesh"] = mesh
                 .iter()

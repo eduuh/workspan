@@ -279,6 +279,21 @@ fn main() {
         route_command(&Config::load(), command, cli.json);
         return;
     }
+    if let Some(Command::Automation(CmdAutomation::Agent {
+        action:
+            Some(AgentCmd::Live {
+                idle,
+                stuck,
+                mesh: false,
+                ..
+            }),
+    })) = &cli.command
+    {
+        if cli.json && cmd::agent::mesh::directory::snapshot_requested() {
+            agent_live::run(&Config::load(), *idle, *stuck, false, false, true);
+            return;
+        }
+    }
     #[cfg(unix)]
     if let Some(Command::ShellUi(CmdShellUi::TmuxRuns { args })) = &cli.command {
         std::process::exit(cmd::user_cmd::tmux_runs(args));
@@ -300,6 +315,10 @@ fn main() {
                 | MachineCmd::Resume(_)
                 | MachineCmd::Send(_),
         })
+        | Command::Automation(CmdAutomation::Agent {
+            action: Some(AgentCmd::LivenessV1 { .. }),
+        })
+        | Command::ShellUi(CmdShellUi::TmuxRow { .. })
         | Command::Misc(CmdMisc::Worker {
             action:
                 WorkerCmd::ComputePeer

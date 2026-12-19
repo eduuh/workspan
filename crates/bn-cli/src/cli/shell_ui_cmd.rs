@@ -141,7 +141,7 @@ pub(crate) enum CmdShellUi {
     /// The optional second status row (toggled by prefix b): windows whose agent wants a
     /// human, a working count and today's goal progress, as one line of tmux markup.
     TmuxRow {
-        /// Ask the mesh machines and rewrite the row's cache (what the row call spawns).
+        /// Explicitly refresh the mesh directory instead of rendering the cached row.
         #[arg(long)]
         refresh_mesh: bool,
     },
