@@ -7,6 +7,11 @@ use crate::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum MachineCmd {
+    /// Private loopback SSH forwards. List known services without connecting or scanning.
+    Ports {
+        #[command(subcommand)]
+        action: Option<PortsCmd>,
+    },
     /// Every host this notes tree holds state for, newest activity first — the answer to "did
     /// this laptop write history under more than one name?": workspan machine list.
     List,
@@ -68,5 +73,57 @@ pub(crate) enum MachineCmd {
         /// The files, then the device.
         #[arg(required = true, num_args = 2..)]
         args: Vec<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum PortsCmd {
+    /// Show live mappings, saved pins and declared application ports.
+    List,
+    /// Forward a remote service to this computer. Defaults to the same local port.
+    Forward {
+        host: String,
+        port: u16,
+        #[arg(long)]
+        local: Option<u16>,
+        /// Require the original port (e.g. for a sign-in callback).
+        #[arg(long)]
+        fixed: bool,
+        /// Use ::1 instead of 127.0.0.1 on both ends.
+        #[arg(long)]
+        ipv6: bool,
+    },
+    /// Expose one local service on the peer's loopback until stopped or disconnected.
+    Reverse {
+        host: String,
+        port: u16,
+        #[arg(long)]
+        remote: Option<u16>,
+        #[arg(long)]
+        ipv6: bool,
+    },
+    /// Open an active local forward in this computer's browser after an HTTP readiness check.
+    Open {
+        id: String,
+        #[arg(long, default_value = "http", value_parser = ["http", "https"])]
+        scheme: String,
+        #[arg(long, default_value = "/")]
+        path: String,
+    },
+    /// Stop this mapping now. A pin remains saved for the next restore.
+    Stop { id: String },
+    /// Save a local forward for restart.
+    Pin { id: String },
+    /// Remove the saved pin without stopping a live forward.
+    Unpin { id: String },
+    /// Resume pinned local forwards; never remap a port silently.
+    Restore,
+    #[command(hide = true)]
+    Owner { host: String },
+    #[command(hide = true)]
+    Relay {
+        port: u16,
+        #[arg(long)]
+        ipv6: bool,
     },
 }

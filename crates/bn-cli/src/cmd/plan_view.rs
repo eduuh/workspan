@@ -66,7 +66,7 @@ pub(crate) fn split_remote(out: &[u8]) -> Option<(String, Vec<u8>)> {
 }
 
 /// Open a file or URL in this machine's browser: the Windows one from WSL, else `open` / `xdg-open`.
-fn open_here(target: &str) -> bool {
+pub(super) fn open_here(target: &str) -> bool {
     let wsl = std::fs::read_to_string("/proc/version").is_ok_and(|v| v.to_lowercase().contains("microsoft"));
     let run = |bin: &str, arg: &str| {
         Command::new(bin)
