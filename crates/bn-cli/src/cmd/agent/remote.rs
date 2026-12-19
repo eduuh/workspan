@@ -15,7 +15,9 @@ pub(super) fn launch_args(
     plan: &super::LaunchPlan,
     session_id: &str,
 ) -> Vec<String> {
-    let mut launch: Vec<String> = ["bn", "agent", "launch", harness.bin()].map(String::from).into();
+    let mut launch: Vec<String> = ["bn", "agent", "launch", harness.bin()]
+        .map(String::from)
+        .into();
     if let Some(seed) = &plan.seed {
         launch.extend(["--seed".to_string(), seed.clone()]);
     }
@@ -25,7 +27,11 @@ pub(super) fn launch_args(
     if plan.fresh {
         launch.push("--fresh".to_string());
     }
-    for (flag, value) in [("--session", &plan.session), ("--resume-session", &plan.resume_session), ("--resume-prompt", &plan.resume_prompt)] {
+    for (flag, value) in [
+        ("--session", &plan.session),
+        ("--resume-session", &plan.resume_session),
+        ("--resume-prompt", &plan.resume_prompt),
+    ] {
         if let Some(value) = value {
             launch.extend([flag.to_string(), value.clone()]);
         }
@@ -127,14 +133,29 @@ pub(crate) fn parse_start(code: Option<i32>, stdout: &str) -> Result<Started, St
     match (code, stdout.lines().last().unwrap_or("").trim()) {
         (Some(0), "STARTED") => Ok(Started::Started),
         (Some(0), "RUNNING") => Ok(Started::Running),
-        (Some(MISSING), _) => Err("the branch has no checkout there, and none could be made".to_string()),
+        (Some(MISSING), _) => {
+            Err("the branch has no checkout there, and none could be made".to_string())
+        }
         (Some(255), _) => Err("could not reach it over ssh".to_string()),
-        (c, out) => Err(format!("the remote start failed (exit {c:?}{})", if out.is_empty() { String::new() } else { format!(": {out}") })),
+        (c, out) => Err(format!(
+            "the remote start failed (exit {c:?}{})",
+            if out.is_empty() {
+                String::new()
+            } else {
+                format!(": {out}")
+            }
+        )),
     }
 }
 
 /// Start the agent on `host`, or find it already running there; exits with the reason when neither.
-pub(crate) fn start(cfg: &crate::Config, host: &str, repo: &str, branch: &str, launch: &[String]) -> Started {
+pub(crate) fn start(
+    cfg: &crate::Config,
+    host: &str,
+    repo: &str,
+    branch: &str,
+    launch: &[String],
+) -> Started {
     crate::harness_dispatch::refuse_if_agents_paused(false, "agent launch --host");
     if !super::safe_ssh_host(host) {
         eprintln!("workspan agent launch: '{host}' is not an ssh host alias");
@@ -210,7 +231,6 @@ pub(crate) fn agent_pane(host: &str, window: &str) -> String {
         .unwrap_or_else(|| window.to_string())
 }
 
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -228,7 +248,9 @@ mod tests {
         };
         let launch = super::launch_args(super::super::Harness::Claude, &plan, "generated");
         let delimiter = launch.iter().position(|arg| arg == "--").unwrap();
-        assert!(launch[..delimiter].windows(2).any(|args| args == ["--session", "generated"]));
+        assert!(launch[..delimiter]
+            .windows(2)
+            .any(|args| args == ["--session", "generated"]));
         assert_eq!(&launch[delimiter + 1..], ["--model", "sonnet"]);
     }
 
@@ -241,36 +263,58 @@ mod tests {
             "bn",
             "feat/x",
             "feat-x",
-            &["bn".into(), "agent".into(), "launch".into(), "claude".into(), "--seed".into(), "it's $HOME".into()],
+            &[
+                "bn".into(),
+                "agent".into(),
+                "launch".into(),
+                "claude".into(),
+                "--seed".into(),
+                "it's $HOME".into(),
+            ],
         );
-        assert!(s.contains("root='/home/u/projects/worktree'; repo='bn'; branch='feat/x'; win='feat-x'"));
+        assert!(s.contains(
+            "root='/home/u/projects/worktree'; repo='bn'; branch='feat/x'; win='feat-x'"
+        ));
         assert!(s.contains("worktree list --porcelain"));
         assert!(s.contains("echo RUNNING; exit 0"));
         // The launch is quoted twice: as its own words, then as the whole tmux command. Evaluating
         // the `cmd=` line in a real shell must give back the words intact, quote and `$` included.
-        let line = s.lines().find(|l| l.starts_with("cmd=")).expect("a cmd= line");
+        let line = s
+            .lines()
+            .find(|l| l.starts_with("cmd="))
+            .expect("a cmd= line");
         let out = std::process::Command::new("sh")
             .args(["-c", &format!("{line}; printf '%s' \"$cmd\"")])
             .output()
             .expect("sh runs");
         let cmd = String::from_utf8_lossy(&out.stdout);
-        assert!(cmd.starts_with("'bn' 'agent' 'launch' 'claude' '--seed' 'it'\\''s $HOME';"), "{cmd}");
+        assert!(
+            cmd.starts_with("'bn' 'agent' 'launch' 'claude' '--seed' 'it'\\''s $HOME';"),
+            "{cmd}"
+        );
     }
 
     #[test]
     fn only_plain_aliases_reach_ssh() {
         assert!(crate::cmd::agent::safe_ssh_host("cloud-pc-0R6MD"));
         assert!(crate::cmd::agent::safe_ssh_host("edd@box.lan"));
-        assert!(!crate::cmd::agent::safe_ssh_host("-oProxyCommand=touch /tmp/x"));
+        assert!(!crate::cmd::agent::safe_ssh_host(
+            "-oProxyCommand=touch /tmp/x"
+        ));
         assert!(!crate::cmd::agent::safe_ssh_host("host;rm"));
         assert!(!crate::cmd::agent::safe_ssh_host(""));
     }
 
     #[test]
     fn the_start_outcome_is_read_from_the_last_line() {
-        assert_eq!(parse_start(Some(0), "motd\nSTARTED\n"), Ok(Started::Started));
+        assert_eq!(
+            parse_start(Some(0), "motd\nSTARTED\n"),
+            Ok(Started::Started)
+        );
         assert_eq!(parse_start(Some(0), "RUNNING"), Ok(Started::Running));
-        assert!(parse_start(Some(3), "MISSING").unwrap_err().contains("no checkout"));
+        assert!(parse_start(Some(3), "MISSING")
+            .unwrap_err()
+            .contains("no checkout"));
         assert!(parse_start(Some(255), "").unwrap_err().contains("ssh"));
         assert!(parse_start(Some(1), "boom").unwrap_err().contains("boom"));
     }

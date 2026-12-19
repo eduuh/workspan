@@ -54,7 +54,6 @@ pub(crate) fn job_tick_15m(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
     run_tick(cfg, ctx, "tick-15m", TICK_15M)
 }
 
-
 /// `watch` — one pass of the wake reactor (the cron form of `workspan watch --once`). Toasts anything
 /// newly needing you (agents waiting/blocked/stuck, agent completions, urgent attention) since the
 /// last run; quiet when nothing changed. Native so it toasts identically on every platform.
@@ -171,7 +170,6 @@ pub(crate) fn job_refresh_all(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
     0
 }
 
-
 /// Run a native job with the same bookkeeping as the script path: the per-machine `only_on` gate,
 /// the `workspan cron running` marker, and a `cron_run` event with duration + exit code. Native jobs are
 /// global scope (they live in the binary, not a note dir), so the event is tagged `global`. The
@@ -183,18 +181,12 @@ pub(crate) fn run_native_job(
     job: &str,
     f: impl FnOnce(&Config, Option<&Resolved>) -> i32,
 ) -> i32 {
-    crate::cmd::cron::run_recorded_job(
-        cfg,
-        ctx,
-        job,
-        resolver::JobScope::Global,
-        || {
-            reset_native_job_output();
-            let code = f(cfg, ctx);
-            let tail = tail_lines(&take_native_job_output(), 15);
-            (code, tail)
-        },
-    )
+    crate::cmd::cron::run_recorded_job(cfg, ctx, job, resolver::JobScope::Global, || {
+        reset_native_job_output();
+        let code = f(cfg, ctx);
+        let tail = tail_lines(&take_native_job_output(), 15);
+        (code, tail)
+    })
 }
 
 /// `staff-archive` cron — the #275 store-retention sweep: compact fully-elapsed quarters of feed
@@ -256,7 +248,8 @@ pub(crate) fn job_next_sweep(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
 pub(crate) fn job_attention_sync(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
     // Retire items whose PR has merged or closed before refreshing, so a dead PR's "ping
     // reviewers" nag doesn't survive in the cache the panel reads (#966).
-    let retired = bn_core::attention::retire_dead_pr_items(&bn_core::daily::dead_prs(cfg), &today());
+    let retired =
+        bn_core::attention::retire_dead_pr_items(&bn_core::daily::dead_prs(cfg), &today());
     for item in &retired {
         println!("attention-sync: retired {} — {}", item.id, item.title);
     }
@@ -424,7 +417,6 @@ pub(crate) fn job_notify(_cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
     }
     0
 }
-
 
 /// `jobs/standup-push.sh` — copy today's standup line to the clipboard and toast it (autopilot).
 pub(crate) fn job_standup_push(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
@@ -827,7 +819,6 @@ pub(crate) fn job_pr_observe(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
     println!("pr-observe: appended {n} PR event(s)");
     0
 }
-
 
 /// `gh` present and authenticated.
 pub(crate) fn gh_ready() -> bool {

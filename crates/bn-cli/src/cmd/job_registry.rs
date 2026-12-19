@@ -137,7 +137,10 @@ mod tests {
     #[test]
     fn every_tick_child_is_a_native_job() {
         for job in TICK_5M.iter().chain(TICK_10M).chain(TICK_15M) {
-            assert!(native_job(job).is_some(), "tick child `{job}` has no native job");
+            assert!(
+                native_job(job).is_some(),
+                "tick child `{job}` has no native job"
+            );
         }
     }
 }

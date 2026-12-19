@@ -134,8 +134,12 @@ pub(crate) fn run_job(cfg: &Config, ctx: Option<&Resolved>, job: &str) -> i32 {
     // over its native replacement, even while both ship during the bridge.
     if crate::cmd::job_registry::lane_job(job).is_some() {
         if let Some((scope, path)) = &script {
-            let shipped = resolver::shipped_root()
-                .and_then(|root| root.join("config/jobs").join(format!("{job}.sh")).canonicalize().ok());
+            let shipped = resolver::shipped_root().and_then(|root| {
+                root.join("config/jobs")
+                    .join(format!("{job}.sh"))
+                    .canonicalize()
+                    .ok()
+            });
             if shipped.is_none() || path.canonicalize().ok() != shipped {
                 return run_recorded_job(cfg, ctx, job, *scope, || run_repo_script(cfg, ctx, path));
             }
@@ -189,8 +193,8 @@ pub(crate) use drift::{cron_drift, cron_drift_against, print_cron_disabled_notic
 use drift::{print_cron_health, push_cron_disabled_warning};
 #[path = "cron/reconcile.rs"]
 mod reconcile;
-pub(crate) use reconcile::{job_cron_reconcile, maybe_reconcile_timers};
 use reconcile::registered_bn_path;
+pub(crate) use reconcile::{job_cron_reconcile, maybe_reconcile_timers};
 
 pub(crate) fn emit_cron_dashboard(cfg: &Config, ctx: Option<&Resolved>, as_json: bool) {
     if machine_scope::emit_disabled_dashboard(cfg, as_json) {
@@ -312,10 +316,10 @@ pub(crate) fn emit_cron_dashboard(cfg: &Config, ctx: Option<&Resolved>, as_json:
                 };
                 let agents: &[bn_core::crons::AgentScheduleView] =
                     if scheduler_enabled && name == "agent-scheduler" {
-                    &agent_views
-                } else {
-                    &[]
-                };
+                        &agent_views
+                    } else {
+                        &[]
+                    };
                 // systemd timer wins over a Windows task if somehow both schedule a job.
                 let (scheduler, next_run) = match (t, w) {
                     (Some(t), _) => (Some("systemd"), t.next_epoch),
@@ -375,7 +379,10 @@ pub(crate) fn emit_cron_dashboard(cfg: &Config, ctx: Option<&Resolved>, as_json:
         .chain(if launchd_on {
             launchd_registered.iter().cloned().collect::<Vec<_>>()
         } else if launchd::have_launchctl() {
-            launchd::registered().into_iter().map(|agent| agent.job).collect()
+            launchd::registered()
+                .into_iter()
+                .map(|agent| agent.job)
+                .collect()
         } else {
             Vec::new()
         })
