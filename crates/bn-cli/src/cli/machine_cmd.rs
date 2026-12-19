@@ -87,6 +87,9 @@ pub(crate) enum MachineCmd {
         /// Check prerequisites, login and scheduling without changing settings or starting services.
         #[arg(long, conflicts_with = "dry_run")]
         check: bool,
+        /// Ask before installing prerequisites or signing in. Never used by the watchdog.
+        #[arg(long, conflicts_with = "check")]
+        interactive: bool,
         /// Only connect to other hosts; persist the hosting opt-out on this machine.
         #[arg(long, conflicts_with = "host")]
         connect_only: bool,

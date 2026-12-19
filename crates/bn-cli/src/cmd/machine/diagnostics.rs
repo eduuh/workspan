@@ -206,12 +206,13 @@ pub(super) fn emit(cfg: &Config, json: bool) -> io::Result<()> {
         None => "no checks yet",
     };
     let report = report::local();
+    let publication = report::publication(cfg, &prefs.name, prefs.reports);
     if json {
-        let data = json!({"machine":prefs.name,"nickname":prefs.nick,"account":account,"hosting":hosting,"watchdog":watchdog,"report":report,"machines":rows});
+        let data = json!({"machine":prefs.name,"nickname":prefs.nick,"account":account,"hosting":hosting,"watchdog":watchdog,"report":report,"publication":publication,"machines":rows});
         println!("{}", Envelope::success("machine-tunnels", data).to_json());
     } else {
         println!(
-            "tunnels: {}\n  account    {account}\n  this host  {hosting}\n  watchdog   {watchdog}",
+            "tunnels: {}\n  account    {account}\n  this host  {hosting}\n  watchdog   {watchdog}\n  notes      {publication}",
             prefs.name
         );
         if let Some(note) = report.and_then(|r| r.summary()) {

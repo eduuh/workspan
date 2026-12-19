@@ -12,6 +12,8 @@ use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+pub(super) mod unattended;
+
 pub(super) fn exclusive() -> io::Result<LockGuard> {
     let file =
         flock::open_lock_file(&mesh::cache("machine-maintain.lock")).map_err(io::Error::other)?;
@@ -33,6 +35,7 @@ pub(super) struct Preferences {
     pub port: u16,
     auto: bool,
     enabled: bool,
+    pub reports: bool,
     pub account: Option<String>,
 }
 
@@ -89,17 +92,20 @@ impl Preferences {
             auto: flag("bn.tunnelAuto", true)?
                 && std::env::var("BN_TUNNEL_AUTO").as_deref() != Ok("0"),
             enabled: flag("bn.tunnelEnabled", false)?,
+            reports: flag("bn.tunnelReports", true)?
+                && std::env::var("BN_TUNNEL_REPORTS").as_deref() != Ok("0"),
             account: values.get("bn.tunnelaccount").cloned(),
         })
     }
 
     fn preview(&self) -> String {
         format!(
-            "{}: host={}, LAN={}, auto={}, SSH port={}, nickname={}",
+            "{}: host={}, LAN={}, auto={}, notes reports={}, SSH port={}, nickname={}",
             self.name,
             self.host,
             self.lan,
             self.auto,
+            self.reports,
             self.port,
             self.nick.as_deref().unwrap_or("-")
         )
@@ -110,10 +116,14 @@ pub(super) fn setup(
     cfg: &Config,
     dry_run: bool,
     check: bool,
+    interactive: bool,
     connect_only: bool,
     host: bool,
     nick: Option<String>,
 ) -> io::Result<String> {
+    if interactive && !dry_run {
+        prerequisites::provision::begin()?;
+    }
     let _pass = if dry_run || check {
         None
     } else {
@@ -128,6 +138,7 @@ pub(super) fn setup(
     };
     prefs.host = !connect_only && (host || flag("BN_TUNNEL_HOST", prefs.host)?);
     prefs.auto = flag("BN_TUNNEL_AUTO", prefs.auto)?;
+    prefs.reports = flag("BN_TUNNEL_REPORTS", prefs.reports)?;
     prefs.lan = flag("BN_TUNNEL_LAN", prefs.lan)?;
     if let Some(s) = nick.or_else(|| std::env::var("BN_TUNNEL_NICK").ok()) {
         if !s.is_empty() && !settings::valid_name(&s, 20) {
@@ -137,10 +148,33 @@ pub(super) fn setup(
         }
         prefs.nick = (!s.is_empty()).then_some(s);
     }
+    let checks = if interactive && !dry_run {
+        if !prefs.host {
+            // A failed install or cancelled login must not leave a requested
+            // connect-only machine hosting while the watchdog retries.
+            settings::update(&Preferences::path(), &[("bn.tunnelHost", Some("off"))])?;
+            opt_out(&prefs)?;
+        }
+        prerequisites::provision::prepare(cfg, &mut prefs)?
+    } else {
+        prerequisites::inspect(cfg, &prefs, dry_run)
+    };
     let summary = prefs.preview();
-    let checks = prerequisites::inspect(cfg, &prefs, dry_run);
     if dry_run {
-        return Ok(format!("would configure {summary}{}", checks.describe()));
+        let mode = if interactive {
+            "\n  would ask before installing missing dependencies, signing in, authorizing host keys or sharing health"
+        } else {
+            "\n  use --interactive to offer dependency installation and login"
+        };
+        let reports = if prefs.reports && super::report::has_destination(cfg) {
+            "\n  redacted health goes to the work-notes origin on change and every 15 minutes; disable with BN_TUNNEL_REPORTS=0"
+        } else {
+            ""
+        };
+        return Ok(format!(
+            "would configure {summary}{}{mode}{reports}",
+            checks.describe()
+        ));
     }
     if check {
         checks.account()?;
@@ -164,6 +198,7 @@ pub(super) fn setup(
         ("bn.tunnelHost", prefs.host),
         ("bn.tunnelLan", prefs.lan),
         ("bn.tunnelAuto", prefs.auto),
+        ("bn.tunnelReports", prefs.reports),
     ] {
         if !enabled || account.is_ok() {
             changes.push((key, on(enabled)));
@@ -465,7 +500,11 @@ fn pass(cfg: &Config, prefs: &Preferences, once: bool, setup: bool) -> io::Resul
         }
     }
     if enrolled {
-        Report::new(prefs.host, host, reason).publish()?;
+        let report = Report::new(prefs.host, host, reason);
+        report.publish()?;
+        if prefs.reports {
+            report.share(cfg, &prefs.name);
+        }
     }
     if let Some(nick) = &prefs.nick {
         tmux_ok(&["set-option", "-g", "@bn_machine", nick]);

@@ -98,6 +98,33 @@ fn wsl_preview_needs_no_windows_tools_or_local_registration() {
 }
 
 #[test]
+fn interactive_setup_refuses_pipes_before_mutation_but_can_preview() {
+    let home = Home::new();
+    let preview = home
+        .machine(&["setup", "--interactive", "--dry-run", "--connect-only"])
+        .output()
+        .unwrap();
+    assert!(preview.status.success(), "{preview:?}");
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("would ask"));
+    let denied = home
+        .machine(&["setup", "--interactive", "--connect-only"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("needs a terminal"),
+        "{denied:?}"
+    );
+    assert!(!home.0.path().join(".config/bn/tunnel.conf").exists());
+    assert!(!home
+        .0
+        .path()
+        .join(".cache/bn/machine-maintain.lock")
+        .exists());
+}
+
+#[test]
 fn preview_is_read_only_and_an_offline_setup_still_honors_opt_out() {
     let home = Home::new();
     let path = home.0.path().join(".config/bn/tunnel.conf");

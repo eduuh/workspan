@@ -160,10 +160,21 @@ pub(crate) fn run_mesh(cfg: &Config, action: MachineCmd, json: bool) {
         MachineCmd::Setup {
             dry_run,
             check,
+            interactive,
             connect_only,
             host,
             nick,
-        } => maintenance::setup(cfg, dry_run, check, connect_only, host, nick),
+        } => {
+            if interactive && json && !dry_run {
+                fail_json(
+                    json,
+                    "machine-setup",
+                    "interactive",
+                    "Interactive setup requires a terminal without --json",
+                );
+            }
+            maintenance::setup(cfg, dry_run, check, interactive, connect_only, host, nick)
+        }
         MachineCmd::Maintain { once, dry_run } => maintenance::maintain(cfg, once, dry_run),
         MachineCmd::Wsl { action } => wsl::run(
             cfg,

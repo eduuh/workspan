@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod notes;
+
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Role {
@@ -162,7 +164,12 @@ impl Report {
         None
     }
 
-    fn save(&self, path: &Path) -> io::Result<()> {
+    fn changed_or_due(&self, prior: &Self) -> bool {
+        (prior.role, prior.host, prior.reason) != (self.role, self.host, self.reason)
+            || !(0..900).contains(&self.at.saturating_sub(prior.at))
+    }
+
+    fn due(&self, path: &Path) -> io::Result<bool> {
         if path.is_symlink() {
             return Err(io::Error::other("refusing a linked machine report"));
         }
@@ -171,18 +178,24 @@ impl Report {
             let prior = Self::parse(&old).ok_or_else(|| {
                 io::Error::other("refusing to replace an unrecognized machine report")
             })?;
-            if (prior.role, prior.host, prior.reason) == (self.role, self.host, self.reason)
-                && (0..900).contains(&self.at.saturating_sub(prior.at))
-            {
-                return Ok(());
-            }
+            return Ok(self.changed_or_due(&prior));
         }
-        settings::write(path, &self.text())?;
+        Ok(true)
+    }
+
+    fn save(&self, path: &Path) -> io::Result<()> {
+        if self.due(path)? {
+            settings::write(path, &self.text())?;
+        }
         Ok(())
     }
 
     pub fn publish(&self) -> io::Result<()> {
         self.save(&mesh::cache("tunnel-report"))
+    }
+
+    pub fn share(&self, cfg: &Config, name: &str) {
+        notes::share(cfg, name, self);
     }
 
     pub fn cache_peer(&self, name: &str) -> io::Result<()> {
@@ -210,25 +223,22 @@ pub(super) fn local() -> Option<Report> {
     Report::parse(&settings::read(&mesh::cache("tunnel-report")).ok()?)
 }
 
+pub(super) fn has_destination(cfg: &Config) -> bool {
+    notes::available(cfg)
+}
+
+pub(super) fn publication(cfg: &Config, name: &str, enabled: bool) -> String {
+    if !enabled {
+        return "off (bn.tunnelReports)".into();
+    }
+    notes::status(cfg, name)
+}
+
 pub(super) fn peer(cfg: &Config, name: &str) -> Option<String> {
     let cached = settings::read(&peer_path(name).ok()?)
         .ok()
         .and_then(|s| Report::parse(&s));
-    if let Some(snapshot) =
-        cached.filter(|r| (0..=1500).contains(&now_epoch_secs().saturating_sub(r.at)))
-    {
-        return snapshot.summary();
-    }
-    let prior = crate::git::git_capture(
-        &[
-            "cat-file",
-            "-p",
-            &format!("refs/bn-status/{name}:tunnels.status"),
-        ],
-        Some(&cfg.work_root),
-        true,
-    )
-    .and_then(|s| Report::parse(&s));
+    let prior = notes::cached(cfg, name);
     cached
         .into_iter()
         .chain(prior)

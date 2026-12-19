@@ -1,9 +1,15 @@
-use super::{maintenance::Preferences, report::Reason, tunnels};
+use super::{
+    maintenance::{unattended::Unattended, Preferences},
+    report::Reason,
+    tunnels,
+};
 use crate::Config;
-use bn_core::runner::{CommandRunner, RealRunner};
+use bn_core::runner::CommandRunner;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+pub(super) mod provision;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Platform {
@@ -116,12 +122,16 @@ pub(super) fn find(name: &str) -> Option<PathBuf> {
         .find(|p| executable(p))
 }
 
-pub(super) fn login_command() -> &'static str {
+fn login_args() -> &'static [&'static str] {
     if std::env::var("BN_TUNNEL_LOGIN").as_deref() == Ok("microsoft") {
-        "devtunnel user login -d"
+        &["user", "login", "-d"]
     } else {
-        "devtunnel user login -g -d"
+        &["user", "login", "-g", "-d"]
     }
+}
+
+pub(super) fn login_command() -> String {
+    format!("devtunnel {}", login_args().join(" "))
 }
 
 #[derive(Default)]
@@ -131,6 +141,7 @@ pub(super) struct Checks {
     account: Option<String>,
     pub github: Option<String>,
     pub issue: Option<Reason>,
+    missing: Vec<&'static str>,
 }
 
 impl Checks {
@@ -166,6 +177,7 @@ impl Checks {
             required.extend(["sshd", "ssh-keygen", "curl"]);
         }
         if !available("devtunnel") {
+            self.missing.push("devtunnel");
             let help = match platform {
                 Platform::Mac => {
                     "install the Dev Tunnels CLI for macOS and expose it on PATH or in ~/bin"
@@ -176,6 +188,7 @@ impl Checks {
         }
         for command in required {
             if !available(command) {
+                self.missing.push(command);
                 let advice = match (platform, command) {
                     (Platform::Mac, "sshd") => {
                         "check /usr/sbin/sshd or install OpenSSH with Homebrew"
@@ -189,9 +202,11 @@ impl Checks {
             }
         }
         if !available("nc") {
+            self.missing.push("nc");
             self.notes.push("install nc for automatic LAN routing; authenticated tunnel fallback remains available".into());
         }
         if host && lan && matches!(platform, Platform::Linux | Platform::Wsl) && !available("ip") {
+            self.missing.push("ip");
             self.needs
                 .push("install iproute2 for LAN address discovery".into());
         }
@@ -224,7 +239,15 @@ pub(super) fn inspect(cfg: &Config, prefs: &Preferences, offline: bool) -> Check
             "login not checked; sign in on the same account on every host with `{}`",
             login_command()
         ));
+        if !has_cli && platform != Platform::Mac {
+            checks
+                .notes
+                .push("automatic CLI installation requires a trusted BN_TUNNEL_SHA256".into());
+        }
         if prefs.host {
+            if find("gh").is_none() && !tunnels::github_configured() {
+                checks.missing.push("gh");
+            }
             checks.notes.push(
                 "hosting requires a trusted GitHub account (BN_TUNNEL_GITHUB_USER or gh)".into(),
             );
@@ -255,13 +278,13 @@ pub(super) fn inspect(cfg: &Config, prefs: &Preferences, offline: bool) -> Check
         }
     }
     if prefs.host {
-        match tunnels::github_account(&RealRunner) {
+        match tunnels::github_account(&Unattended) {
             Ok(user) => checks.github = Some(user),
             Err(e) => checks.needs.push(e.to_string()),
         }
     }
     checks.notes.extend(platform.scheduler(
-        &RealRunner,
+        &Unattended,
         cfg.cron_enabled_here() && cfg.job_allowed_here("machine-maintain"),
         (prefs.host && prefs.lan).then_some(prefs.port),
     ));

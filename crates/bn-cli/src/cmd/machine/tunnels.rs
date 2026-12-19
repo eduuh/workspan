@@ -1,11 +1,11 @@
 use super::{
     join,
-    maintenance::Preferences,
+    maintenance::{unattended::Unattended, Preferences},
     prerequisites, settings,
     windows::{self, Task},
 };
 use crate::connect::ssh_dir;
-use bn_core::runner::{CommandRunner, RealRunner};
+use bn_core::runner::CommandRunner;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -329,7 +329,7 @@ impl Client<'static> {
             .unwrap_or_else(|| "devtunnel".into());
         Self {
             path,
-            runner: &RealRunner,
+            runner: &Unattended,
         }
     }
 }
@@ -361,7 +361,7 @@ impl Client<'_> {
             self.runner
                 .run_with_timeout(&self.path, &["user", "show"], Duration::from_secs(10));
         let user = output.stdout.to_ascii_lowercase();
-        if !output.success {
+        if !output.success && !user.contains("not logged in") {
             let message = if output.stderr.to_ascii_lowercase().contains("icu") {
                 "devtunnel requires ICU; install the ICU runtime for this platform".into()
             } else {
@@ -644,9 +644,9 @@ fn client_config(host: &Host, port: u16, aliases: &mut BTreeSet<String>) -> io::
     Ok(body)
 }
 
-pub(super) fn github_account(runner: &dyn CommandRunner) -> io::Result<String> {
+fn configured_github_account() -> io::Result<Option<String>> {
     let local = settings::values(&Preferences::path())?;
-    std::env::var("BN_TUNNEL_GITHUB_USER")
+    Ok(std::env::var("BN_TUNNEL_GITHUB_USER")
         .ok()
         .filter(|s| !s.is_empty())
         .or_else(|| local.get("bn.tunnelgithubuser").cloned())
@@ -656,7 +656,15 @@ pub(super) fn github_account(runner: &dyn CommandRunner) -> io::Result<String> {
                 None,
                 true,
             )
-        })
+        }))
+}
+
+pub(super) fn github_configured() -> bool {
+    !matches!(configured_github_account(), Ok(None))
+}
+
+pub(super) fn github_account(runner: &dyn CommandRunner) -> io::Result<String> {
+    configured_github_account()?
         .or_else(|| {
             runner
                 .run_with_timeout(
