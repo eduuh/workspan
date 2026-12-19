@@ -70,7 +70,7 @@
   },
   "statusLine": {
     "type": "command",
-    "command": "$HOME/.config/bn/workspan hook statusline"
+    "command": "\"$HOME/.config/bn/workspan\" hook statusline"
   },
   "hooks": {
     "SessionStart": [
@@ -79,12 +79,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.config/bn/workspan hook session-start",
+            "command": "\"$HOME/.config/bn/workspan\" hook session-start",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "$HOME/.config/bn/workspan hook draft-pr-nudge",
+            "command": "\"$HOME/.config/bn/workspan\" hook draft-pr-nudge",
             "timeout": 5
           }
         ]
@@ -96,7 +96,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.config/bn/repo/config/workflow/bin/guard-git.sh",
+            "command": "\"$HOME/.config/bn/repo/config/workflow/bin/guard-git.sh\"",
             "timeout": 5
           }
         ]
@@ -112,7 +112,7 @@
           },
           {
             "type": "command",
-            "command": "$HOME/.config/bn/workspan tmux-agent working",
+            "command": "\"$HOME/.config/bn/workspan\" tmux-agent working",
             "timeout": 5
           }
         ]
@@ -123,7 +123,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.config/bn/workspan tmux-agent waiting",
+            "command": "\"$HOME/.config/bn/workspan\" tmux-agent waiting",
             "timeout": 5
           }
         ]
@@ -134,7 +134,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.config/bn/workspan tmux-agent done",
+            "command": "\"$HOME/.config/bn/workspan\" tmux-agent done",
             "timeout": 5
           }
         ]
@@ -146,12 +146,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.config/bn/workspan hook autopush",
+            "command": "\"$HOME/.config/bn/workspan\" hook autopush",
             "timeout": 5
           },
           {
             "type": "command",
-            "command": "$HOME/.config/bn/workspan hook merge-cleanup",
+            "command": "\"$HOME/.config/bn/workspan\" hook merge-cleanup",
             "timeout": 10
           }
         ]

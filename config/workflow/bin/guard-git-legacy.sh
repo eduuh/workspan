@@ -10,11 +10,12 @@
 set -u
 
 [ "${BN_GUARD_OFF:-}" = 1 ] && exit 0
-command -v jq >/dev/null 2>&1 || exit 0
+unreadable='{"permissionDecision":"deny","permissionDecisionReason":"Workspan guard unavailable","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Workspan guard unavailable"}}'
+command -v jq >/dev/null 2>&1 || { printf '%s\n' "$unreadable"; exit 0; }
 
 payload=$(cat)
 cmd=$(printf '%s' "$payload" | jq -r '
-  (.tool_input.command // (.toolArgs | if type == "string" then (try fromjson catch {}) else . end | .command) // empty)' 2>/dev/null)
+  (.tool_input.command // (.toolArgs | if type == "string" then fromjson else . end | .command) // empty)' 2>/dev/null) || { printf '%s\n' "$unreadable"; exit 0; }
 [ -n "$cmd" ] || exit 0
 
 # True when some `tmux` invocation in the command would create a session without `-s`: a bare

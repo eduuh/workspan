@@ -276,6 +276,19 @@ class GuardGitTests(ScriptTest):
                            capture_output=True, text=True, timeout=30)
         return "deny" in r.stdout
 
+    def test_missing_binary_and_jq_deny_in_both_hook_formats(self):
+        tools = self.root / "minimal"
+        tools.mkdir()
+        for name in ["bash", "cat", "dirname"]:
+            (tools / name).symlink_to(shutil.which(name))
+        result = subprocess.run(["bash", str(BIN / "guard-git.sh")],
+                                input='{"toolName":"bash","toolArgs":{"command":"git add ."}}',
+                                env={"PATH": str(tools), "HOME": str(self.root)}, text=True,
+                                capture_output=True, check=True)
+        answer = json.loads(result.stdout)
+        self.assertEqual(answer["permissionDecision"], "deny")
+        self.assertEqual(answer["hookSpecificOutput"]["permissionDecision"], "deny")
+
     def test_tree_wide_discard_and_staging_are_denied(self):
         for c in ["git checkout .", "git checkout -- .", "git restore .", "git add -A",
                   "git add .", "git add --all && git commit -m x", "git -C /w restore ."]:

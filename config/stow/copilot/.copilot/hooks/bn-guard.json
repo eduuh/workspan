@@ -4,7 +4,7 @@
     "preToolUse": [
       {
         "type": "command",
-        "bash": "$HOME/.config/bn/repo/config/workflow/bin/guard-git.sh",
+        "bash": "\"$HOME/.config/bn/repo/config/workflow/bin/guard-git.sh\"",
         "timeoutSec": 5
       }
     ]

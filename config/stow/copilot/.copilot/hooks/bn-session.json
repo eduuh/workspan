@@ -4,7 +4,7 @@
     "sessionStart": [
       {
         "type": "command",
-        "bash": "$HOME/.config/bn/workspan hook session-start",
+        "bash": "\"$HOME/.config/bn/workspan\" hook session-start",
         "timeoutSec": 10
       }
     ]
