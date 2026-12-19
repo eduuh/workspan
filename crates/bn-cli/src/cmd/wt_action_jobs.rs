@@ -97,7 +97,10 @@ pub(crate) fn job_build_main(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
     let (bare_dir, worktree_dir) = wt::layout(cfg);
     let bare = bare_dir.join(format!("{}.git", ctx.repo));
     if !crate::cmd::main_sync::sync_repo(&bare, &worktree_dir, &ctx.repo) {
-        crate::cmd::jobs::native_job_line(&format!("build-main: could not bring {} up to date", ctx.repo), true);
+        crate::cmd::jobs::native_job_line(
+            &format!("build-main: could not bring {} up to date", ctx.repo),
+            true,
+        );
         return 1;
     }
     // Build in the main worktree the sync just fast-forwarded, never the main slot: the sync
@@ -105,7 +108,10 @@ pub(crate) fn job_build_main(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
     // commits behind main. Refuse rather than build anything but the remote tip.
     let dir = crate::main_slot::main_worktree(&worktree_dir, &ctx.repo);
     if !dir.is_dir() {
-        crate::cmd::jobs::native_job_line(&format!("build-main: no main checkout for {} to build in", ctx.repo), true);
+        crate::cmd::jobs::native_job_line(
+            &format!("build-main: no main checkout for {} to build in", ctx.repo),
+            true,
+        );
         return 1;
     }
     let dir_s = dir.to_string_lossy().to_string();
@@ -125,7 +131,10 @@ pub(crate) fn job_build_main(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
     }
     let prev = std::env::current_dir().ok();
     if std::env::set_current_dir(&dir).is_err() {
-        crate::cmd::jobs::native_job_line(&format!("build-main: cannot enter {}", dir.display()), true);
+        crate::cmd::jobs::native_job_line(
+            &format!("build-main: cannot enter {}", dir.display()),
+            true,
+        );
         return 1;
     }
     let mut code = crate::cmd::build::run_build_cmd(
@@ -137,7 +146,10 @@ pub(crate) fn job_build_main(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
         false,
     );
     if code == 0 && bn_core::resolver::job_script(cfg, Some(ctx), "install").is_some() {
-        println!("build-main: build passed — installing {} from main", ctx.repo);
+        println!(
+            "build-main: build passed — installing {} from main",
+            ctx.repo
+        );
         code = crate::cmd::build::run_build_cmd(
             cfg,
             Some("install".to_string()),
@@ -153,7 +165,11 @@ pub(crate) fn job_build_main(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
     if code != 0 {
         // The build's own error went to stderr, which the run record never sees (t90).
         crate::cmd::jobs::native_job_line(
-            &format!("build-main: {} build exited {code} in {}", ctx.repo, dir.display()),
+            &format!(
+                "build-main: {} build exited {code} in {}",
+                ctx.repo,
+                dir.display()
+            ),
             true,
         );
     }
@@ -194,6 +210,7 @@ pub(crate) fn job_pool_grow(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
                 action: PoolCmd::Warm {
                     repo,
                     here: true,
+                    hold: false,
                     new: true,
                     slot: None,
                 },
@@ -292,7 +309,10 @@ pub(crate) fn job_verify(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
     };
     match crate::cmd::verify::resolve_verify_target(cfg, ctx, None) {
         Ok(None) => {
-            println!("verify: {} has no build/test/lint gate — nothing to run", ctx.repo);
+            println!(
+                "verify: {} has no build/test/lint gate — nothing to run",
+                ctx.repo
+            );
             0
         }
         Ok(Some(gate)) => match crate::cmd::verify::run_verify_gate(&gate, &dir, true, None) {

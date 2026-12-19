@@ -73,6 +73,44 @@ fn relay_lines(
 /// The PATH every job process gets; one definition, shared with `workspan cmd` and the MCP server.
 pub(crate) use bn_core::cmds::job_path;
 
+pub(super) fn run_job_file(
+    cfg: &Config,
+    ctx: Option<&Resolved>,
+    scope: resolver::JobScope,
+    path: &std::path::Path,
+) -> (i32, String) {
+    use bn_core::cmds::build::{target, Target};
+    let mut tail = std::collections::VecDeque::with_capacity(TAIL_LINES);
+    let result = std::env::current_dir()
+        .and_then(|cwd| target(cfg, ctx, scope, path, &cwd))
+        .and_then(|job| match job {
+            Target::Script(script) => Ok(run_repo_script(cfg, ctx, &script)),
+            Target::Declarative { recipe, cwd } => {
+                let code = recipe.execute(&cwd, &[], &mut |argv| {
+                    let mut command = std::process::Command::new(&argv[0]);
+                    command
+                        .args(&argv[1..])
+                        .current_dir(&cwd)
+                        .env("PATH", job_path());
+                    let (code, output) = capture_command(command, &path.display().to_string());
+                    for line in output.lines() {
+                        if tail.len() == TAIL_LINES {
+                            tail.pop_front();
+                        }
+                        tail.push_back(line.to_owned());
+                    }
+                    Ok(code)
+                })?;
+                Ok((code, Vec::from(tail).join("\n")))
+            }
+        });
+    result.unwrap_or_else(|error| {
+        let message = format!("{}: {error}", path.display());
+        eprintln!("workspan run: {message}");
+        (2, message)
+    })
+}
+
 /// A `<job>.sh` script from one of the job tiers.
 fn run_script(script: &std::path::Path) -> (i32, String) {
     if cfg!(windows) {
@@ -95,7 +133,7 @@ fn run_script(script: &std::path::Path) -> (i32, String) {
 ///
 /// A failed sync is a failed job: running a script that said "on latest main" against a stale
 /// main would report success for work that did not happen as declared.
-pub(crate) fn run_repo_script(
+fn run_repo_script(
     cfg: &Config,
     ctx: Option<&Resolved>,
     script: &std::path::Path,
@@ -110,12 +148,19 @@ pub(crate) fn run_repo_script(
             return (2, msg);
         };
         let Some(bare) = crate::wt::bare_for(cfg, &ctx.repo) else {
-            let msg = format!("{} asks for latest main, but {} has no bare repo here", script.display(), ctx.repo);
+            let msg = format!(
+                "{} asks for latest main, but {} has no bare repo here",
+                script.display(),
+                ctx.repo
+            );
             eprintln!("workspan run: {msg}");
             return (1, msg);
         };
         let (_, worktree_dir) = crate::wt::layout(cfg);
-        println!("workspan run: syncing {} to latest main first (# bn: latest-main)", ctx.repo);
+        println!(
+            "workspan run: syncing {} to latest main first (# bn: latest-main)",
+            ctx.repo
+        );
         if !crate::cmd::main_sync::sync_repo(&bare, &worktree_dir, &ctx.repo) {
             let msg = format!("could not bring {} up to date", ctx.repo);
             eprintln!("workspan run: {msg}");
@@ -174,7 +219,10 @@ mod tests {
                 .recv_timeout(std::time::Duration::from_secs(10))
                 .expect("a line while the child is still blocked");
             assert_eq!(got, b"first\n");
-            assert!(child.try_wait().expect("try_wait").is_none(), "child still running");
+            assert!(
+                child.try_wait().expect("try_wait").is_none(),
+                "child still running"
+            );
             drop(child.stdin.take()); // EOF on `read` lets it finish
         });
         child.wait().expect("wait");

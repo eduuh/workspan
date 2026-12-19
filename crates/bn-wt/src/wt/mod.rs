@@ -390,8 +390,8 @@ pub enum PoolCmd {
         repo: Option<String>,
     },
     /// Pre-build every slot so they're warm and ready: create each slot's checkout (up to the
-    /// configured size) and run the repo's `build.sh` (the same script `workspan build` uses) in it.
-    /// Scaffolds a `build.sh` template if none exists. Re-run after changing deps to re-warm.
+    /// configured size) and run the repo's `workspan build` job in it. When no build job exists,
+    /// only check out the slots. `workspan cmd setup-workspan` can generate project recipes.
     /// Leased slots (an agent is using them) and dirty slots (uncommitted work) are always skipped
     /// — warming would disrupt them — so only idle-clean and brand-new slots are built. `--new`
     /// narrows to brand-new slots only, leaving every existing slot untouched (ideal right after
@@ -404,6 +404,8 @@ pub enum PoolCmd {
         /// Run inline instead of spawning a tmux window in the repo's session.
         #[arg(long)]
         here: bool,
+        #[arg(long, hide = true, requires = "here")]
+        hold: bool,
         /// Only warm brand-new slots (no checkout yet); skip every existing slot, idle included.
         #[arg(long)]
         new: bool,

@@ -54,7 +54,6 @@ pub(crate) fn job_tick_15m(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
     run_tick(cfg, ctx, "tick-15m", TICK_15M)
 }
 
-
 /// `watch` — one pass of the wake reactor (the cron form of `workspan watch --once`). Toasts anything
 /// newly needing you (agents waiting/blocked/stuck, agent completions, urgent attention) since the
 /// last run; quiet when nothing changed. Native so it toasts identically on every platform.
@@ -171,7 +170,6 @@ pub(crate) fn job_refresh_all(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
     0
 }
 
-
 /// Run a native job with the same bookkeeping as the script path: the per-machine `only_on` gate,
 /// the `workspan cron running` marker, and a `cron_run` event with duration + exit code. Native jobs are
 /// global scope (they live in the binary, not a note dir), so the event is tagged `global`. The
@@ -183,18 +181,12 @@ pub(crate) fn run_native_job(
     job: &str,
     f: impl FnOnce(&Config, Option<&Resolved>) -> i32,
 ) -> i32 {
-    crate::cmd::cron::run_recorded_job(
-        cfg,
-        ctx,
-        job,
-        resolver::JobScope::Global,
-        || {
-            reset_native_job_output();
-            let code = f(cfg, ctx);
-            let tail = tail_lines(&take_native_job_output(), 15);
-            (code, tail)
-        },
-    )
+    crate::cmd::cron::run_recorded_job(cfg, ctx, job, resolver::JobScope::Global, || {
+        reset_native_job_output();
+        let code = f(cfg, ctx);
+        let tail = tail_lines(&take_native_job_output(), 15);
+        (code, tail)
+    })
 }
 
 /// `staff-archive` cron — the #275 store-retention sweep: compact fully-elapsed quarters of feed
@@ -256,7 +248,8 @@ pub(crate) fn job_next_sweep(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
 pub(crate) fn job_attention_sync(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
     // Retire items whose PR has merged or closed before refreshing, so a dead PR's "ping
     // reviewers" nag doesn't survive in the cache the panel reads (#966).
-    let retired = bn_core::attention::retire_dead_pr_items(&bn_core::daily::dead_prs(cfg), &today());
+    let retired =
+        bn_core::attention::retire_dead_pr_items(&bn_core::daily::dead_prs(cfg), &today());
     for item in &retired {
         println!("attention-sync: retired {} — {}", item.id, item.title);
     }
@@ -424,7 +417,6 @@ pub(crate) fn job_notify(_cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
     }
     0
 }
-
 
 /// `jobs/standup-push.sh` — copy today's standup line to the clipboard and toast it (autopilot).
 pub(crate) fn job_standup_push(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
@@ -719,7 +711,7 @@ pub(crate) fn tmux_send_keys(target: &str, msg: &str) -> bool {
 /// your own open PRs, each stamped with state + reviewDecision. Replaces the gh+jq pipeline.
 pub(crate) fn fetch_review_queue() -> i32 {
     if !gh_ready() {
-        eprintln!("reviews: gh not found or not authenticated");
+        native_job_line("reviews: gh not found or not authenticated", true);
         return 0; // non-fatal, like the shim
     }
     let mut prs = Vec::new();
@@ -730,7 +722,10 @@ pub(crate) fn fetch_review_queue() -> i32 {
         prs.extend(gh_search_bucket(query, tag));
     }
     if prs.is_empty() {
-        println!("reviews: nothing to review and no open PRs of mine — leaving cache as-is");
+        native_job_line(
+            "reviews: nothing to review and no open PRs of mine — leaving cache as-is",
+            false,
+        );
         return 0;
     }
     let cache = bn_core::reviews::ReviewCache {
@@ -741,7 +736,7 @@ pub(crate) fn fetch_review_queue() -> i32 {
     let json = match serde_json::to_string_pretty(&cache) {
         Ok(j) => j,
         Err(e) => {
-            eprintln!("reviews: {e}");
+            native_job_line(&format!("reviews: {e}"), true);
             return 1;
         }
     };
@@ -750,15 +745,18 @@ pub(crate) fn fetch_review_queue() -> i32 {
     }
     match std::fs::write(&path, json) {
         Ok(()) => {
-            println!(
-                "reviews: wrote {} PR(s) to {}",
-                cache.prs.len(),
-                path.display()
+            native_job_line(
+                &format!(
+                    "reviews: wrote {} PR(s) to {}",
+                    cache.prs.len(),
+                    path.display()
+                ),
+                false,
             );
             0
         }
         Err(e) => {
-            eprintln!("reviews: {e}");
+            native_job_line(&format!("reviews: {e}"), true);
             1
         }
     }
@@ -827,7 +825,6 @@ pub(crate) fn job_pr_observe(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
     println!("pr-observe: appended {n} PR event(s)");
     0
 }
-
 
 /// `gh` present and authenticated.
 pub(crate) fn gh_ready() -> bool {
@@ -929,6 +926,9 @@ pub(crate) fn env_i64(name: &str, default: i64) -> i64 {
 pub(crate) fn attn_auto_max() -> usize {
     env_i64("BN_ATTN_AUTO_MAX", 1).max(1) as usize
 }
+
+pub(crate) mod lanes;
+pub(crate) mod m365;
 
 /// Sync retained state without staging historical branch artifacts.
 mod sync_state;

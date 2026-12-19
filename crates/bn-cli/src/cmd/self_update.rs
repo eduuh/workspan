@@ -87,6 +87,20 @@ fn resolve_bn_main_worktree() -> String {
 /// the tmux layer, whose helpers are symlinks into the worktree and so already track main without
 /// re-linking.
 pub(crate) fn job_self_update(_cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
+    #[cfg(unix)]
+    {
+        let home = bn_core::resolver::bn_home();
+        // Never let the checkout installer overwrite a receipt-managed installation.
+        if home.join("current").is_symlink()
+            || home.join("releases").is_dir() && home.join("bin/workspan").is_symlink()
+        {
+            let result = super::release_install::update_managed(&home);
+            let failed = result.is_err();
+            let message = result.unwrap_or_else(|e| e.to_string());
+            native_job_line(&format!("self-update: {message}"), failed);
+            return i32::from(failed);
+        }
+    }
     // The same anchors every other workspan path resolves: `~/.bn/bin` for the binary and the config dir
     // for the install stamp. This used to hardcode `~/.bin` and `~/.config/bn`, the pre-`~/.bn`
     // layout, and only kept working where install.sh had left a compatibility symlink behind.
@@ -200,14 +214,7 @@ fn release_not_newer(main_wt: &str, installed: &Path) -> Option<String> {
         ));
     };
     let ancestor = |older: &str, newer: &str| {
-        crate::git::git_ok(&[
-            "-C",
-            main_wt,
-            "merge-base",
-            "--is-ancestor",
-            older,
-            newer,
-        ])
+        crate::git::git_ok(&["-C", main_wt, "merge-base", "--is-ancestor", older, newer])
     };
     match compare(&installed_sha, &release_sha, ancestor) {
         Newer::Release => None,
@@ -249,17 +256,17 @@ fn same_commit(a: &str, b: &str) -> bool {
 
 /// The git sha the installed binary reports in `workspan --version`.
 fn installed_sha(workspan: &Path) -> Option<String> {
-    let out = std::process::Command::new(workspan).arg("--version").output().ok()?;
+    let out = std::process::Command::new(workspan)
+        .arg("--version")
+        .output()
+        .ok()?;
     parse_version_sha(&String::from_utf8_lossy(&out.stdout))
 }
 
 /// `workspan 0.5.0 (git 8ba69427374f, built 2026-09-07, …)` → `8ba69427374f`.
 fn parse_version_sha(version: &str) -> Option<String> {
     let rest = version.split("(git ").nth(1)?;
-    let sha: String = rest
-        .chars()
-        .take_while(|c| c.is_ascii_hexdigit())
-        .collect();
+    let sha: String = rest.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
     (sha.len() >= 7).then_some(sha)
 }
 
@@ -325,7 +332,10 @@ mod guard_tests {
             Some("8ba69427374f")
         );
         assert_eq!(parse_version_sha("bn 0.5.0"), None);
-        assert_eq!(parse_release_sha("8ba69427374f").as_deref(), Some("8ba69427374f"));
+        assert_eq!(
+            parse_release_sha("8ba69427374f").as_deref(),
+            Some("8ba69427374f")
+        );
         // A branch name, not a commit: refuse it rather than compare against a moving tip.
         assert_eq!(parse_release_sha("main"), None);
         assert_eq!(parse_release_sha("v0.4.1"), None);
@@ -336,12 +346,18 @@ mod guard_tests {
     #[test]
     fn a_release_behind_the_installed_build_is_refused() {
         let ancestor = |older: &str, newer: &str| older == "8ba6942" && newer == "3dfedcafaeb0";
-        assert_eq!(compare("3dfedcafaeb0", "8ba6942", ancestor), Newer::Installed);
+        assert_eq!(
+            compare("3dfedcafaeb0", "8ba6942", ancestor),
+            Newer::Installed
+        );
     }
 
     #[test]
     fn the_same_commit_at_either_abbreviation_is_nothing_to_install() {
-        assert_eq!(compare("8ba69427374f", "8ba6942", |_, _| false), Newer::Same);
+        assert_eq!(
+            compare("8ba69427374f", "8ba6942", |_, _| false),
+            Newer::Same
+        );
     }
 
     /// Unrelated or ahead: install, as before. History that cannot say is not a reason to stay

@@ -2,6 +2,70 @@ use crate::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CmdMisc {
+    /// Exercise a receipt-backed legacy upgrade and rollback in a disposable copy only.
+    #[cfg(unix)]
+    RehearseRelease {
+        /// Directory containing the new release archives.
+        directory: std::path::PathBuf,
+        /// Isolated legacy user home, including its original binary and config paths.
+        #[arg(long)]
+        legacy_home: std::path::PathBuf,
+        /// Completed legacy installer run directory.
+        #[arg(long)]
+        receipt: std::path::PathBuf,
+        /// Existing scratch directory outside all three inputs.
+        #[arg(long)]
+        scratch: std::path::PathBuf,
+        #[arg(long)]
+        manifest_sha256: String,
+        #[arg(long)]
+        revision: String,
+    },
+    /// Preview an offline installation or upgrade in a dedicated Workspan home. Never imports an unmanaged home.
+    #[cfg(unix)]
+    InstallRelease {
+        directory: std::path::PathBuf,
+        /// A new directory, or a home created by this command.
+        #[arg(long)]
+        root: std::path::PathBuf,
+        /// Independently obtained digest of this platform's checksum file.
+        #[arg(long)]
+        manifest_sha256: String,
+        /// Full source commit expected from both binaries.
+        #[arg(long)]
+        revision: String,
+        /// Also install tmux-git, native bindings and the matching configuration catalog.
+        #[arg(long)]
+        full: bool,
+        /// Activate the release. Without this flag the destination is unchanged.
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Restore the previous verified release without replacing user settings.
+    #[cfg(unix)]
+    RollbackRelease {
+        #[arg(long)]
+        root: std::path::PathBuf,
+        /// Manifest digest of the active release to undo.
+        #[arg(long)]
+        manifest_sha256: String,
+        /// Activate the previous release. Defaults to preview.
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Check downloaded release archives offline. Optionally stage the core binaries for bridge testing.
+    VerifyRelease {
+        directory: std::path::PathBuf,
+        /// Expected SHA-256 of the platform's checksum manifest, obtained independently.
+        #[arg(long)]
+        manifest_sha256: String,
+        /// Publish only into a new directory; never overwrite an existing installation.
+        #[arg(long, requires = "revision")]
+        stage: Option<std::path::PathBuf>,
+        /// Independently expected full source commit of the staged binary.
+        #[arg(long, requires = "stage")]
+        revision: Option<String>,
+    },
     /// Print a shell completion script: workspan completion <bash|zsh|fish|elvish|powershell>.
     /// Source it from your shell rc, e.g. `source <(workspan completion zsh)`.
     Completion {
@@ -20,21 +84,21 @@ pub(crate) enum CmdMisc {
         shell: Shell,
     },
 
-    /// Run a worktree's build script — `<branch-artifacts>/jobs/<name>.sh` resolved branch → repo → global,
-    /// with `build` as the default and `--repo`/`--branch` for callers whose cwd can't answer it.
+    /// Run a .json build recipe or a user .sh script, resolved branch → project → repo → global.
+    /// A user script wins within its tier. Use --repo and --branch outside a checkout.
     Build {
         /// Emit a machine-readable JSON envelope instead of human text.
         #[arg(long)]
         json: bool,
-        /// Script name (default `build` → `build.sh`).
+        /// Job name (default `build`).
         name: Option<String>,
-        /// Resolve the script for this repo instead of the current dir (with `--branch`).
+        /// Resolve the job for this repo instead of the current dir (with `--branch`).
         #[arg(long)]
         repo: Option<String>,
         /// Target branch (with `--repo`).
         #[arg(long)]
         branch: Option<String>,
-        /// Extra arguments forwarded to the resolved script unchanged.
+        /// Extra arguments for the selected job.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         argv: Vec<String>,
     },

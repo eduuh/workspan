@@ -12,11 +12,11 @@ on:
   workflow_dispatch:
     inputs:
       artifact_age_days:
-        description: "Delete workflow-run artifacts older than this many days"
+        description: "Delete workflow-run artifacts older than this many days (positive integer)"
         default: "7"
         required: false
       cache_age_days:
-        description: "Delete caches older than this many days"
+        description: "Delete caches older than this many days (positive integer)"
         default: "7"
         required: false
 
@@ -31,13 +31,26 @@ permissions:
 jobs:
   cleanup:
     name: prune old artifacts + caches
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ${{ fromJSON(vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
     steps:
-      - uses: actions/checkout@v4
+      # Fetch just the two public files at this run's SHA without contents access.
+      - name: Fetch maintenance source and toolchain pin
+        working-directory: ${{ runner.temp }}
+        run: curl --proto '=https' --tlsv1.2 -fsSL --fail-early -o ci_maintenance.rs "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci_maintenance.rs" -o rust-toolchain.toml "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/rust-toolchain.toml"
+      - name: Download rustup for Linux x64
+        run: curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$RUNNER_TEMP/rustup-init"
+      - run: chmod 700 "$RUNNER_TEMP/rustup-init"
+      - name: Install job-local Rust proxies
+        run: env CARGO_HOME="$RUNNER_TEMP/ci-cargo" RUSTUP_HOME="$HOME/ci-rust/$RUNNER_NAME/rustup" "$RUNNER_TEMP/rustup-init" -y --default-toolchain none --no-modify-path
+      - name: Compile Actions maintenance
+        working-directory: ${{ runner.temp }}
+        run: env CARGO_HOME="$RUNNER_TEMP/ci-cargo" RUSTUP_HOME="$HOME/ci-rust/$RUNNER_NAME/rustup" "$RUNNER_TEMP/ci-cargo/bin/rustc" --edition 2021 -D warnings ci_maintenance.rs -o maintenance
       - name: Delete old artifacts and caches
+        working-directory: ${{ runner.temp }}
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          ARTIFACT_AGE_DAYS: ${{ github.event.inputs.artifact_age_days || '7' }}
-          CACHE_AGE_DAYS: ${{ github.event.inputs.cache_age_days || '7' }}
-        run: scripts/cleanup-actions-storage.sh
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ARTIFACT_AGE_DAYS: ${{ github.event.inputs.artifact_age_days }}
+          CACHE_AGE_DAYS: ${{ github.event.inputs.cache_age_days }}
+        run: ./maintenance cleanup

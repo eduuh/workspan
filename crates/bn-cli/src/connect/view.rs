@@ -3,13 +3,14 @@ use super::{
     existing_session, run_ssh_with_live_stderr, ssh_command, INTERACTIVE_SSH_OPTIONS, REMOTE_PATH,
     REMOTE_TMUX_SESSION,
 };
-use bn_core::tmux::{tmux_command, tmux_run, tmux_try, TmuxError};
+use crate::cmd::machine::handoff;
+use bn_core::tmux::{tmux_command, tmux_run, tmux_try};
 use std::process::Command;
 use std::time::Duration;
 
 pub(super) fn run(alias: &str, session: Option<&str>, read_only: bool, supervise: bool) {
     if !crate::cmd::agent::safe_ssh_host(alias)
-        || session.is_some_and(|s| !crate::cmd::agent::safe_ssh_host(s) || s.starts_with('@'))
+        || session.is_some_and(|s| !handoff::valid_session(s))
     {
         crate::fail("workspan connect: invalid host or tmux session name");
     }
@@ -19,13 +20,27 @@ pub(super) fn run(alias: &str, session: Option<&str>, read_only: bool, supervise
         read_only,
     };
     let result = if supervise {
-        view.supervise()
+        view.supervise(false)
     } else {
         view.focus()
     };
     if let Err(error) = result {
         crate::fail(&format!("workspan connect: {alias}: {error}"));
     }
+}
+
+pub(crate) fn attach_agent(alias: &str, target: &str) -> ! {
+    // The caller already received the peer's launch acknowledgement. Unlike
+    // an initial login, even the first attach may be retried if the link drops.
+    let view = View {
+        alias,
+        session: Some(target),
+        read_only: false,
+    };
+    if let Err(e) = view.supervise(true) {
+        crate::fail(&format!("workspan agent: {alias}: {e}"));
+    }
+    std::process::exit(0);
 }
 
 struct View<'a> {
@@ -42,31 +57,6 @@ impl View<'_> {
             self.alias,
             self.session.unwrap_or(REMOTE_TMUX_SESSION)
         )
-    }
-
-    fn find(&self) -> Result<Option<String>, String> {
-        let listing = match tmux_try(&[
-            "list-panes",
-            "-a",
-            "-F",
-            "#{pane_id}\t#{pane_dead}\t#{pane_pid}\t#{@workspan_ssh}",
-        ]) {
-            Ok(listing) => listing,
-            Err(TmuxError::NoServer) => return Ok(None),
-            Err(error) => return Err(error.to_string()),
-        };
-        let key = self.key();
-        Ok(listing.lines().find_map(|line| {
-            let mut fields = line.split('\t');
-            let (pane, dead, pid, owner) = (
-                fields.next()?,
-                fields.next()?,
-                fields.next()?,
-                fields.next()?,
-            );
-            // A respawned pane can retain its options but no longer hosts our supervisor.
-            (dead == "0" && owner == format!("{pid}:{key}")).then(|| pane.to_owned())
-        }))
     }
 
     fn create(&self, label: &str) -> Result<String, String> {
@@ -115,7 +105,7 @@ impl View<'_> {
         let mut candidate = label.clone();
         let mut suffix = 1;
         let pane = loop {
-            if let Some(pane) = self.find()? {
+            if let Some(pane) = handoff::find_live(&self.key()).map_err(|e| e.to_string())? {
                 break pane;
             }
             match self.create(&candidate) {
@@ -128,6 +118,13 @@ impl View<'_> {
                 Err(e) => return Err(e),
             }
         };
+        if let Err(e) = handoff::remember(
+            self.alias,
+            self.session.unwrap_or(REMOTE_TMUX_SESSION),
+            self.read_only,
+        ) {
+            eprintln!("workspan: could not save managed view for resume: {e}");
+        }
         let verb = if std::env::var_os("TMUX").is_some() {
             "switch-client"
         } else {
@@ -139,27 +136,38 @@ impl View<'_> {
         Ok(())
     }
 
-    fn ssh(&self, retry: bool) -> Command {
+    fn ssh(&self, retry: bool, force_tty: bool) -> Command {
         let mut cmd = ssh_command(INTERACTIVE_SSH_OPTIONS);
         cmd.args(["-o", "ControlPath=none", "-o", "ClearAllForwardings=yes"]);
         if retry {
             cmd.args(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]);
         }
-        cmd.args(["-t", self.alias]);
+        cmd.args([if force_tty { "-tt" } else { "-t" }, self.alias]);
         cmd
     }
 
-    fn supervise(&self) -> Result<(), String> {
-        let pane = std::env::var("TMUX_PANE").map_err(|_| "managed views require tmux")?;
+    fn supervise(&self, launched: bool) -> Result<(), String> {
+        let pane = std::env::var("TMUX_PANE").ok();
+        if pane.is_none() && !launched {
+            return Err("managed views require tmux".into());
+        }
         let mut retry = false;
         let mut delay = 1;
         loop {
-            let mut cmd = self.ssh(retry);
+            let mut cmd = self.ssh(retry, launched);
             let create = !retry && !self.read_only && self.session.is_none();
             if create {
                 cmd.arg(format!(
                     "{REMOTE_PATH} exec tmux new-session -A -s {REMOTE_TMUX_SESSION}"
                 ));
+            } else if let Some(window) = self.session.filter(|s| s.contains(':')) {
+                let target = bn_core::tmux::exact_target(window);
+                let mut args = vec!["tmux", "attach-session"];
+                if self.read_only {
+                    args.push("-r");
+                }
+                args.extend(["-t", &target]);
+                cmd.arg(bn_core::worker::transport::build_remote_command(&args));
             } else {
                 cmd.arg(existing_session(
                     self.session.unwrap_or(REMOTE_TMUX_SESSION),
@@ -172,7 +180,7 @@ impl View<'_> {
             }
             if create && run.status.code() == Some(127) {
                 // A plain login shell has no persistent target to reattach.
-                let status = self.ssh(false).status().map_err(|e| e.to_string())?;
+                let status = self.ssh(false, false).status().map_err(|e| e.to_string())?;
                 return if status.success() {
                     Ok(())
                 } else {
@@ -184,19 +192,23 @@ impl View<'_> {
             }
             // Nested tmux enters the alternate screen on attach. A transport
             // failure leaves it set; a failed initial handshake never enters it.
-            let screen = tmux_try(&[
-                "display-message",
-                "-p",
-                "-t",
-                &pane,
-                "#{pane_id}:#{alternate_on}",
-            ])
-            .map_err(|e| e.to_string())?;
-            if screen.trim() == format!("{pane}:1") {
+            let attached = pane.as_deref().is_some_and(|id| {
+                tmux_try(&[
+                    "display-message",
+                    "-p",
+                    "-t",
+                    id,
+                    "#{pane_id}:#{alternate_on}",
+                ])
+                .is_ok_and(|s| s.trim() == format!("{id}:1"))
+            });
+            if attached {
                 retry = true;
                 delay = 1;
                 eprint!("\x1b[?1049l\x1b[0m\x1b[?25h");
-            } else if !retry || screen.trim() != format!("{pane}:0") {
+            } else if launched {
+                retry = true;
+            } else if !retry {
                 return Err("SSH failed before attachment".into());
             }
             eprintln!(

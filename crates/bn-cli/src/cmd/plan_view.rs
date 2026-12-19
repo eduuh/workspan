@@ -8,22 +8,27 @@
 //! `http://localhost:<n>`, forwarding again after a drop until Ctrl-C.
 
 use bn_core::resolver::{Config, Resolved};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+#[cfg(test)]
+use std::time::Duration;
 
-/// Exit code of the remote script when the branch has no plan HTML there.
 const NOPLAN: i32 = 5;
+const HEADER: &[u8] = b"WORKSPAN-PLAN/1\n";
 
 /// Newest `*.html` at most three levels under `dir`.
 fn newest_html(dir: &Path) -> Option<PathBuf> {
     fn walk(dir: &Path, depth: u8, best: &mut Option<(std::time::SystemTime, PathBuf)>) {
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
         for e in entries.flatten() {
             let p = e.path();
-            if p.is_dir() && depth < 3 {
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_dir() && depth < 3 {
                 walk(&p, depth + 1, best);
-            } else if p.extension().is_some_and(|x| x == "html") {
+            } else if kind.is_file() && p.extension().is_some_and(|x| x == "html") {
                 if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
                     if best.as_ref().is_none_or(|(t, _)| m > *t) {
                         *best = Some((m, p));
@@ -37,37 +42,43 @@ fn newest_html(dir: &Path) -> Option<PathBuf> {
     best.map(|(_, p)| p)
 }
 
-/// The remote script: print `FILE=<path>` and then the newest plan HTML of the branch there.
-pub(crate) fn remote_script(root: &str, repo: &str, branch: &str) -> String {
-    let q = crate::wt::shq;
-    format!(
-        r#"export PATH="$HOME/.local/bin:$HOME/.bn/bin:$PATH"
-root={root}; repo={repo}; branch={branch}
-{checkout}
-d=$(cd "$wt" && workspan --path 2>/dev/null)
-f=$(find "$d" -maxdepth 3 -type f -name '*.html' -exec ls -t {{}} + 2>/dev/null | head -n 1)
-[ -n "$f" ] || {{ echo NOPLAN; exit {NOPLAN}; }}
-printf 'FILE=%s\n' "$f"
-cat "$f""#,
-        root = q(root),
-        repo = q(repo),
-        branch = q(branch),
-        checkout = crate::cmd::agent::remote::checkout_snippet(),
-    )
+fn remote_html(cfg: &Config, ctx: &Resolved) -> Option<PathBuf> {
+    // Notes outlive checkouts. Never create a worktree just to read an artifact.
+    let safe = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && !s.contains('\\')
+            && !s.chars().any(char::is_control)
+    };
+    if !safe(&ctx.repo) || ctx.repo.contains('/') || !ctx.branch.split('/').all(safe) {
+        return None;
+    }
+    let mut dir = cfg.notes_dir_for(&ctx.repo).join(cfg.machine());
+    for part in std::iter::once(ctx.repo.as_str()).chain(ctx.branch.split('/')) {
+        dir.push(part);
+        if !dir.symlink_metadata().ok()?.is_dir() {
+            return None;
+        }
+    }
+    newest_html(&dir)
 }
 
-/// Split the remote output into the file name and its contents.
-pub(crate) fn split_remote(out: &[u8]) -> Option<(String, Vec<u8>)> {
-    let nl = out.iter().position(|&b| b == b'\n')?;
-    let first = std::str::from_utf8(&out[..nl]).ok()?;
-    let name = first.strip_prefix("FILE=")?;
-    let base = Path::new(name).file_name()?.to_string_lossy().into_owned();
-    Some((base, out[nl + 1..].to_vec()))
+pub(crate) fn serve(cfg: &Config, ctx: &Resolved) {
+    let Some(path) = remote_html(cfg, ctx) else {
+        std::process::exit(NOPLAN);
+    };
+    let mut input = std::fs::File::open(path).unwrap_or_else(|e| fail(&e.to_string()));
+    let mut out = io::stdout().lock();
+    out.write_all(HEADER)
+        .and_then(|_| io::copy(&mut input, &mut out))
+        .unwrap_or_else(|e| fail(&e.to_string()));
 }
 
 /// Open a file or URL in this machine's browser: the Windows one from WSL, else `open` / `xdg-open`.
 pub(super) fn open_here(target: &str) -> bool {
-    let wsl = std::fs::read_to_string("/proc/version").is_ok_and(|v| v.to_lowercase().contains("microsoft"));
+    let wsl = std::fs::read_to_string("/proc/version")
+        .is_ok_and(|v| v.to_lowercase().contains("microsoft"));
     let run = |bin: &str, arg: &str| {
         Command::new(bin)
             .arg(arg)
@@ -101,9 +112,16 @@ pub(super) fn open_here(target: &str) -> bool {
     run("xdg-open", target)
 }
 
-fn ssh_capture(host: &str, script: &str) -> std::io::Result<std::process::Output> {
+fn ssh_capture(host: &str, ctx: &Resolved) -> std::io::Result<std::process::Output> {
     crate::cmd::agent::shared_ssh(host, 15)
-        .arg(format!("sh -c {}", crate::wt::shq(script)))
+        .arg(bn_core::worker::transport::build_remote_command(&[
+            "workspan",
+            "plan",
+            "html-v1",
+            "--",
+            &ctx.repo,
+            &ctx.branch,
+        ]))
         .stdin(Stdio::null())
         .output()
 }
@@ -113,36 +131,6 @@ fn fail(msg: &str) -> ! {
     std::process::exit(1);
 }
 
-/// Forward `port` from `host` until Ctrl-C, opening the page once it answers.
-fn forward_port(host: &str, port: u16) -> ! {
-    let url = format!("http://localhost:{port}");
-    let mut opened = false;
-    loop {
-        let child = Command::new("ssh")
-            .args(["-N", "-o", "ControlPath=none", "-o", "ExitOnForwardFailure=yes"])
-            .args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"])
-            .args(["-L", &format!("{port}:127.0.0.1:{port}"), host])
-            .stdin(Stdio::null())
-            .spawn();
-        let Ok(mut child) = child else { fail("could not start ssh") };
-        if !opened {
-            let deadline = Instant::now() + Duration::from_secs(15);
-            while Instant::now() < deadline
-                && std::net::TcpStream::connect(("127.0.0.1", port)).is_err()
-            {
-                std::thread::sleep(Duration::from_millis(250));
-            }
-            opened = open_here(&url);
-            eprintln!("workspan plan view: {url} forwarded from {host}; Ctrl-C stops it");
-        }
-        let status = child.wait();
-        eprintln!(
-            "workspan plan view: the forward to {host}:{port} ended ({status:?}); forwarding again in 3s (Ctrl-C to stop)"
-        );
-        std::thread::sleep(Duration::from_secs(3));
-    }
-}
-
 pub(crate) fn run(cfg: &Config, ctx: &Resolved, host: Option<&str>, port: Option<u16>) -> ! {
     if let Some(h) = host {
         if !crate::cmd::agent::safe_ssh_host(h) {
@@ -150,7 +138,13 @@ pub(crate) fn run(cfg: &Config, ctx: &Resolved, host: Option<&str>, port: Option
         }
     }
     match (host, port) {
-        (Some(h), Some(p)) => forward_port(h, p),
+        #[cfg(unix)]
+        (Some(h), Some(p)) => match super::ports::plan_view(cfg, h, p) {
+            Ok(()) => std::process::exit(0),
+            Err(message) => fail(&message),
+        },
+        #[cfg(not(unix))]
+        (Some(_), Some(_)) => fail("managed ports require Unix sockets and tmux; use WSL"),
         (None, Some(p)) => {
             open_here(&format!("http://localhost:{p}"));
             std::process::exit(0);
@@ -160,34 +154,46 @@ pub(crate) fn run(cfg: &Config, ctx: &Resolved, host: Option<&str>, port: Option
                 fail("no plan HTML in this branch's note folder yet");
             };
             println!("{}", file.display());
-            std::process::exit(if open_here(&file.to_string_lossy()) { 0 } else { 1 });
+            std::process::exit(if open_here(&file.to_string_lossy()) {
+                0
+            } else {
+                1
+            });
         }
         (Some(h), None) => {
-            let root = cfg
-                .hosts
-                .get(h)
-                .and_then(|e| e.repo_root.clone())
-                .unwrap_or_else(|| cfg.worktree_dir.to_string_lossy().into_owned());
-            let out = ssh_capture(h, &remote_script(&root, &ctx.repo, &ctx.branch))
-                .unwrap_or_else(|e| fail(&format!("ssh: {e}")));
-            let Some((name, body)) = split_remote(&out.stdout) else {
+            let out = ssh_capture(h, ctx).unwrap_or_else(|e| fail(&format!("ssh: {e}")));
+            if !out.status.success() {
                 match out.status.code() {
                     Some(NOPLAN) => fail(&format!("{} has no plan HTML on {h} yet", ctx.branch)),
-                    Some(3) => fail(&format!("{} has no checkout on {h}", ctx.branch)),
                     Some(255) => fail(&format!("could not reach {h} over ssh")),
+                    Some(2 | 127) => {
+                        fail(&format!("{h} needs a compatible Workspan for plan HTML"))
+                    }
                     c => fail(&format!("the remote step failed (exit {c:?})")),
                 }
-            };
-            let dir = std::env::var("XDG_RUNTIME_DIR")
-                .ok()
-                .filter(|d| Path::new(d).is_dir())
-                .unwrap_or_else(|| std::env::temp_dir().to_string_lossy().into_owned());
-            let local = Path::new(&dir).join(format!("bn-plan-{h}-{name}"));
-            if let Err(e) = std::fs::write(&local, body) {
-                fail(&format!("writing {}: {e}", local.display()));
             }
+            let body = out
+                .stdout
+                .strip_prefix(HEADER)
+                .unwrap_or_else(|| fail("invalid plan HTML reply"));
+            let dir = std::env::var_os("XDG_RUNTIME_DIR")
+                .map(PathBuf::from)
+                .filter(|d| d.is_dir())
+                .unwrap_or_else(std::env::temp_dir);
+            let mut file = tempfile::Builder::new()
+                .prefix("workspan-plan-")
+                .suffix(".html")
+                .tempfile_in(dir)
+                .unwrap_or_else(|e| fail(&e.to_string()));
+            file.write_all(body)
+                .unwrap_or_else(|e| fail(&e.to_string()));
+            let (_, local) = file.keep().unwrap_or_else(|e| fail(&e.to_string()));
             println!("{}", local.display());
-            std::process::exit(if open_here(&local.to_string_lossy()) { 0 } else { 1 });
+            std::process::exit(if open_here(&local.to_string_lossy()) {
+                0
+            } else {
+                1
+            });
         }
     }
 }
@@ -195,14 +201,6 @@ pub(crate) fn run(cfg: &Config, ctx: &Resolved, host: Option<&str>, port: Option
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_remote_output_splits_into_name_and_body() {
-        let (name, body) = split_remote(b"FILE=/n/plans/a.html\n<html>x</html>\n").unwrap();
-        assert_eq!(name, "a.html");
-        assert_eq!(body, b"<html>x</html>\n");
-        assert!(split_remote(b"NOPLAN\n").is_none());
-    }
 
     #[test]
     fn the_newest_html_wins_and_other_files_are_ignored() {
@@ -215,13 +213,5 @@ mod tests {
         std::fs::write(sub.join("notes.md"), "c").unwrap();
         assert_eq!(newest_html(&dir), Some(sub.join("new.html")));
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn the_remote_script_looks_in_the_note_folder() {
-        let s = remote_script("/w", "bn", "feat");
-        assert!(s.contains("workspan --path"));
-        assert!(s.contains("-name '*.html'"));
-        assert!(s.contains("printf 'FILE=%s\\n'"));
     }
 }

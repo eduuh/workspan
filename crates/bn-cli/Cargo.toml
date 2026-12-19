@@ -1,5 +1,6 @@
 [package]
 name = "bn-cli"
+build = "../build-info.rs"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

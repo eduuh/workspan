@@ -8,9 +8,12 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 use std::time::Duration;
 
 mod owner;
+mod picker;
 mod relay;
 mod ssh;
 mod store;
+
+pub(crate) use picker::{actions, pick, preview};
 
 const TAG: &str = "machine-ports";
 const CLI: &str = "cli";
@@ -114,13 +117,14 @@ struct Row {
 enum Request {
     List,
     Add(Spec, String),
+    Restore(Spec),
     Remove(String, String),
     Check(String),
 }
 
 fn validate_host(cfg: &Config, host: &str) -> Result<()> {
     if !crate::cmd::agent::safe_ssh_host(host)
-        || !bn_core::hosts::load(&crate::connect::ssh_dir(), &cfg.hosts)
+        || !bn_core::hosts::load_interactive(&crate::connect::ssh_dir(), &cfg.hosts)
             .iter()
             .any(|h| h.alias == host)
     {
@@ -255,7 +259,7 @@ fn app_ports() -> BTreeSet<(String, u16)> {
     declared
 }
 
-fn list() -> Result<Vec<Row>> {
+fn list(host_filter: Option<&str>) -> Result<Vec<Row>> {
     let mut rows = BTreeMap::new();
     for (host, port) in app_ports() {
         let spec = Spec {
@@ -268,18 +272,27 @@ fn list() -> Result<Vec<Row>> {
         };
         rows.insert(spec.id(), spec.row("declared"));
     }
-    for spec in store::pins()?.into_values() {
+    let pins = store::pins()?;
+    for spec in pins.values() {
         rows.insert(spec.id(), spec.row("stopped"));
     }
-    for row in store::live()? {
+    let live = match host_filter {
+        Some(host) => store::cached(host)?,
+        None => store::live()?,
+    };
+    for row in live {
         rows.insert(row.id.clone(), row);
     }
+    rows.retain(|id, row| {
+        row.pinned = pins.contains_key(id);
+        host_filter.is_none_or(|host| host == row.spec.host)
+    });
     Ok(rows.into_values().collect())
 }
 
 fn execute(cfg: &Config, action: PortsCmd, interactive: bool) -> Result<Vec<Row>> {
     let row = match action {
-        PortsCmd::List => return list(),
+        PortsCmd::List => return list(None),
         PortsCmd::Forward {
             host,
             port,
@@ -335,10 +348,22 @@ fn execute(cfg: &Config, action: PortsCmd, interactive: bool) -> Result<Vec<Row>
             let saved = store::set_pin(&id, None)?.ok_or_else(|| error("not_pinned", &id))?;
             by_id(&id, Request::Check(id.clone())).unwrap_or_else(|_| saved.row("stopped"))
         }
-        PortsCmd::Restore => {
+        PortsCmd::Restore { startup } => {
             let mut rows = Vec::new();
-            for spec in store::pins()?.into_values() {
-                rows.push(forward(cfg, spec.clone(), false).unwrap_or_else(|e| {
+            let pins = store::pins()?;
+            if startup
+                && !bn_core::tmux::tmux_ok(&["set-option", "-go", "@workspan_ports_restored", "1"])
+            {
+                return Ok(rows);
+            }
+            for spec in pins.into_values() {
+                let result = if startup {
+                    validate_host(cfg, &spec.host)
+                        .and_then(|()| store::one(&spec.host, Request::Restore(spec.clone())))
+                } else {
+                    forward(cfg, spec.clone(), false)
+                };
+                rows.push(result.unwrap_or_else(|e| {
                     let mut pending = spec.row("pending");
                     pending.reason = Some(e.code);
                     pending
@@ -357,6 +382,97 @@ fn execute(cfg: &Config, action: PortsCmd, interactive: bool) -> Result<Vec<Row>
         }
     };
     Ok(vec![row])
+}
+
+pub(super) fn plan_view(cfg: &Config, host: &str, port: u16) -> std::result::Result<(), String> {
+    use crate::event_loop::{EventLoop, LoopEvent};
+    validate_host(cfg, host).map_err(|e| e.message)?;
+    let mut events = EventLoop::new("plan view", vec![]);
+    let consumer = format!("plan:{}", std::process::id());
+    let spec = Spec {
+        host: host.into(),
+        local: port,
+        remote: port,
+        fixed: true,
+        reverse: false,
+        ipv6: false,
+    };
+    let row = store::one(host, Request::Add(spec, consumer.clone())).map_err(|e| e.message)?;
+    let outcome = (|| {
+        open(&row.id, "http", "/")?;
+        eprintln!(
+            "workspan plan view: http://{} from {host}; Ctrl-C to stop",
+            row.spec.local_addr()
+        );
+        while events.wait(Duration::from_secs(30)) != LoopEvent::Shutdown {
+            if !store::cached(host)?
+                .iter()
+                .any(|r| r.id == row.id && r.consumers.contains(&consumer))
+            {
+                return Err(error("not_active", "the port owner exited"));
+            }
+        }
+        Ok(())
+    })();
+    let release = store::one(host, Request::Remove(row.id, consumer));
+    outcome.and(release.map(|_| ())).map_err(|e| e.message)
+}
+
+pub(crate) fn app_mappings(host: &str, consumer: &str) -> io::Result<Vec<u16>> {
+    let rows = store::cached(host).map_err(|e| io::Error::other(e.message))?;
+    Ok(rows
+        .into_iter()
+        .filter(|r| r.state == "active" && r.consumers.contains(consumer))
+        .map(|r| r.spec.local)
+        .collect())
+}
+
+pub(crate) fn attach_app(host: &str, ports: &[u16], consumer: &str) -> io::Result<()> {
+    let mut added = Vec::new();
+    let owned = store::current(host).map_err(|e| io::Error::other(e.message))?;
+    for &port in ports {
+        let spec = Spec {
+            host: host.into(),
+            local: port,
+            remote: port,
+            fixed: true,
+            ipv6: false,
+            reverse: false,
+        };
+        match store::one(host, Request::Add(spec, consumer.into())) {
+            Ok(row) => {
+                if !owned
+                    .iter()
+                    .any(|r| r.id == row.id && r.consumers.contains(consumer))
+                {
+                    added.push(row.id);
+                }
+            }
+            Err(e) => {
+                for id in added {
+                    let _ = store::one(host, Request::Remove(id, consumer.into()));
+                }
+                return Err(io::Error::other(format!(
+                    "fixed port {port}: {}; the remote app remains running",
+                    e.message
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn detach_app(host: &str, consumer: &str) -> io::Result<()> {
+    let rows = store::current(host).map_err(|e| io::Error::other(e.message))?;
+    for row in rows.into_iter().filter(|r| r.consumers.contains(consumer)) {
+        match store::one(host, Request::Remove(row.id, consumer.into())) {
+            Err(e) if !matches!(e.code.as_str(), "not_active" | "not_owned") => {
+                return Err(io::Error::other(e.message))
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn run(cfg: &Config, action: Option<PortsCmd>, json: bool) {

@@ -20,10 +20,6 @@ program scripts/install-workspan.sh
 program scripts/rustc-wrapper
 
 # CI and release orchestration -> Rust developer tooling
-embedded 8 .github/workflows/cancel-on-merge.yml
-embedded 39 .github/workflows/ci.yml
-embedded 3 .github/workflows/cleanup.yml
-embedded 42 .github/workflows/release.yml
 program scripts/cleanup-actions-storage.sh
 program scripts/release-pr.py
 
@@ -34,11 +30,9 @@ program config/cmds/runs.py
 program config/cmds/runs.sh
 program config/cmds/setup-workspan.sh
 program config/cmds/window.sh
-embedded 1 crates/bn-cli/src/cmd/user_cmd.rs
-embedded 9 crates/bn-core/src/cmds.rs
+embedded 1 crates/bn-core/src/cmds.rs
 
 # Generated launchers and inline runtime logic -> Rust in the owning crate
-embedded 2 crates/bn-cli/src/cmd/agent/checkin.rs
 embedded 1 crates/bn-cli/src/cmd/agent/switch.rs
 embedded 10 crates/bn-cli/src/cmd/dispatch/launch_wrap.rs
 embedded 5 crates/bn-cli/src/cmd/routes/misc.rs
@@ -49,8 +43,6 @@ embedded 1 crates/bn-cli/src/tat/codespaces.rs
 embedded 1 crates/bn-core/src/worker/spawn.rs
 embedded 1 crates/bn-wt/src/wt/cleanup.rs
 embedded 1 crates/bn-wt/src/wt/reclaim.rs
-embedded 2 crates/bn-wt/src/wt_pool/warm.rs
-embedded 2 crates/bn-wt/src/wt_pool/warm/backfill.rs
 
 # Hooks, identity and workflow helpers -> native hook, PR and setup commands
 embedded 10 .claude/settings.json
@@ -83,7 +75,6 @@ program config/workflow/bin/stow-check.sh
 # Instructions and examples -> direct CLI calls after caller migration
 embedded 1 README.md
 embedded 3 config/prompts/mine-review-standards.md
-embedded 9 config/prompts/multi-device.md
 embedded 3 config/prompts/tmux-run.md
 embedded 1 config/reference/compliance-review.md
 embedded 5 config/reference/graphify.md
@@ -103,8 +94,6 @@ program config/jobs/tunnel-setup.sh
 program config/jobs/tunnels.sh
 program config/jobs/wsl-keepalive.sh
 program config/workflow/bin/tmux-tunnels.sh
-embedded 1 crates/bn-cli/src/cmd/agent/mesh.rs
-embedded 1 crates/bn-cli/src/cmd/machine.rs
 embedded 1 crates/bn-core/src/worker/transport.rs
 
 # Remote attach, forwards, fleet and execution -> managed SSH views and ports
@@ -112,11 +101,7 @@ program config/jobs/fleet.sh
 program config/jobs/machine-upgrade.sh
 program config/jobs/remote-app.sh
 program config/jobs/remote-job.sh
-embedded 6 crates/bn-cli/src/cmd/agent/remote.rs
-embedded 1 crates/bn-cli/src/cmd/agent/ssh_transport.rs
-embedded 2 crates/bn-cli/src/cmd/plan_view.rs
-embedded 2 crates/bn-cli/src/connect.rs
-embedded 8 crates/bn-cli/src/edit/remote.rs
+embedded 1 crates/bn-cli/src/connect.rs
 embedded 1 crates/bn-cli/src/wt/workspace_mesh.rs
 
 # Review only: executable metadata, plugin link, detector literals and inert parser inputs
@@ -156,8 +141,6 @@ program config/workflow/bin/tmux-git-diff.sh
 program config/workflow/bin/tmux-name-session.sh
 program config/workflow/bin/tmux-need.sh
 program config/workflow/bin/tmux-open-selection.py
-embedded 1 config/workflow/tmux-3.8.conf
-embedded 5 config/workflow/tmux.conf
 
 # Tests, fixtures and probes -> Cargo integration tests and bn-e2e sandbox
 program config/workflow/tests/guard_git_test.sh
@@ -173,7 +156,6 @@ embedded 1 crates/bn-e2e/tests/agent_send.rs
 embedded 1 crates/bn-e2e/tests/json_schema.rs
 embedded 2 crates/bn-e2e/tests/mesh_sh.rs
 embedded 1 crates/bn-e2e/tests/tat_picker.rs
-embedded 1 crates/bn-e2e/tests/tmux_tunnels.rs
 embedded 2 crates/bn-e2e/tests/verify_preview.rs
 embedded 1 crates/bn-wt/src/wt_pool/switch.rs
 program scripts/check-build-run.sh

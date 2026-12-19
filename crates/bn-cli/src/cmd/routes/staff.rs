@@ -29,7 +29,9 @@ pub(super) fn route(cfg: &Config, action: CmdStaff, json: bool) {
             if_stale,
         } => {
             if if_stale && ran_ok_today(&job) {
-                println!("workspan run: skipping '{job}' — already ran successfully today (--if-stale)");
+                println!(
+                    "workspan run: skipping '{job}' — already ran successfully today (--if-stale)"
+                );
                 std::process::exit(0);
             }
             let ctx = if job == "keep-warm" {
@@ -53,34 +55,57 @@ pub(super) fn route(cfg: &Config, action: CmdStaff, json: bool) {
         }),
         CmdStaff::Machine { action } => match action {
             #[cfg(unix)]
+            MachineCmd::App { action } => crate::cmd::worker::compute::app::emit(cfg, action, json),
+            #[cfg(not(unix))]
+            MachineCmd::App { .. } => fail_json(
+                json,
+                "machine-app",
+                "unsupported",
+                "Remote apps require Unix or WSL.",
+            ),
+            MachineCmd::Fleet { repo } => crate::cmd::machine::fleet::show(cfg, repo, json),
+            MachineCmd::Upgrade {
+                host,
+                directory,
+                manifest_sha256,
+                revision,
+                apply,
+            } => crate::cmd::machine::fleet::upgrade(
+                &host,
+                directory,
+                manifest_sha256,
+                revision,
+                apply,
+                json,
+            ),
+            MachineCmd::Resume(args) => crate::cmd::machine::handoff::resume(cfg, args, json),
+            MachineCmd::HandoffV1 => crate::cmd::machine::handoff::peer(cfg),
+            #[cfg(unix)]
             MachineCmd::Ports { action } => crate::cmd::ports::run(cfg, action, json),
             #[cfg(not(unix))]
-            MachineCmd::Ports { .. } => fail_json(json, "machine-ports", "unsupported", "Managed ports need Unix sockets and tmux. On Windows, use WSL."),
+            MachineCmd::Ports { .. } => fail_json(
+                json,
+                "machine-ports",
+                "unsupported",
+                "Managed ports need Unix sockets and tmux. On Windows, use WSL.",
+            ),
             MachineCmd::List => crate::cmd::machine::emit_machine_list(cfg, json),
             MachineCmd::Merge { from, dry_run } => {
                 crate::cmd::machine::emit_machine_merge(cfg, &from, dry_run, json)
             }
-            MachineCmd::Join {
-                name,
-                target,
-                back,
-                no_back,
-            } => {
-                let mut args = vec!["join".to_string(), name, target];
-                if let Some(b) = back {
-                    args.extend(["--back".to_string(), b]);
-                }
-                if no_back {
-                    args.push("--no-back".to_string());
-                }
-                std::process::exit(crate::cmd::machine::run_mesh(cfg, &args))
-            }
-            MachineCmd::Leave { name } => {
-                std::process::exit(crate::cmd::machine::run_mesh(cfg, &["leave".to_string(), name]))
-            }
-            MachineCmd::Mesh => std::process::exit(crate::cmd::machine::run_mesh(cfg, &["status".to_string()])),
+            action @ (MachineCmd::Join { .. }
+            | MachineCmd::Leave { .. }
+            | MachineCmd::Mesh
+            | MachineCmd::Setup { .. }
+            | MachineCmd::Maintain { .. }
+            | MachineCmd::MeshV1
+            | MachineCmd::MeshWorker { .. }
+            | MachineCmd::Wsl { .. }) => crate::cmd::machine::run_mesh(cfg, action, json),
             MachineCmd::Tailnet { sync } => crate::cmd::tailnet::emit_tailnet(cfg, sync, json),
-            MachineCmd::Send { args } => std::process::exit(crate::cmd::tailnet::send(&args)),
+            MachineCmd::Send(args) => match args.workspace.as_deref() {
+                Some(name) => crate::cmd::machine::handoff::send(cfg, name, &args, json),
+                None => std::process::exit(crate::cmd::tailnet::send(&args.args)),
+            },
         },
         CmdStaff::Cron {
             action,

@@ -239,6 +239,10 @@ fn ensure_utf8_ctype() {
 
 fn main() {
     reset_sigpipe();
+    if std::env::args_os().skip(1).eq(["--build-id"]) {
+        println!("{} {}", env!("CARGO_BIN_NAME"), env!("BN_BUILD_ID"));
+        return;
+    }
     bn_wt::wt::set_resume_lookup(cmd::sessions::worktree_resume);
     ensure_utf8_ctype();
     let args = match regroup::plan(std::env::args_os().collect()) {
@@ -260,6 +264,18 @@ fn main() {
         inspection::run(cli);
         return;
     }
+    // Sleep before loading settings or opening the coordination DB; the reminder
+    // may be cancelled or claimed by a regular tick before the timer expires.
+    if let Some(Command::Coord(CmdCoord::Watchdog {
+        action:
+            Some(WatchdogCmd::Fire {
+                delay_seconds: Some(seconds),
+                ..
+            }),
+    })) = &cli.command
+    {
+        std::thread::sleep(std::time::Duration::from_secs(*seconds));
+    }
     // Discovery skips side-effecting command startup: no config migration, action log,
     // catch-up jobs or timer reconciliation before its snapshot.
     if let Some(Command::Coord(CmdCoord::Discover { task })) = &cli.command {
@@ -271,12 +287,78 @@ fn main() {
         cmd::hook::run(action);
         return;
     }
-    // Port owners and relay peers must not run cron catch-up, print migration
-    // notices into the wire protocol, or log browser URLs.
+    if let Some(command @ Command::Misc(CmdMisc::VerifyRelease { .. })) = cli.command {
+        route_command(&Config::load(), command, cli.json);
+        return;
+    }
+    #[cfg(unix)]
     if let Some(
-        command @ Command::Staff(CmdStaff::Machine {
-            action: MachineCmd::Ports { .. },
-        }),
+        command @ Command::Misc(
+            CmdMisc::InstallRelease { .. }
+            | CmdMisc::RollbackRelease { .. }
+            | CmdMisc::RehearseRelease { .. },
+        ),
+    ) = cli.command
+    {
+        route_command(&Config::load(), command, cli.json);
+        return;
+    }
+    if let Some(Command::Automation(CmdAutomation::Agent {
+        action:
+            Some(AgentCmd::Live {
+                idle,
+                stuck,
+                mesh: false,
+                ..
+            }),
+    })) = &cli.command
+    {
+        if cli.json && cmd::agent::mesh::directory::snapshot_requested() {
+            agent_live::run(&Config::load(), *idle, *stuck, false, false, true);
+            return;
+        }
+    }
+    #[cfg(unix)]
+    if let Some(Command::ShellUi(CmdShellUi::TmuxRuns { args })) = &cli.command {
+        std::process::exit(cmd::user_cmd::tmux_runs(args));
+    }
+    // Background owners and peer protocols must not run cron catch-up,
+    // print migration notices into the wire protocol, or log private arguments.
+    if let Some(
+        command @ (Command::Staff(CmdStaff::Machine {
+            action:
+                MachineCmd::Ports { .. }
+                | MachineCmd::App { .. }
+                | MachineCmd::Fleet { .. }
+                | MachineCmd::Upgrade { .. }
+                | MachineCmd::HandoffV1
+                | MachineCmd::MeshV1
+                | MachineCmd::MeshWorker { .. }
+                | MachineCmd::Setup { .. }
+                | MachineCmd::Maintain { .. }
+                | MachineCmd::Wsl { .. }
+                | MachineCmd::Join { dry_run: true, .. }
+                | MachineCmd::Leave { dry_run: true, .. }
+                | MachineCmd::Resume(_)
+                | MachineCmd::Send(_),
+        })
+        | Command::Automation(CmdAutomation::Agent {
+            action:
+                Some(AgentCmd::LivenessV1 { .. } | AgentCmd::RemoteV1 | AgentCmd::RemoteRun { .. }),
+        })
+        | Command::Planning(CmdPlanning::Plan {
+            action: Some(PlanCmd::HtmlV1 { .. }),
+        })
+        | Command::ShellUi(CmdShellUi::TmuxRow { .. })
+        | Command::Misc(CmdMisc::Worker {
+            action:
+                WorkerCmd::ComputePeer
+                | WorkerCmd::ComputeRun { .. }
+                | WorkerCmd::Compute(_)
+                | WorkerCmd::Status { host: Some(_), .. }
+                | WorkerCmd::Log { .. }
+                | WorkerCmd::Cancel { .. },
+        })),
     ) = cli.command
     {
         route_command(&Config::load(), command, cli.json);
@@ -376,6 +458,27 @@ fn resolve_or_fail_json(cfg: &Config, json: bool, command: &str) -> Resolved {
 /// machine housekeeping in [`main`]: reconciling managed services and firing cron catch-up. Doing any of that on a status repaint is never right, and it is the path
 /// where an added subprocess would be least visible and most expensive.
 fn is_internal_callback(command: &Option<Command>) -> bool {
+    #[cfg(unix)]
+    if matches!(
+        command,
+        Some(Command::ShellUi(
+            CmdShellUi::TmuxSave { .. }
+                | CmdShellUi::TmuxRestore { .. }
+                | CmdShellUi::TmuxReplay { .. }
+                | CmdShellUi::TmuxLog { .. }
+                | CmdShellUi::TmuxExtract { .. }
+                | CmdShellUi::TmuxHints { .. }
+                | CmdShellUi::TmuxClipboard { .. }
+                | CmdShellUi::TmuxPopup { .. }
+                | CmdShellUi::TmuxNameSession { .. }
+                | CmdShellUi::TmuxDiff { .. }
+                | CmdShellUi::TmuxBorders
+                | CmdShellUi::TmuxClose { .. }
+                | CmdShellUi::TmuxAgentShell { .. }
+        ))
+    ) {
+        return true;
+    }
     matches!(
         command,
         Some(Command::Automation(
@@ -399,7 +502,7 @@ fn is_internal_callback(command: &Option<Command>) -> bool {
             action: Some(CronCmd::Running),
             ..
         })) | Some(Command::ShellUi(
-            CmdShellUi::TmuxGit { .. } | CmdShellUi::TmuxStatus { .. }
+            CmdShellUi::TmuxGit { .. } | CmdShellUi::TmuxStatus { .. } | CmdShellUi::TmuxTunnels
         ))
     )
 }

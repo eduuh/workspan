@@ -5,7 +5,9 @@
 //! `agent::shared_ssh`, which `cmd::agent` re-exports.
 use crate::*;
 
-use super::{mesh, recorded_host, remote, resolve_agent_channel, resolve_tmux_target, tmux_exact_target};
+use super::{
+    mesh, recorded_host, remote, resolve_agent_channel, resolve_tmux_target, tmux_exact_target,
+};
 
 fn ssh_tmux_command(args: &[&str]) -> String {
     std::iter::once(format!("{} tmux", mesh::REMOTE_PATH)) // finds a Mac's Homebrew tmux
@@ -42,12 +44,35 @@ pub(crate) fn trace_ssh(host: &str) {
 /// argument: the caller adds the remote command. Every non-interactive cross-machine call goes
 /// through here, which is what makes `BN_SSH_TRACE` a complete count.
 pub(crate) fn shared_ssh(host: &str, connect_timeout_secs: u32) -> std::process::Command {
-    trace_ssh(host);
     let mut cmd = std::process::Command::new("ssh");
-    cmd.args(["-o", "BatchMode=yes", "-o", &format!("ConnectTimeout={connect_timeout_secs}")])
-        .args(SSH_SHARED_CONNECTION)
-        .arg(host);
+    cmd.args(shared_args(host, connect_timeout_secs));
     cmd
+}
+
+fn shared_args(host: &str, connect_timeout_secs: u32) -> Vec<String> {
+    trace_ssh(host);
+    let mut args = vec![
+        "-oBatchMode=yes".into(),
+        format!("-oConnectTimeout={connect_timeout_secs}"),
+        "-oClearAllForwardings=yes".into(),
+    ];
+    args.extend(SSH_SHARED_CONNECTION.map(String::from));
+    args.push(host.to_owned());
+    args
+}
+
+pub(super) fn query(host: &str, remote: &str, timeout: std::time::Duration) -> Option<String> {
+    use bn_core::worker::transport::{RealSshRunner, SshRun, SshRunner};
+    let mut args = shared_args(host, 8);
+    args.push(remote.to_owned());
+    match RealSshRunner.run(&args, None, timeout) {
+        SshRun::Spawned {
+            status: Some(0),
+            stdout,
+            ..
+        } => Some(stdout),
+        _ => None,
+    }
 }
 
 fn ssh_tmux_output(host: &str, args: &[&str]) -> Option<std::process::Output> {
@@ -75,7 +100,10 @@ fn ssh_tmux_with_input(host: &str, args: &[&str], input: &str) -> bool {
         return false;
     };
     // Dropped after the write, so the remote `load-buffer -` sees end of input.
-    let wrote = child.stdin.take().is_some_and(|mut stdin| stdin.write_all(input.as_bytes()).is_ok());
+    let wrote = child
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(input.as_bytes()).is_ok());
     child.wait().is_ok_and(|status| status.success()) && wrote
 }
 
@@ -83,7 +111,19 @@ fn ssh_tmux_with_input(host: &str, args: &[&str], input: &str) -> bool {
 /// one ssh, and the text never passes through a shell command line. A failed load leaves no
 /// buffer, so the paste fails too and nothing is typed.
 fn paste_args<'a>(buf: &'a str, target: &'a str) -> [&'a str; 11] {
-    ["load-buffer", "-b", buf, "-", ";", "paste-buffer", "-d", "-b", buf, "-t", target]
+    [
+        "load-buffer",
+        "-b",
+        buf,
+        "-",
+        ";",
+        "paste-buffer",
+        "-d",
+        "-b",
+        buf,
+        "-t",
+        target,
+    ]
 }
 
 /// A tmux transport that reaches a remote host over SSH first, then speaks to the remote tmux
@@ -116,16 +156,16 @@ impl bn_core::agent::AgentTransport for SshTmuxTransport {
     fn write_keys(&self, keys: &[bn_core::agent::Key]) -> bool {
         // `all` stops at the first failure, as the local transport does: never a CR after a failed paste.
         keys.iter().all(|key| match key {
-                bn_core::agent::Key::Text(text) => {
-                    let buf = self.buffer_name();
-                    ssh_tmux_with_input(&self.host, &paste_args(&buf, &self.target), text)
-                }
-                bn_core::agent::Key::Submit => {
-                    ssh_tmux_ok(&self.host, &["send-keys", "-t", &self.target, "-H", "0d"])
-                }
-                key => key.tmux_key().is_some_and(|k| {
-                    ssh_tmux_ok(&self.host, &["send-keys", "-t", &self.target, &k])
-                }),
+            bn_core::agent::Key::Text(text) => {
+                let buf = self.buffer_name();
+                ssh_tmux_with_input(&self.host, &paste_args(&buf, &self.target), text)
+            }
+            bn_core::agent::Key::Submit => {
+                ssh_tmux_ok(&self.host, &["send-keys", "-t", &self.target, "-H", "0d"])
+            }
+            key => key
+                .tmux_key()
+                .is_some_and(|k| ssh_tmux_ok(&self.host, &["send-keys", "-t", &self.target, &k])),
         })
     }
 
@@ -139,25 +179,21 @@ impl bn_core::agent::AgentTransport for SshTmuxTransport {
     }
 
     fn liveness(&self) -> bn_core::agent::Liveness {
-        // The window's panes and that machine's processes in one call, judged here the same way
-        // as a local pane: a window with no harness running in it is `Exited`, not live.
+        use bn_core::agent::Liveness;
+        // Process arguments stay on the peer. Never type into an unverified pane.
         let remote = format!(
-            "tmux list-panes -t {} -F '#{{pane_pid}}' && echo --- && ps -eo pid=,ppid=,args=",
+            "{} workspan agent liveness-v1 -- {}",
+            mesh::REMOTE_PATH,
             wt::shq(&self.target)
         );
-        let Some(out) = shared_ssh(&self.host, 10)
-            .arg(format!("{} sh -c {}", mesh::REMOTE_PATH, wt::shq(&remote)))
-            .stdin(std::process::Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-        else {
-            return bn_core::agent::Liveness::Unreachable;
-        };
-        let text = String::from_utf8_lossy(&out.stdout);
-        let (panes, ps) = text.split_once("---\n").unwrap_or((&text, ""));
-        let pids: Vec<u32> = panes.lines().filter_map(|l| l.trim().parse().ok()).collect();
-        bn_core::agent::pane_liveness(&pids, (!ps.trim().is_empty()).then_some(ps))
+        match query(&self.host, &remote, std::time::Duration::from_secs(12))
+            .as_deref()
+            .map(str::trim)
+        {
+            Some("live") => Liveness::Live,
+            Some("exited") => Liveness::Exited,
+            _ => Liveness::Unreachable,
+        }
     }
 }
 /// The transport that can write to `target`.
@@ -165,7 +201,10 @@ impl bn_core::agent::AgentTransport for SshTmuxTransport {
 /// A resolved `repo:branch` goes through the channel join first so future non-tmux endpoints can
 /// hang off the same seam. Literal pane/window ids and anything the join cannot place fall back to
 /// the exact tmux target the legacy write paths used.
-pub(crate) fn resolve_agent_transport(cfg: &Config, target: &str) -> Box<dyn bn_core::agent::AgentTransport> {
+pub(crate) fn resolve_agent_transport(
+    cfg: &Config,
+    target: &str,
+) -> Box<dyn bn_core::agent::AgentTransport> {
     if target.starts_with(['=', '%', '@', '$']) {
         return Box::new(bn_core::agent::TmuxTransport::new(target));
     }
@@ -180,7 +219,9 @@ pub(crate) fn resolve_agent_transport(cfg: &Config, target: &str) -> Box<dyn bn_
             return bn_core::agent::transport_for(&endpoint);
         }
     }
-    Box::new(bn_core::agent::TmuxTransport::new(&resolve_tmux_target(cfg, target)))
+    Box::new(bn_core::agent::TmuxTransport::new(&resolve_tmux_target(
+        cfg, target,
+    )))
 }
 
 #[cfg(test)]

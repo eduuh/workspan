@@ -19,6 +19,111 @@ pub(crate) enum CmdShellUi {
     /// One-line task/execution status badge for the tmux status bar.
     /// Resolves from the given path (tmux passes #{pane_current_path}) or cwd.
     TmuxStatus { path: Option<String> },
+    /// Render the cached mesh segment without consulting peers.
+    TmuxTunnels,
+    /// Native command history for tmux. Never invoke a project command on a status repaint.
+    #[cfg(unix)]
+    TmuxRuns {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Open a copy-mode selection from stdin relative to the source pane.
+    TmuxSelection {
+        pane: String,
+        #[arg(value_parser = ["open", "editor", "search"])]
+        action: String,
+        engine: Option<String>,
+    },
+    /// Save this server's layout privately, including history when requested by tmux.
+    #[cfg(unix)]
+    TmuxSave {
+        /// Respect the configured save interval, as in the status bar.
+        #[arg(long)]
+        periodic: bool,
+        /// Do not display a save notification.
+        #[arg(long)]
+        quiet: bool,
+    },
+    /// Restore missing sessions and windows, keeping live panes and user edits.
+    #[cfg(unix)]
+    TmuxRestore {
+        /// Respect startup opt-outs and claim recovery once per server.
+        #[arg(long)]
+        startup: bool,
+        /// Delayed agent recovery when the server had no saved layout.
+        #[arg(long, hide = true, conflicts_with = "startup")]
+        fallback: bool,
+    },
+    #[cfg(unix)]
+    #[command(hide = true)]
+    TmuxReplay { token: String },
+    /// Toggle private logging or capture the screen or history of a single pane.
+    #[cfg(unix)]
+    TmuxLog {
+        #[arg(value_parser = ["toggle", "screen", "history", "times", "record"])]
+        action: String,
+        pane: String,
+        #[arg(hide = true)]
+        stamp: Option<String>,
+    },
+    /// Fuzzy-find words, paths, URLs and lines from the source pane's history.
+    #[cfg(unix)]
+    TmuxExtract {
+        pane: String,
+        /// Open the picker on this tmux client instead of the current terminal.
+        #[arg(long)]
+        client: Option<String>,
+    },
+    /// Show letter hints for visible paths, URLs and IDs in the source pane.
+    #[cfg(unix)]
+    TmuxHints {
+        pane: String,
+        #[arg(long)]
+        client: Option<String>,
+    },
+    /// Copy stdin to the system clipboard, or paste to stdout or a specific pane.
+    #[cfg(unix)]
+    TmuxClipboard {
+        #[arg(value_parser = ["copy", "paste"])]
+        action: String,
+        pane: Option<String>,
+    },
+    /// Run a picker or an optional tool inside a popup, keeping missing-tool errors visible.
+    #[cfg(unix)]
+    TmuxPopup {
+        #[arg(value_parser = ["workspan", "lazygit", "yazi", "btop", "lazydocker", "lazysql", "k9s", "nvim"])]
+        tool: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Name a newly created numbered session after its repository.
+    #[cfg(unix)]
+    TmuxNameSession { id: String },
+    /// Review tracked changes against main in a popup or opt-in floating pane.
+    #[cfg(unix)]
+    TmuxDiff {
+        #[arg(required_unless_present_any = ["codespace", "codespace_v1"])]
+        pane: Option<String>,
+        #[arg(long, requires = "pane")]
+        client: Option<String>,
+        /// Pick an SSH alias and review a Codespace checkout with a compatible peer.
+        #[arg(long, conflicts_with_all = ["pane", "codespace_v1"])]
+        codespace: bool,
+        #[arg(long, hide = true, conflicts_with = "pane")]
+        codespace_v1: Option<std::path::PathBuf>,
+    },
+    /// Refresh pane labels on existing split windows after a config reload.
+    #[cfg(unix)]
+    TmuxBorders,
+    /// Move this client to its previous or next session, then close the original by ID.
+    #[cfg(unix)]
+    TmuxClose { session: String, client: String },
+    /// Launch an agent in the current pane, then hand the terminal back to a shell.
+    #[cfg(unix)]
+    TmuxAgentShell {
+        #[arg(value_parser = ["copilot", "claude"])]
+        agent: String,
+    },
     /// Report tmux sessions that name no repository on this machine, and with `--force` kill them.
     /// workspan opens a session per repo and a window per worktree; anything else is left over from an
     /// older layout or made by hand. Dry run by default. Never automated — killing a session is
@@ -84,7 +189,7 @@ pub(crate) enum CmdShellUi {
     /// The optional second status row (toggled by prefix b): windows whose agent wants a
     /// human, a working count and today's goal progress, as one line of tmux markup.
     TmuxRow {
-        /// Ask the mesh machines and rewrite the row's cache (what the row call spawns).
+        /// Explicitly refresh the mesh directory instead of rendering the cached row.
         #[arg(long)]
         refresh_mesh: bool,
     },

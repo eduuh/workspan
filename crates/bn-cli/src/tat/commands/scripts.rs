@@ -1,7 +1,7 @@
-//! The repo's own job scripts as picker verbs — the rows below the roster.
+//! The repo's own scripts and JSON recipes as picker verbs — the rows below the roster.
 //!
 //! [`bn_core::wt_actions`] is the roster of verbs every repo has. A repo also has verbs of its
-//! own: the `*.sh` under `<notes>/jobs/<repo>/` (synced through the notes repo) and `.bn/jobs/`
+//! own: the `*.sh` and `*.json` under `<notes>/jobs/<repo>/` (synced through the notes repo) and `.bn/jobs/`
 //! (committed with the project), which `workspan build <name>` and the cron already resolve through
 //! [`bn_core::resolver::job_dirs`]. Until now the picker could not see them, so running a repo's
 //! `start.sh` meant leaving the list and remembering the command.
@@ -27,7 +27,7 @@ use std::path::PathBuf;
 /// One of the repo's own scripts, as found on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::tat) struct RepoScript {
-    /// The job name — the file name without `.sh`, and what `workspan run` resolves.
+    /// The job name without its extension, and what `workspan run` resolves.
     pub(in crate::tat) name: String,
     /// Which tier it came from. Shown on the row, since a committed `.bn/jobs` script and a
     /// notes-synced one are maintained in different places.
@@ -103,26 +103,12 @@ fn scripts_in(dirs: &[(JobScope, PathBuf)]) -> Vec<RepoScript> {
         .iter()
         .filter(|(scope, _)| matches!(scope, JobScope::Repo | JobScope::Project))
     {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter_map(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .strip_suffix(".sh")
-                    .map(str::to_string)
-            })
-            .filter(|name| offerable(name))
-            .collect();
-        names.sort();
-        for name in names {
-            if out.iter().any(|s| s.name == name) {
+        for (name, path) in bn_core::resolver::job_files(dir) {
+            if !offerable(&name) || out.iter().any(|s| s.name == name) {
                 continue;
             }
             out.push(RepoScript {
-                path: dir.join(format!("{name}.sh")),
+                path,
                 name,
                 scope: *scope,
             });
@@ -165,11 +151,16 @@ pub(in crate::tat) fn on_disk(cfg: &Config, repo: &str, name: &str) -> Option<(J
 pub(in crate::tat) fn preview(cfg: &Config, repo: &str, name: &str) {
     println!("\x1b[1;36m{name}\x1b[0m\n");
     let Some((scope, path)) = on_disk(cfg, repo, name) else {
-        println!("\x1b[1;31mUnavailable:\x1b[0m no `{name}.sh` for {repo} any more.");
+        println!("\x1b[1;31mUnavailable:\x1b[0m no `{name}` job for {repo} any more.");
         println!("The row was painted before the file went away; ctrl-r reloads the list.");
         return;
     };
-    let header = bn_core::resolver::script_header(&path);
+    let recipe = path.extension().is_some_and(|ext| ext == "json");
+    let header = if recipe {
+        bn_core::resolver::ScriptHeader::default()
+    } else {
+        bn_core::resolver::script_header(&path)
+    };
     for line in &header.comments {
         println!("{line}");
     }
@@ -177,7 +168,8 @@ pub(in crate::tat) fn preview(cfg: &Config, repo: &str, name: &str) {
         println!();
     }
     println!("Repo:   {repo}");
-    println!("Script: {} ({} tier)", path.display(), scope.label());
+    let kind = if recipe { "Recipe" } else { "Script" };
+    println!("{kind}: {} ({} tier)", path.display(), scope.label());
     println!("Runs:   in a tmux window named `{name}` in the {repo} session,");
     println!("        at {}", run_dir(cfg, repo).display());
     if header.latest_main {
@@ -194,11 +186,13 @@ fn run_dir(cfg: &Config, repo: &str) -> PathBuf {
 }
 
 /// The tier word a row shows.
-pub(in crate::tat) fn tier(scope: JobScope) -> &'static str {
-    match scope {
-        JobScope::Project => "project script",
-        _ => "repo script",
-    }
+pub(in crate::tat) fn tier(job: &RepoScript) -> String {
+    let kind = if job.path.extension().is_some_and(|ext| ext == "json") {
+        "recipe"
+    } else {
+        "script"
+    };
+    format!("{} {kind}", job.scope.label())
 }
 
 #[cfg(test)]
@@ -257,6 +251,26 @@ mod tests {
         assert_eq!(names(&scripts), vec!["start", "deploy"]);
         assert_eq!(scripts[0].scope, JobScope::Project);
         assert!(scripts[0].path.ends_with("project/start.sh"));
+    }
+
+    #[test]
+    fn picker_resolves_recipes_before_lower_tiers_but_after_a_same_tier_script() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = vec![
+            tier_dir(tmp.path(), JobScope::Project, &["deploy"]),
+            tier_dir(tmp.path(), JobScope::Repo, &["start"]),
+        ];
+        for name in ["start", "deploy"] {
+            std::fs::write(
+                dirs[0].1.join(format!("{name}.json")),
+                r#"{"argv":["true"]}"#,
+            )
+            .unwrap();
+        }
+        let rows = scripts_in(&dirs);
+        assert_eq!(names(&rows), ["deploy", "start"]);
+        assert!(rows[0].path.ends_with("project/deploy.sh"));
+        assert!(rows[1].path.ends_with("project/start.json"));
     }
 
     /// Global tiers hold machine jobs — `commit-notes`, `ado-reviews` — not this repo's verbs.

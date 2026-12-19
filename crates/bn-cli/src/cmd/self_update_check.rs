@@ -56,30 +56,28 @@ fn supports(workspan: &Path, sub: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// Verify the freshly installed `workspan` can still run every service installed on this machine.
-///
-/// Returns the job's exit code: 0 when nothing is missing (including when the binary is absent,
-/// which is a different failure the installer already reported).
-pub(crate) fn verify(workspan: &Path) -> i32 {
-    if !workspan.exists() {
-        return 0;
-    }
+pub(super) fn check_candidate(workspan: &Path) -> std::io::Result<()> {
     let missing: Vec<&str> = needed()
         .into_iter()
         .filter(|sub| !supports(workspan, sub))
         .collect();
     if missing.is_empty() {
+        return Ok(());
+    }
+    Err(std::io::Error::other(format!(
+        "workspan lacks commands required by installed services: {}",
+        missing.join(", ")
+    )))
+}
+
+pub(crate) fn verify(workspan: &Path) -> i32 {
+    if !workspan.exists() {
         return 0;
     }
-    crate::cmd::jobs::native_job_line(
-        &format!(
-            "self-update: the installed workspan no longer supports {} — {} service(s) on this machine \
-             execute it and will fail to start",
-            missing.join(", "),
-            missing.len()
-        ),
-        true,
-    );
+    let Err(e) = check_candidate(workspan) else {
+        return 0;
+    };
+    crate::cmd::jobs::native_job_line(&format!("self-update: {e}"), true);
     crate::cmd::jobs::native_job_line(
         "  the update landed a revision older than the services registered here; \
          reinstall from a revision that has them, or unregister the service",

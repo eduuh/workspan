@@ -414,7 +414,7 @@ impl BnServer {
 
     #[tool(
         name = "workspan_cmd",
-        description = "The user's own commands: shell scripts (`cmds/<name>.sh`) wrapping something they do over and over, such as opening a tmux window. Call with no name to list them (name, scope, description, usage). Call with a name and args to run one in this worktree; returns exit_code, stdout and stderr. Prefer a listed command over re-deriving the same steps by hand. Resolved branch -> project -> repo -> global; global commands work even when no branch resolves."
+        description = "Foreground command runner (run), retained history (runs), project build job setup (setup-workspan), tmux windows (window) and the user's own commands (`cmds/<name>.sh`). Call with no name to list them (name, scope, description, usage). Call with a name and args to run one in this worktree; returns exit_code, stdout and stderr. Prefer a listed command over re-deriving the same steps by hand. Resolved branch -> project -> repo -> global -> built-in; global commands work even when no branch resolves."
     )]
     async fn workspan_cmd(
         &self,
@@ -435,19 +435,22 @@ impl BnServer {
         };
         if cfg!(windows) {
             return Err(ErrorData::invalid_params(
-                "commands are sh scripts; not supported on native Windows",
+                "commands require a POSIX platform; use WSL on Windows",
                 None,
             ));
         }
         let timeout = std::time::Duration::from_secs(a.timeout_secs.unwrap_or(120).clamp(1, 600));
-        let command = cmds::command(&cmd, &a.args, &self.worktree, ctx.as_ref());
-        let out = tokio::task::spawn_blocking(move || cmds::run_captured(command, timeout))
-            .await
-            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
-            .map_err(|e| ErrorData::internal_error(format!("failed to run {name}: {e}"), None))?;
+        let scope = cmd.scope.label();
+        let cwd = self.worktree.clone();
+        let out = tokio::task::spawn_blocking(move || {
+            cmds::run_for_agent(&cmd, &a.args, &cwd, ctx.as_ref(), timeout)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map_err(|e| ErrorData::internal_error(format!("failed to run {name}: {e}"), None))?;
         Ok(CallToolResult::structured(json!({
-            "name": cmd.name,
-            "scope": cmd.scope.label(),
+            "name": name,
+            "scope": scope,
             "exit_code": out.code,
             "timed_out": out.timed_out,
             "stdout": out.stdout,

@@ -14,6 +14,10 @@ mod forge_call;
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    if std::env::args_os().skip(1).eq(["--build-id"]) {
+        println!("{} {}", env!("CARGO_BIN_NAME"), env!("BN_BUILD_ID"));
+        return Ok(());
+    }
     // `--forge-call`: a one-shot MCP *client* call to the Forge app for `workspan forge-agent`
     // (see forge_call.rs). Checked first because it serves nothing.
     if std::env::args().any(|a| a == "--forge-call") {

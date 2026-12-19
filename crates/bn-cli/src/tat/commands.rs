@@ -141,7 +141,7 @@ pub(super) fn command_rows(
         rows.push_str(&command_row(
             &scripts::id(&script.name),
             &script.name,
-            scripts::tier(script.scope).to_string(),
+            scripts::tier(script),
             states,
             now_ms,
         ));
@@ -566,7 +566,7 @@ pub(super) fn run_command(cfg: &Config, roots: &Roots, project: &str, action_id:
     // window that fails with `no such job` and closes.
     if let Some(name) = scripts::name_of(action_id) {
         if scripts::on_disk(cfg, repo, name).is_none() {
-            eprintln!("✗ no `{name}.sh` for {repo} any more — ctrl-r reloads the list");
+            eprintln!("✗ no `{name}` job for {repo} any more — ctrl-r reloads the list");
             crate::picker::hold();
             return;
         }

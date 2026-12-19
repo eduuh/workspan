@@ -4,6 +4,8 @@ use crate::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum PlanCmd {
+    #[command(hide = true)]
+    HtmlV1 { repo: String, branch: String },
     /// Create the plan artifact directories and active plan file.
     Init,
     /// Print a plan artifact path.

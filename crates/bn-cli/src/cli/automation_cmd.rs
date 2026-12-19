@@ -68,7 +68,7 @@ pub(crate) enum CmdAutomation {
         pick_arg: Option<String>,
     },
     /// Remote connect (the cross-machine `tat`): an fzf picker over your `~/.ssh/config` hosts
-    /// (enriched by config.toml `[hosts]`), preview shows the remote's live `workspan summary`. ↵ or
+    /// (enriched by config.toml `[hosts]`), cached preview, Ctrl-R for a live summary. Enter or
     /// `workspan connect <alias>` attaches to the remote `bn` tmux session, or opens a login
     /// shell if tmux is unavailable. Use `--window` to reconnect after transport loss.
     Connect {
@@ -90,8 +90,7 @@ pub(crate) enum CmdAutomation {
         pick_stage: Option<connect::ConnectStage>,
     },
     /// How the tunnel mesh looks from this machine: every host on the Dev Tunnels account, the
-    /// route ssh takes to it (LAN or tunnel), whether it answers, and why not. Runs the `tunnels`
-    /// job (config/jobs/tunnels.sh); reads only.
+    /// route ssh takes to it (LAN or tunnel), whether it answers, and why not. Reads only.
     Tunnels,
     /// GitHub Codespaces as ssh hosts. `workspan cs connect <codespace>` writes a managed
     /// `# >>> bn codespace <alias> >>>` block (from `gh cs ssh --config`, renamed to `cs-<word>`,

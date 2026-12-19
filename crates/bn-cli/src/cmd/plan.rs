@@ -1,9 +1,16 @@
 use crate::*;
 
 pub(crate) fn emit_plan(cfg: &Config, action: Option<PlanCmd>, as_json: bool) {
-    let ctx = resolve_or_exit(cfg);
+    let ctx = match &action {
+        Some(PlanCmd::HtmlV1 { repo, branch }) => Resolved {
+            repo: repo.clone(),
+            branch: branch.clone(),
+        },
+        _ => resolve_or_exit(cfg),
+    };
     let plain_path = matches!(&action, Some(PlanCmd::Init | PlanCmd::Path { .. }));
     let result = match action.unwrap_or(PlanCmd::Status) {
+        PlanCmd::HtmlV1 { .. } => return crate::cmd::plan_view::serve(cfg, &ctx),
         PlanCmd::Init => bn_core::plan::init_active(cfg, &ctx).map(|path| {
             serde_json::json!({
                 "path": path.display().to_string(),
@@ -27,9 +34,9 @@ pub(crate) fn emit_plan(cfg: &Config, action: Option<PlanCmd>, as_json: bool) {
             let editor = std::env::var("EDITOR").unwrap_or_else(|_| "nvim".to_string());
             let status = std::process::Command::new(&editor).arg(&path).status()?;
             if !status.success() {
-                return Err(bn_core::plan::PlanError::Io(std::io::Error::other(format!(
-                    "{editor} exited with {status}"
-                ))));
+                return Err(bn_core::plan::PlanError::Io(std::io::Error::other(
+                    format!("{editor} exited with {status}"),
+                )));
             }
             Ok(serde_json::json!({ "path": path.display().to_string(), "opened": true }))
         }),
@@ -56,7 +63,6 @@ pub(crate) fn emit_plan(cfg: &Config, action: Option<PlanCmd>, as_json: bool) {
                 })
             })
         }
-
     };
     match result {
         Ok(data) => {
@@ -65,7 +71,10 @@ pub(crate) fn emit_plan(cfg: &Config, action: Option<PlanCmd>, as_json: bool) {
             } else if plain_path {
                 println!("{}", data["path"].as_str().unwrap_or_default());
             } else {
-                println!("{}", serde_json::to_string_pretty(&data).unwrap_or_default());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&data).unwrap_or_default()
+                );
             }
         }
         Err(error) => fail_json(as_json, "plan", "plan-error", &error.to_string()),
@@ -77,11 +86,21 @@ fn emit_steps(cfg: &Config, ctx: &Resolved, action: Option<PlanCmd>, as_json: bo
     let path = cfg.active_plan_file(ctx);
     let body = match std::fs::read_to_string(&path) {
         Ok(b) => b,
-        Err(e) => fail_json(as_json, "plan", "plan-error", &format!("{}: {e}", path.display())),
+        Err(e) => fail_json(
+            as_json,
+            "plan",
+            "plan-error",
+            &format!("{}: {e}", path.display()),
+        ),
     };
     if let Some(PlanCmd::Check { n }) = action {
         let Some(updated) = bn_core::plan_steps::check(&body, n) else {
-            fail_json(as_json, "plan", "no-step", &format!("no step {n} under ## Steps"));
+            fail_json(
+                as_json,
+                "plan",
+                "no-step",
+                &format!("no step {n} under ## Steps"),
+            );
         };
         if let Err(e) = bn_core::fs::write_atomic(&path, updated.as_bytes()) {
             fail_json(as_json, "plan", "plan-error", &e.to_string());

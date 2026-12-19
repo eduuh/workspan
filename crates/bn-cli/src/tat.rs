@@ -17,7 +17,7 @@ mod codespaces;
 mod commands;
 pub(crate) mod discovery;
 mod keys;
-mod mesh;
+pub(crate) mod mesh;
 mod paths;
 mod pick;
 mod preview;
@@ -57,6 +57,8 @@ pub enum TatStage {
     Refresh,
     /// Render the preview pane for the focused row's hidden `ref`.
     Preview,
+    /// Open the machine menu for the focused mesh row.
+    Machine,
     /// Kill the session backing the focused row's hidden `ref` (the `ctrl-x` binding).
     Kill,
     /// Emit the per-project window/worktree/pool rows for `<name>` — the sub-picker's reload feed
@@ -862,10 +864,10 @@ fn resolve_and_open(cfg: &Config, roots: &Roots, sel: String, typed: bool) {
         return;
     }
     if let Some(host) = sel.strip_prefix("mesh:") {
-        if mesh::connected_hosts().iter().any(|h| h == host) {
+        if mesh::hosts().contains_key(host) {
             crate::connect::run(cfg, Some(host), true, false);
         } else {
-            eprintln!("Mesh machine is no longer connected: {host}");
+            eprintln!("Mesh machine is no longer configured: {host}");
         }
         return;
     }
@@ -1163,6 +1165,7 @@ pub fn stage(
             build_list(&roots, true)
         }
         TatStage::Preview => preview(&roots, row),
+        TatStage::Machine => mesh::actions(cfg, row),
         TatStage::Kill => kill_from_line(row),
         TatStage::SubList => {
             let (rows, _, _) = build_sub_rows(cfg, &roots, row, true);

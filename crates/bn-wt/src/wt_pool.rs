@@ -42,9 +42,17 @@ pub fn run(cfg: &Config, action: wt::PoolCmd) -> bool {
         wt::PoolCmd::Warm {
             repo,
             here,
+            hold,
             new,
             slot,
-        } => pool_warm(cfg, repo, here, new, slot),
+        } => {
+            let ok = pool_warm(cfg, repo, here, new, slot);
+            if hold {
+                println!("\n── warm done — press enter to close ──");
+                let _ = std::io::stdin().read_line(&mut String::new());
+            }
+            ok
+        }
         wt::PoolCmd::Metrics { path, repo } => pool_metrics(cfg, path, repo),
         wt::PoolCmd::Prune {
             repo,

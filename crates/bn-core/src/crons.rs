@@ -38,7 +38,7 @@ impl CronClass {
 /// One declared cron entry — a `[[cron]]` table in a `crons.toml`.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct CronEntry {
-    /// Job script name — resolves to `<job>.sh` via [`crate::resolver::job_script`].
+    /// Job name — resolves to a script or JSON recipe via [`crate::resolver::job_script`].
     pub job: String,
     /// What the cron is for — `info` (gathers something a person reads) or `housekeeping` (silent
     /// estate work, the default). A dashboard label only. See [`CronClass`].
@@ -443,7 +443,7 @@ pub struct CronView {
     pub network: bool,
     /// Also fired on the first workspan event of the day (`catch_up`).
     pub catch_up: bool,
-    /// Whether a `<job>.sh` script backs this job.
+    /// Whether a script or JSON recipe backs this job.
     pub has_script: bool,
     /// The backing script's path, when one exists.
     pub script_path: Option<String>,

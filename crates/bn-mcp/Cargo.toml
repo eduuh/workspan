@@ -1,5 +1,6 @@
 [package]
 name = "bn-mcp"
+build = "../build-info.rs"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

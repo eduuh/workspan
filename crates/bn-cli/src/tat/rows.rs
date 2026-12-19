@@ -431,7 +431,7 @@ pub(super) fn list_rows(roots: &Roots, refresh: bool) -> Vec<ListRow> {
         });
     }
     for sess in tmux.orphans(&known_sessions) {
-        if sess.starts_with("host:") {
+        if sess.starts_with("host:") || sess.starts_with("_ports-") {
             continue;
         }
         let count = tmux.count(&sess).unwrap_or(0);
@@ -461,10 +461,10 @@ pub(super) fn list_rows(roots: &Roots, refresh: bool) -> Vec<ListRow> {
         });
     }
     rows.extend(
-        super::mesh::connected_hosts()
+        super::mesh::hosts()
             .into_iter()
-            .map(|host| ListRow {
-                display: format!("      {host} (mesh)"),
+            .map(|(host, status)| ListRow {
+                display: format!("      {host} (mesh)  {status}"),
                 r: format!("mesh:{host}"),
             }),
     );

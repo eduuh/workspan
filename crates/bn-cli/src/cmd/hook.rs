@@ -1,9 +1,11 @@
-//! `workspan hook …`: agent hooks that read a Claude or Copilot payload on stdin. They used to be
-//! bash+jq scripts in config/workflow/bin; those paths remain as shims that call these.
+//! `workspan hook …`: agent and worktree hooks. The legacy entry points remain usable while
+//! installations without these handlers still need their fallbacks.
 
 mod autopush;
 pub(crate) mod guard;
 mod merge_cleanup;
+#[cfg(unix)]
+mod post_create;
 mod statusline;
 
 use serde_json::Value;
@@ -13,7 +15,12 @@ use std::process::Command;
 
 /// `git -C dir args…`, trimmed stdout on success.
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -29,7 +36,9 @@ fn log_path(name: &str) -> PathBuf {
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 /// Append one timestamped line to a hook's log. Logging must never fail the hook.
@@ -38,7 +47,11 @@ fn log_line(name: &str, line: &str) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
         let _ = writeln!(f, "{} {line}", bn_core::util::now_rfc3339_utc());
     }
 }
@@ -83,19 +96,13 @@ fn command_dir(p: &Value, triggers: impl Fn(&[&str]) -> bool) -> Option<PathBuf>
     None
 }
 
-/// The hook payload on stdin: Ok(Null) when there is none, Err when it is there but unreadable.
-fn try_read_payload() -> Result<Value, ()> {
-    let mut raw = Vec::new();
-    std::io::stdin().read_to_end(&mut raw).map_err(|_| ())?;
-    if raw.iter().all(u8::is_ascii_whitespace) {
-        return Ok(Value::Null);
-    }
-    serde_json::from_str(&String::from_utf8_lossy(&raw)).map_err(|_| ())
-}
-
-/// The payload for hooks that act after the fact: anything unreadable means do nothing.
+/// Post-tool hooks ignore null. The guard must deny it instead.
 fn read_payload() -> Value {
-    try_read_payload().unwrap_or(Value::Null)
+    let mut raw = Vec::new();
+    if std::io::stdin().read_to_end(&mut raw).is_err() {
+        return Value::Null;
+    }
+    serde_json::from_slice(&raw).unwrap_or(Value::Null)
 }
 
 /// The shell command a payload carries: Claude's `tool_input.command`, or Copilot's
@@ -109,19 +116,28 @@ fn payload_command(p: &Value) -> Option<String> {
         Some(s) => serde_json::from_str(s).ok()?,
         None => args.clone(),
     };
-    args.get("command").and_then(Value::as_str).map(str::to_string)
+    args.get("command")
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 /// The deny decision in the payload's own shape: Copilot sends `toolName`, Claude `tool_name`.
 fn deny_json(p: &Value, reason: &str) -> Value {
     let msg = format!("Blocked by workspan guard: {reason}. Ask the user, or set BN_GUARD_OFF=1 for an approved run.");
-    if p.get("toolName").is_some() {
-        serde_json::json!({ "permissionDecision": "deny", "permissionDecisionReason": msg })
-    } else {
-        serde_json::json!({ "hookSpecificOutput": {
-            "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": msg
-        }})
+    let copilot = p.get("toolName").is_some() || p.get("toolArgs").is_some();
+    let claude = p.get("tool_name").is_some() || p.get("tool_input").is_some();
+    let mut answer = serde_json::json!({});
+    // A truncated payload can lose the harness identifier. Supply both denial formats then.
+    if copilot || !claude {
+        answer["permissionDecision"] = "deny".into();
+        answer["permissionDecisionReason"] = msg.clone().into();
     }
+    if claude || !copilot {
+        answer["hookSpecificOutput"] = serde_json::json!({
+            "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": msg
+        });
+    }
+    answer
 }
 
 /// The guard's whole answer for one payload: Some(decision JSON) to deny, None to allow.
@@ -129,14 +145,48 @@ pub(crate) fn guard_answer(p: &Value) -> Option<Value> {
     if std::env::var("BN_GUARD_OFF").as_deref() == Ok("1") {
         return None;
     }
-    let cmd = payload_command(p)?;
-    guard::decide(&cmd).map(|reason| deny_json(p, reason))
+    if let Some(cmd) = payload_command(p) {
+        return guard::decide(&cmd).map(|reason| deny_json(p, reason));
+    }
+    let tool = p
+        .get("toolName")
+        .or_else(|| p.get("tool_name"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    match tool.to_ascii_lowercase().as_str() {
+        "" | "bash" | "sh" | "shell" | "powershell" => {
+            Some(deny_json(p, "unable to read the shell command"))
+        }
+        _ => None,
+    }
 }
 
 pub(crate) fn run(action: crate::cli::HookCmd) {
     use crate::cli::HookCmd;
     match action {
+        HookCmd::SessionStart => {
+            let Ok(exe) = std::env::current_exe() else {
+                return;
+            };
+            for args in [["doctor", "--brief"], ["agent", "live"]] {
+                if let Ok(out) = Command::new(&exe).args(args).output() {
+                    let message = String::from_utf8_lossy(&out.stdout);
+                    if !message.trim().is_empty() {
+                        eprintln!("[workspan] {}", message.trim_end());
+                    }
+                }
+            }
+        }
         HookCmd::GuardGit => run_guard_git(),
+        #[cfg(unix)]
+        HookCmd::PostCreate => {
+            if let Err(err) = post_create::run() {
+                eprintln!("workspan hook post-create: {err}");
+                std::process::exit(1);
+            }
+        }
+        #[cfg(not(unix))]
+        HookCmd::PostCreate => crate::fail("post-create requires Unix or WSL"),
         HookCmd::Autopush { push: None } => autopush::run(&read_payload()),
         HookCmd::Autopush { push: Some(dir) } => autopush::push(&dir),
         HookCmd::MergeCleanup => merge_cleanup::run(&read_payload()),
@@ -156,12 +206,7 @@ pub(crate) fn run(action: crate::cli::HookCmd) {
 /// `workspan hook guard-git`. Always exits 0: the decision is in the JSON, so the shim can treat
 /// any other exit as "this binary can't guard" and fall back to the shell guard.
 pub(crate) fn run_guard_git() {
-    // A payload it cannot read must not read as "allow": exit non-zero so the shim's shell guard
-    // judges it instead.
-    let Ok(payload) = try_read_payload() else {
-        std::process::exit(3);
-    };
-    if let Some(answer) = guard_answer(&payload) {
+    if let Some(answer) = guard_answer(&read_payload()) {
         println!("{answer}");
     }
 }

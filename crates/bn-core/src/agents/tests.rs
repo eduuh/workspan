@@ -309,7 +309,7 @@ fn the_cron_manifest_names_the_same_repo_as_the_agents() {
     let crons = crate::crons::parse_manifest(&root.join("config/crons.toml"))
         .expect("shipped cron manifest");
 
-    // `repo = ""` (tunnel-auto) is deliberately global and parses to `None`; check the rest.
+    // `repo = ""` (machine-maintain) is deliberately global and parses to `None`; check the rest.
     let scoped: Vec<_> = crons.iter().filter(|cron| cron.repo.is_some()).collect();
     assert!(scoped.iter().any(|cron| cron.job == "agent-scheduler"));
     for cron in scoped {

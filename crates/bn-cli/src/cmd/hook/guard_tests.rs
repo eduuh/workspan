@@ -163,7 +163,24 @@ fn copilot_tool_args_may_be_an_object() {
 fn a_tool_without_a_command_is_allowed() {
     let p = json!({"tool_name": "Read", "tool_input": {"file_path": "x"}});
     assert!(guard_answer(&p).is_none());
-    assert!(guard_answer(&serde_json::Value::Null).is_none());
+    assert!(guard_answer(&json!({"toolName": "view", "toolArgs": "{}"})).is_none());
+}
+
+#[test]
+fn an_unreadable_shell_command_is_never_an_allow() {
+    let claude = json!({"tool_name": "Bash", "tool_input": {"command": null}});
+    let copilot = json!({"toolName": "bash", "toolArgs": "{"});
+    assert_eq!(
+        guard_answer(&claude).unwrap()["hookSpecificOutput"]["permissionDecision"],
+        "deny"
+    );
+    assert_eq!(
+        guard_answer(&copilot).unwrap()["permissionDecision"],
+        "deny"
+    );
+    let unknown = guard_answer(&serde_json::Value::Null).unwrap();
+    assert_eq!(unknown["permissionDecision"], "deny");
+    assert_eq!(unknown["hookSpecificOutput"]["permissionDecision"], "deny");
 }
 
 #[test]
@@ -172,7 +189,11 @@ fn a_large_heredoc_stays_fast() {
     let cmd = format!("cat <<'EOF' > f\n{body}EOF");
     let t = std::time::Instant::now();
     assert_eq!(decide(&cmd), None);
-    assert!(t.elapsed() < std::time::Duration::from_millis(500), "{:?}", t.elapsed());
+    assert!(
+        t.elapsed() < std::time::Duration::from_millis(500),
+        "{:?}",
+        t.elapsed()
+    );
 }
 
 #[test]
