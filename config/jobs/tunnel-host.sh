@@ -12,7 +12,7 @@
 #      bn_tunnel_github_user). Nothing else: no notes repo, no key files to sync;
 #   3. finds or creates a Dev Tunnel labelled bn-host-<machine> and bn-host (authenticated, never
 #      anonymous) carrying only that port, and hosts it in window `tunnel` of the tmux session
-#      `bn-tunnels` (foreground without tmux). tmux runs tunnel-auto at server start, which
+#      `workspan-tunnels` (foreground without tmux). tmux runs tunnel-auto at server start, which
 #      re-runs this, so a reboot or a tmux restart brings the host back by itself.
 #
 # Discovery needs no shared config: both machines sign in to Dev Tunnels with the same account,

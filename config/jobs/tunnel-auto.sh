@@ -15,7 +15,7 @@
 # systemd starts at boot, and bn_tunnel_session gives a tmux server started from there a scope of
 # its own.
 #
-# It then keeps a watchdog window `tunnel-watch` in the tmux session `bn-tunnels` that runs
+# It then keeps a watchdog window `tunnel-watch` in the tmux session `workspan-tunnels` that runs
 # `tunnel-auto.sh --once` every BN_TUNNEL_WATCH_SECONDS (default 60). Each pass is a cheap health
 # check: this host's sshd is listening and its tunnel window exists, and a plain `ssh <host> true`
 # answers for every host this machine connects to (over the shared connection, so well under a

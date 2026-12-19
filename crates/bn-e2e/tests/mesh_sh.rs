@@ -5,6 +5,35 @@ use std::process::Command;
 
 const JOBS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/jobs");
 
+#[test]
+fn tunnel_session_migration_keeps_the_existing_pane() {
+    if !bn_e2e::proof::tmux_available() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(
+            r#"tmux() { command tmux -f /dev/null -S "$HOME/tmux.sock" "$@"; }
+               trap 'tmux kill-server 2>/dev/null || true' EXIT
+               . "$1/lib/tunnel.sh"
+               tmux new-session -d -s bn-tunnels -n fixture 'sleep 30' || exit 1
+               before=$(tmux list-panes -t '=bn-tunnels' -F '#{pane_id}:#{pane_pid}')
+               session=$(bn_tunnel_session) || exit 1
+               [ "$session" = workspan-tunnels ] || exit 1
+               [ "$(tmux list-panes -t '=workspan-tunnels' -F '#{pane_id}:#{pane_pid}')" = "$before" ] || exit 1
+               tmux has-session -t '=bn-tunnels' 2>/dev/null && exit 1
+               [ "$(bn_tunnel_session)" = workspan-tunnels ]"#,
+        )
+        .arg("tunnel-test")
+        .arg(JOBS)
+        .env("HOME", home.path())
+        .env_remove("TMUX")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
 /// Run `script` with lib/mesh.sh sourced and `$HOME` at `home`; its stdout.
 fn mesh_sh(home: &std::path::Path, script: &str) -> String {
     let out = Command::new("sh")

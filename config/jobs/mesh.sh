@@ -11,7 +11,7 @@
 #   1. writes `# >>> bn mesh <name> >>>` into ~/.ssh/config and proves `ssh <name> true`;
 #   2. trusts the node's own key in ~/.ssh/authorized_keys (a managed block);
 #   3. holds `ssh -R` open from the node's loopback to this machine's sshd (tmux window
-#      bn-tunnels:mesh-<name>), so the node can reach back even when this machine is behind NAT;
+#      workspan-tunnels:mesh-<name>), so the node can reach back even when this machine is behind NAT;
 #   4. writes a block for this machine into the node's ~/.ssh/config pointing at that forward.
 # After that `workspan agent msg` reaches agents on either side, and replies come back the same way.
 #
@@ -127,7 +127,7 @@ cmd_join() {
     w=$(window_of "$name"); [ -z "$w" ] || tmux kill-window -t "$w" 2>/dev/null || true
     start_window "$name" || true
     i=0; until back_ok "$name"; do
-      i=$((i + 1)); [ "$i" -ge 15 ] && die "$name: the reverse forward is up but '$name' still cannot ssh to $ME; see tmux window bn-tunnels:mesh-$name"
+      i=$((i + 1)); [ "$i" -ge 15 ] && die "$name: the reverse forward is up but '$name' still cannot ssh to $ME; see tmux window workspan-tunnels:mesh-$name"
       sleep 2
     done
   else

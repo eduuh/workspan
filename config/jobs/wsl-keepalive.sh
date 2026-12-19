@@ -5,7 +5,7 @@
 # terminal, or a Cloud PC session nobody is looking at), which takes tmux, the tunnels and every
 # build with it. This registers a Windows scheduled task, `bn-wsl-keepalive`, that runs at sign-in
 # and starts a hidden `wsl.exe` that never exits. Inside WSL it runs tunnel-auto (tunnels and the
-# `bn-tunnels` tmux session come up), makes sure a `main` tmux session exists, then sleeps forever:
+# `workspan-tunnels` tmux session come up), makes sure a `main` tmux session exists, then sleeps forever:
 # that one process is what keeps the distro alive.
 #
 # Run it once per machine, from inside WSL:  workspan run wsl-keepalive   (or: sh wsl-keepalive.sh)
@@ -58,7 +58,7 @@ TASK=bn-wsl-keepalive
 # The keeper, as it runs inside WSL. A login shell so workspan and nvm are on PATH; `exec sleep` keeps
 # exactly one long-lived process holding the distro.
 # `main` first, then a pause for tmux-continuum's restore, then the tunnels: whichever session
-# exists first is the one the restore reuses, and a `bn-tunnels` made first collected the restored
+# exists first is the one the restore reuses, and a `workspan-tunnels` made first collected the restored
 # `workspan` agent windows (2026-09-27).
 KEEPER="tmux has-session -t main 2>/dev/null || tmux new-session -d -s main; sleep 60; sh \$HOME/.config/bn/repo/config/jobs/tunnel-auto.sh; exec sleep infinity"
 

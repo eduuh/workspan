@@ -141,7 +141,7 @@ check() {
   elif [ "$hostup" = no ]; then
     note="nothing is hosting its tunnel: the machine is off or asleep, its WSL stopped, or devtunnel is signed out there"
   elif [ "$target" = 127.0.0.1 ] && ! bn_tunnel_listening "$p" 127.0.0.1; then
-    note="the local forward is not listening (tmux window bn-tunnels:tunnel-$name)"
+    note="the local forward is not listening (tmux window workspan-tunnels:tunnel-$name)"
   else
     note="ssh: $(printf '%s\n' "$err" | tail -n 1)"
     case "$err" in *"Permission denied"*) note="$note (this machine's key is not on the GitHub account $name trusts, or $name has not re-read the keys: workspan run tunnel-host there)" ;; esac
