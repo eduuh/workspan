@@ -5,10 +5,22 @@
 use crate::*;
 use bn_core::worker::{self, registry, spawn};
 
+mod compute;
+
 /// Dispatch a `workspan worker <sub>` command. Returns the process exit code.
 pub(crate) fn emit_worker(cfg: &Config, action: WorkerCmd, json: bool) -> i32 {
     match action {
-        WorkerCmd::Status => status(json),
+        WorkerCmd::Status {
+            host: None,
+            request_id: None,
+        } => status(json),
+        WorkerCmd::Status { .. }
+        | WorkerCmd::Compute(_)
+        | WorkerCmd::Log { .. }
+        | WorkerCmd::Cancel { .. }
+        | WorkerCmd::ComputePeer
+        | WorkerCmd::ComputeRun { .. } => compute::emit(cfg, action, json)
+            .unwrap_or_else(|e| internal_error(json, "compute_failed", &e.to_string())),
         WorkerCmd::Finish {
             request_id,
             fail,
@@ -1013,7 +1025,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn final_payload_boundary_rejects_fenced_generation_and_completes_exact_attempt() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir_in(".").unwrap();
         let mut reg = registry::Registry::open(&temp.path().join("registry.db")).unwrap();
         let req = request("payload");
         reg.admit(&req, &|| Some(8000), &|_, _| false).unwrap();
@@ -1021,11 +1033,7 @@ mod tests {
         reg.request_stop("payload", &reservation.generation)
             .unwrap();
         let output = temp.path().join("must-not-exist");
-        let command = vec![
-            "sh".into(),
-            "-c".into(),
-            format!("touch '{}'", output.display()),
-        ];
+        let command = vec!["/usr/bin/touch".into(), output.display().to_string()];
         assert!(execute_reserved(&mut reg, "payload", &reservation.generation, &command).is_err());
         assert!(!output.exists());
 
@@ -1037,12 +1045,12 @@ mod tests {
                 &mut reg,
                 "next",
                 &next.generation,
-                &["sh".into(), "-c".into(), "exit 3".into()]
+                &["/usr/bin/false".into()]
             )
             .unwrap(),
-            3,
+            1,
         );
-        assert_eq!(reg.get("next").unwrap().unwrap().exit_code, Some(3));
+        assert_eq!(reg.get("next").unwrap().unwrap().exit_code, Some(1));
         assert_eq!(
             reg.reservation("next").unwrap().unwrap().phase,
             registry::ReservationPhase::Released
@@ -1098,7 +1106,7 @@ mod tests {
 
     #[test]
     fn monitor_dispatch_failure_fences_pending_payload_and_returns_failure() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir_in(".").unwrap();
         let path = temp.path().join("registry.db");
         let mut reg = registry::Registry::open(&path).unwrap();
         let req = request("monitor");
@@ -1111,7 +1119,7 @@ mod tests {
                 &reservation.generation,
                 &path,
                 2000,
-                &["sh".into(), "-c".into(), "printf '{}'".into()],
+                &["/usr/bin/printf".into(), "{}".into()],
                 false,
             ),
             1
