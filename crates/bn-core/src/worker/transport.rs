@@ -42,7 +42,7 @@ use std::time::{Duration, Instant};
 /// misses the user bin dirs (`~/.cargo/bin`, homebrew), so extend it explicitly. This is a fixed
 /// compile-time constant with **no** user input, which is why it is the one part of the remote
 /// command string left unquoted.
-pub const REMOTE_PATH: &str = "export PATH=\"$HOME/.cargo/bin:$HOME/.local/bin:$HOME/.bin:/opt/homebrew/bin:/usr/local/bin:$PATH\";";
+pub const REMOTE_PATH: &str = "export PATH=\"$HOME/.bn/bin:$HOME/.cargo/bin:$HOME/.local/bin:$HOME/.bin:/opt/homebrew/bin:/usr/local/bin:$PATH\";";
 
 /// `~/.ssh`, overridable with `$BN_SSH_DIR` (the test contract — hosts come from
 /// `<ssh_dir>/config`). Mirrors `bn-cli`'s `connect::ssh_dir` so the transport and the human
@@ -384,7 +384,7 @@ pub struct RealSshRunner;
 impl SshRunner for RealSshRunner {
     fn run(&self, argv: &[String], stdin: Option<&[u8]>, timeout: Duration) -> SshRun {
         let timer = crate::log::enabled().then(crate::log::Timer::start);
-        let mut child = match Command::new("ssh")
+        let child = match Command::new("ssh")
             .args(argv)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -399,49 +399,64 @@ impl SshRunner for RealSshRunner {
             }
         };
 
-        if let Some(bytes) = stdin {
-            if let Some(mut si) = child.stdin.take() {
-                let _ = si.write_all(bytes);
-                // drop closes stdin so the remote read terminates
-            }
-        } else {
-            drop(child.stdin.take());
-        }
+        let run = communicate(child, stdin, timeout);
+        log_ssh(argv, &run, timer);
+        run
+    }
+}
 
-        // Drain both pipes on threads so a full pipe can't wedge the child before we time out.
+fn communicate(mut child: std::process::Child, stdin: Option<&[u8]>, timeout: Duration) -> SshRun {
+    let deadline = Instant::now() + timeout;
+    std::thread::scope(|scope| {
+        // A launch request can exceed the pipe buffer before ssh finishes connecting.
+        if let (Some(mut input), Some(bytes)) = (child.stdin.take(), stdin) {
+            scope.spawn(move || {
+                let _ = input.write_all(bytes);
+            });
+        }
         let out_pipe = child.stdout.take();
         let err_pipe = child.stderr.take();
-        let out_handle = std::thread::spawn(move || drain(out_pipe));
-        let err_handle = std::thread::spawn(move || drain(err_pipe));
+        let out_handle = scope.spawn(move || drain(out_pipe));
+        let err_handle = scope.spawn(move || drain(err_pipe));
 
-        let deadline = Instant::now() + timeout;
-        let mut killed = false;
         let status = loop {
             match child.try_wait() {
                 Ok(Some(st)) => break st.code(),
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        killed = true;
-                        break None;
-                    }
+                Ok(None) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(50));
                 }
-                Err(_) => break None,
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
             }
         };
 
         let stdout = out_handle.join().unwrap_or_default();
         let stderr = err_handle.join().unwrap_or_default();
-        let run = SshRun::Spawned {
-            status: if killed { None } else { status },
+        SshRun::Spawned {
+            status,
             stdout,
             stderr,
-        };
-        log_ssh(argv, &run, timer);
-        run
-    }
+        }
+    })
+}
+
+#[cfg(all(unix, test))]
+#[test]
+fn blocked_peer_input_does_not_disable_the_deadline() {
+    let child = Command::new("/bin/sleep")
+        .arg("2")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let result = communicate(
+        child,
+        Some(&vec![b'x'; 1024 * 1024]),
+        Duration::from_millis(50),
+    );
+    assert!(matches!(result, SshRun::Spawned { status: None, .. }));
 }
 
 /// Emit a redacted action-log record for an ssh transport run. No-op when the action log is off

@@ -8,6 +8,7 @@
 use bn_core::hosts::{self, Host};
 use bn_core::resolver::Config;
 use bn_core::style;
+use bn_core::worker::transport::REMOTE_PATH;
 use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -27,10 +28,6 @@ pub enum ConnectStage {
     /// Explicit live probe of the selected peer.
     Refresh,
 }
-
-/// PATH prelude for remote one-shot commands: `ssh <host> '<cmd>'` runs a non-login shell whose
-/// PATH often misses the user bin dirs (`~/.cargo/bin`, homebrew), so extend it explicitly.
-const REMOTE_PATH: &str = "export PATH=\"$HOME/.cargo/bin:$HOME/.local/bin:$HOME/.bin:/opt/homebrew/bin:/usr/local/bin:$PATH\";";
 
 /// Short non-interactive policy for the live picker preview.
 const PREVIEW_SSH_OPTIONS: &[&str] = &[

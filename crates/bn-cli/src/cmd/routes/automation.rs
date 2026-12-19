@@ -161,6 +161,10 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
             Some(AttnCmd::Notified { id }) => emit_attn_notified(&id, json),
         },
         CmdAutomation::Agent { action } => match action {
+            Some(AgentCmd::RemoteV1) => crate::cmd::agent::remote::serve(),
+            Some(AgentCmd::RemoteRun { id, hold }) => {
+                crate::cmd::agent::remote::run(cfg, &id, hold)
+            }
             Some(AgentCmd::LivenessV1 { target }) => {
                 use bn_core::agent::{AgentTransport, Liveness, TmuxTransport};
                 let state = match TmuxTransport::new(&target).liveness() {

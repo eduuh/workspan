@@ -338,7 +338,11 @@ fn main() {
                 | MachineCmd::Send(_),
         })
         | Command::Automation(CmdAutomation::Agent {
-            action: Some(AgentCmd::LivenessV1 { .. }),
+            action:
+                Some(AgentCmd::LivenessV1 { .. } | AgentCmd::RemoteV1 | AgentCmd::RemoteRun { .. }),
+        })
+        | Command::Planning(CmdPlanning::Plan {
+            action: Some(PlanCmd::HtmlV1 { .. }),
         })
         | Command::ShellUi(CmdShellUi::TmuxRow { .. })
         | Command::Misc(CmdMisc::Worker {

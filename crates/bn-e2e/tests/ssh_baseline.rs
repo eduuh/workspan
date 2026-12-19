@@ -255,6 +255,30 @@ fn managed_view_reconnects_without_recreating_or_upgrading_access() -> Result<()
 
 #[test]
 #[ignore = "e2e: needs a built workspan binary"]
+fn remote_plan_uses_existing_notes_and_never_follows_a_link_out() -> Result<()> {
+    let sb = sandbox()?;
+    let plans = sb.path("notes/e2ehost/repo/feature/example/plans");
+    std::fs::create_dir_all(&plans)?;
+    std::fs::write(plans.join("page.html"), "the plan")?;
+    let read = |branch: &str| sb.workspan(["plan", "html-v1", "--", "repo", branch]);
+    let reply = read("feature/example")?;
+    ensure!(
+        reply.expect_success()?.stdout == "WORKSPAN-PLAN/1\nthe plan",
+        "{}",
+        reply.output()
+    );
+    ensure!(read("../repo/feature/example")?.code == Some(5));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&plans, sb.path("notes/e2ehost/repo/other"))?;
+        ensure!(read("other")?.code == Some(5));
+    }
+    ensure!(std::fs::read_dir(sb.path("worktrees"))?.next().is_none());
+    Ok(())
+}
+
+#[test]
+#[ignore = "e2e: needs a built workspan binary"]
 fn plan_view_never_opens_an_unrelated_local_listener() -> Result<()> {
     if !proof::tmux_available() {
         return Ok(());

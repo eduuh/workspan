@@ -101,7 +101,6 @@ program config/jobs/tunnel-setup.sh
 program config/jobs/tunnels.sh
 program config/jobs/wsl-keepalive.sh
 program config/workflow/bin/tmux-tunnels.sh
-embedded 1 crates/bn-cli/src/cmd/agent/mesh.rs
 embedded 1 crates/bn-core/src/worker/transport.rs
 
 # Remote attach, forwards, fleet and execution -> managed SSH views and ports
@@ -109,10 +108,7 @@ program config/jobs/fleet.sh
 program config/jobs/machine-upgrade.sh
 program config/jobs/remote-app.sh
 program config/jobs/remote-job.sh
-embedded 5 crates/bn-cli/src/cmd/agent/remote.rs
-embedded 2 crates/bn-cli/src/cmd/plan_view.rs
-embedded 2 crates/bn-cli/src/connect.rs
-embedded 3 crates/bn-cli/src/edit/remote.rs
+embedded 1 crates/bn-cli/src/connect.rs
 embedded 1 crates/bn-cli/src/wt/workspace_mesh.rs
 
 # Review only: executable metadata, plugin link, detector literals and inert parser inputs

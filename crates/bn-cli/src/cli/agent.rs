@@ -10,6 +10,14 @@ use crate::*;
 pub(crate) enum AgentCmd {
     #[command(hide = true)]
     LivenessV1 { target: String },
+    #[command(hide = true)]
+    RemoteV1,
+    #[command(hide = true)]
+    RemoteRun {
+        id: String,
+        #[arg(long)]
+        hold: bool,
+    },
     /// Stop workspan from starting paid agent sessions on this machine: dispatch, plan reviewers,
     /// task agents, review and attention windows, pipeline stages and session resumes all refuse
     /// until `workspan agent unpause`. Harnesses you start yourself are not affected.

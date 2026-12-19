@@ -24,11 +24,7 @@ pub(crate) const NO_MESH_ENV: &str = "BN_MSG_NO_MESH";
 /// once; one whose relay hangs would otherwise hold up the message.
 const LIVE_DEADLINE: Duration = Duration::from_secs(12);
 
-/// A remote non-login shell does not read the profile, so every place workspan installs to, and tmux's
-/// Homebrew prefix on a Mac, go on PATH by hand. `~/.local/bin` alone missed the default install
-/// (`~/.bn/bin`, or `~/.bin` on an older machine), and the host was skipped as "not found".
-pub(crate) const REMOTE_PATH: &str =
-    "export PATH=\"$HOME/.bn/bin:$HOME/.bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\";";
+pub(crate) use bn_core::worker::transport::REMOTE_PATH;
 
 /// Where the message went, or why it could not.
 pub(crate) enum Relay {
