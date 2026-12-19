@@ -1,8 +1,11 @@
 //! Count SSH invocations, not network handshakes: OpenSSH owns connection reuse.
 
 use anyhow::{ensure, Context, Result};
+use bn_core::worker::transport::shq;
 use bn_e2e::{proof, shims::Behavior, Sandbox};
 use std::net::TcpListener;
+use std::path::Path;
+use std::process::Stdio;
 use std::time::Duration;
 
 fn ssh_calls(sb: &Sandbox) -> Vec<String> {
@@ -12,17 +15,21 @@ fn ssh_calls(sb: &Sandbox) -> Vec<String> {
         .collect()
 }
 
-#[test]
-#[ignore = "e2e: needs a built workspan binary"]
-fn connect_picker_and_attach_cost() -> Result<()> {
+fn sandbox() -> Result<Sandbox> {
     let sb = Sandbox::new()?;
     std::fs::create_dir_all(sb.path("home/.ssh"))?;
     std::fs::write(
         sb.path("home/.ssh/config"),
         "Host fixture\n  HostName fixture.invalid\n",
     )?;
-    sb.fake_agent("ssh", &Behavior::Succeed)?;
+    Ok(sb)
+}
 
+#[test]
+#[ignore = "e2e: needs a built workspan binary"]
+fn connect_picker_and_attach_cost() -> Result<()> {
+    let sb = sandbox()?;
+    sb.fake_agent("ssh", &Behavior::Succeed)?;
     let list = sb.workspan(["machine", "connect", "--pick-stage", "list"])?;
     list.expect_success()?;
     ensure!(list.stdout.contains("fixture") && ssh_calls(&sb).is_empty());
@@ -53,48 +60,154 @@ fn connect_picker_and_attach_cost() -> Result<()> {
         ssh_calls(&sb).len() == previews + 3,
         "direct attach retried a failed login"
     );
-    if proof::tmux_available() {
-        let binary = sb.path("home/.config/bn/workspan");
-        sb.tmux(&["new-session", "-d", "-s", "client", "sleep", "30"])?;
-        // The legacy wrapper assigns `status`, which is read-only in zsh.
-        sb.tmux(&["set-option", "-g", "default-shell", "/bin/sh"])?;
-        let start = sb.tmux(&[
-            "new-window",
-            "-d",
+    Ok(())
+}
+
+fn open_view(sb: &Sandbox, options: &[&str]) -> Result<()> {
+    let binary = sb.path("home/.config/bn/workspan");
+    let repo = sb.repo();
+    let mut args = vec![
+        "new-window",
+        "-dP",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        "client:",
+        "-c",
+        repo.to_str().context("sandbox path")?,
+        binary.to_str().context("binary path")?,
+        "machine",
+        "connect",
+        "--window",
+        "fixture",
+    ];
+    args.extend_from_slice(options);
+    let start = sb.tmux(&args)?;
+    ensure!(start.status.success(), "cannot start view: {start:?}");
+    let id = String::from_utf8(start.stdout)?;
+    sb.wait_for("picker exit", Duration::from_secs(5), |s| {
+        s.tmux(&[
+            "list-panes",
             "-t",
             "client:",
-            "-c",
-            sb.repo().to_str().context("sandbox path")?,
-            binary.to_str().context("binary path")?,
-            "machine",
-            "connect",
-            "--window",
-            "fixture",
-        ])?;
-        ensure!(
-            start.status.success(),
-            "failed to create isolated client: {start:?}"
-        );
-        sb.wait_for("managed SSH attempt", Duration::from_secs(5), |s| {
-            ssh_calls(s).len() > previews + 3
-        })?;
-        let panes = sb.tmux(&["list-panes", "-a", "-F", "#{pane_id} #{session_name}"])?;
-        let output = String::from_utf8(panes.stdout)?;
-        let pane = output
-            .lines()
-            .find_map(|row| {
-                row.split_once(' ')
-                    .filter(|(_, session)| session.contains("fixture"))
-                    .map(|(id, _)| id)
-            })
-            .context("no managed view")?;
-        sb.wait_for("managed failure", Duration::from_secs(3), |s| {
-            s.capture_pane(pane)
-                .is_ok_and(|text| text.contains("exit this local shell"))
+            "-s",
+            "-F",
+            "#{pane_id}:#{pane_dead}",
+        ])
+        .is_ok_and(|o| {
+            o.status.success()
+                && !String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .any(|p| p == format!("{}:0", id.trim()))
         })
-        .with_context(|| format!("pane: {:?}", sb.capture_pane(pane)))?;
-        eprintln!("SSH exit 255: direct attach exited; managed view offered a local shell");
+    })?;
+    let failure = sb.capture_pane(id.trim())?;
+    ensure!(failure.is_empty(), "picker failed: {failure}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "e2e: needs a built workspan binary and tmux"]
+fn managed_view_reconnects_without_recreating_or_upgrading_access() -> Result<()> {
+    // Run the test binary itself as the shim payload, inside the managed pane.
+    if let Some(log) = std::env::var_os("BN_E2E_DROP_SSH") {
+        if bn_e2e::shims::calls(Path::new(&log))
+            .iter()
+            .filter(|(name, _, _)| name == "ssh")
+            .count()
+            == 1
+        {
+            println!("\x1b[?1049hremote tmux");
+            eprintln!("client_loop: send disconnect: Broken pipe");
+            std::process::exit(255);
+        }
+        return Ok(());
     }
+    if !proof::tmux_available() {
+        return Ok(());
+    }
+    let sb = sandbox()?;
+    sb.tmux(&["new-session", "-d", "-s", "client", "sleep", "30"])?;
+    sb.tmux(&["set-option", "-g", "detach-on-destroy", "off"])?;
+    sb.tmux(&["set-window-option", "-g", "remain-on-exit", "failed"])?;
+    let mut client = sb
+        .command(Path::new("tmux"))
+        .args(["-C", "attach-session", "-t", "client"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()?;
+    sb.wait_for("control client", Duration::from_secs(5), |s| {
+        s.tmux(&["list-clients"])
+            .is_ok_and(|o| !o.stdout.is_empty())
+    })?;
+    let exe = shq(&std::env::current_exe()?.to_string_lossy());
+    sb.fake_agent("ssh", &Behavior::Script(format!(
+        "exec env BN_E2E_DROP_SSH=\"$CALLS\" {exe} --ignored --exact managed_view_reconnects_without_recreating_or_upgrading_access --nocapture"
+    )))?;
+    open_view(&sb, &[])?;
+    sb.wait_for("retry and normal detach", Duration::from_secs(8), |s| {
+        ssh_calls(s).len() >= 2
+            && s.tmux_sessions()
+                .is_ok_and(|sessions| sessions == ["client"])
+    })
+    .with_context(|| {
+        format!(
+            "sessions: {:?}, calls: {:?}",
+            sb.tmux_sessions(),
+            ssh_calls(&sb)
+        )
+    })?;
+    let calls = ssh_calls(&sb);
+    ensure!(
+        calls.len() == 2
+            && calls[0].contains("new-session -A")
+            && !calls[0].contains("BatchMode=yes")
+    );
+    ensure!(
+        calls[1].contains("BatchMode=yes")
+            && calls[1].contains("attach-session -t '=bn:'")
+            && !calls[1].contains("new-session")
+    );
+
+    // A leftover user shell with the same display label is not a managed view.
+    sb.tmux(&[
+        "new-session",
+        "-d",
+        "-s",
+        "host:fixture:bn:rw",
+        "sleep",
+        "30",
+    ])?;
+    sb.fake_agent("ssh", &Behavior::Hang)?;
+    open_view(&sb, &[])?;
+    sb.wait_for("live managed view", Duration::from_secs(5), |s| {
+        ssh_calls(s).len() >= 3
+    })
+    .with_context(|| {
+        format!(
+            "windows: {:?} calls: {:?}",
+            sb.tmux_windows(),
+            ssh_calls(&sb)
+        )
+    })?;
+    open_view(&sb, &[])?;
+    open_view(&sb, &["--read-only"])?;
+    open_view(&sb, &["--session", "other.dev"])?;
+    sb.wait_for("distinct view keys", Duration::from_secs(5), |s| {
+        ssh_calls(s).len() >= 5
+    })?;
+    let calls = ssh_calls(&sb);
+    ensure!(
+        calls.len() == 5 && sb.tmux_sessions()?.len() == 5,
+        "{calls:?}"
+    );
+    ensure!(calls
+        .iter()
+        .any(|a| a.contains("attach-session -r -t '=bn:'") && !a.contains("SHELL")));
+    ensure!(calls
+        .iter()
+        .any(|a| a.contains("attach-session -t '=other.dev:'")));
+    client.wait()?;
     Ok(())
 }
 

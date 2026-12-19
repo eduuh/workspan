@@ -39,11 +39,15 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
         CmdAutomation::Connect {
             host,
             window,
+            session,
             read_only,
+            supervise,
             pick_stage,
         } => {
             if let Some(s) = pick_stage {
                 connect::stage(cfg, s, host.as_deref())
+            } else if let (true, Some(alias)) = (window, host.as_deref()) {
+                connect::managed(cfg, alias, session.as_deref(), read_only, supervise)
             } else {
                 connect::run(cfg, host.as_deref(), window, read_only)
             }

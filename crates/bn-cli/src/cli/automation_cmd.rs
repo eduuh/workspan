@@ -69,22 +69,22 @@ pub(crate) enum CmdAutomation {
     },
     /// Remote connect (the cross-machine `tat`): an fzf picker over your `~/.ssh/config` hosts
     /// (enriched by config.toml `[hosts]`), preview shows the remote's live `workspan summary`. ↵ or
-    /// `workspan connect <alias>` opens `ssh -t` into `tmux new-session -A -s workspan` on the target, so a
-    /// dropped pipe re-attaches instead of killing work. Degrades to a plain ssh shell when the
-    /// remote has no tmux, and to a numbered list when fzf is absent. `--window` wraps that
-    /// connection in a local `host:<alias>` tmux session; `--read-only` observes an existing
-    /// remote session without creating one.
+    /// `workspan connect <alias>` attaches to the remote `bn` tmux session, or opens a login
+    /// shell if tmux is unavailable. Use `--window` to reconnect after transport loss.
     Connect {
         /// Host alias to connect to (as named in ~/.ssh/config). Omit for the picker.
         host: Option<String>,
-        /// Open the remote in a dedicated local `host:<alias>` tmux session. Inside tmux, create
-        /// or switch to that session; outside tmux, attach to it.
+        /// Open or focus a managed tmux view. Reconnect to the same remote session after a drop.
         #[arg(long)]
         window: bool,
-        /// Attach to the remote `workspan` tmux session read-only. If it does not exist, degrade to the
-        /// remote login shell instead of creating it.
+        /// Attach to this exact existing remote tmux session instead of creating or attaching to `bn`.
+        #[arg(long, requires_all = ["host", "window"])]
+        session: Option<String>,
+        /// Observe an existing session only. Never create a session or fall back to a writable shell.
         #[arg(long)]
         read_only: bool,
+        #[arg(long, hide = true, requires_all = ["host", "window"], conflicts_with = "pick_stage")]
+        supervise: bool,
         /// Internal: the fzf callback stage a `connect` session re-invokes (list/preview).
         #[arg(long, hide = true, value_enum)]
         pick_stage: Option<connect::ConnectStage>,

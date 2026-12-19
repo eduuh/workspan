@@ -216,16 +216,13 @@ fn root_picker_lists_only_fresh_connected_mesh_machines() -> anyhow::Result<()> 
     )?;
     sb.fake_agent(
         "tmux",
-        &bn_e2e::shims::Behavior::Script(
-            "if [ \"$1\" = list-sessions ]; then printf 'host:online\\t$99\\n'; fi\nexit 0\n"
-                .to_string(),
-        ),
+        &bn_e2e::shims::Behavior::Script("printf '%%99\\t0\\t321\\t321:online:bn:rw\\n'".into()),
     )?;
     sb.workspan(["tat", "mesh:online"])?.expect_success()?;
     assert!(sb
         .shim_calls()
         .iter()
-        .any(|(binary, _, args)| { binary == "tmux" && args == "attach-session -t $99" }));
+        .any(|(binary, _, args)| { binary == "tmux" && args == "attach-session -t %99" }));
     std::fs::remove_file(sb.path("shims/tmux"))?;
 
     std::fs::File::open(&status)?.set_times(
