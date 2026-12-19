@@ -21,6 +21,16 @@ struct Owner<'a> {
 }
 
 impl Owner<'_> {
+    fn snapshot(&self, path: &std::path::Path, previous: &mut Vec<u8>) -> Result<()> {
+        let rows: Vec<_> = self.entries.values().map(|e| &e.row).collect();
+        let bytes = serde_json::to_vec(&rows)?;
+        if bytes != *previous {
+            bn_core::fs::write_atomic(path, &bytes)?;
+            *previous = bytes;
+        }
+        Ok(())
+    }
+
     fn link(&mut self, spec: &Spec) -> Result<ssh::Link> {
         if !spec.reverse {
             ssh::available(spec)?;
@@ -97,6 +107,21 @@ impl Owner<'_> {
                     .collect())
             }
             Request::Add(spec, consumer) => self.add(spec, consumer)?,
+            Request::Restore(spec) => {
+                spec.validate()?;
+                if spec.reverse
+                    || spec.host != self.host
+                    || !store::pins()?.contains_key(&spec.id())
+                {
+                    return Err(error("invalid_pin", "not a saved local forward"));
+                }
+                let entry = self.entries.entry(spec.id()).or_insert_with(|| Entry {
+                    row: spec.row("pending"),
+                    link: None,
+                });
+                entry.row.consumers.insert(super::CLI.into());
+                entry.row.clone()
+            }
             Request::Remove(id, consumer) => self.remove(&id, &consumer)?,
             Request::Check(id) => {
                 let entry = self
@@ -114,6 +139,22 @@ impl Owner<'_> {
     }
 
     fn check_children(&mut self) {
+        let mut abandoned = Vec::new();
+        for (id, entry) in &self.entries {
+            for name in &entry.row.consumers {
+                if let Some(pid) = name
+                    .strip_prefix("plan:")
+                    .and_then(|pid| pid.parse::<i32>().ok())
+                {
+                    if pid > 0 && !bn_core::signal::process_exists(pid) {
+                        abandoned.push((id.clone(), name.clone()));
+                    }
+                }
+            }
+        }
+        for (id, name) in abandoned {
+            let _ = self.remove(&id, &name);
+        }
         if self.connection.as_mut().is_some_and(|c| !c.alive()) {
             self.connection.take();
         }
@@ -176,6 +217,9 @@ fn read(stream: &UnixStream) -> Result<Request> {
 pub(super) fn serve(host: &str) -> Result<()> {
     let socket = store::socket(host)?;
     let _guard = store::lock(&socket.with_extension("owner"), false)?;
+    let snapshot = socket.with_extension("json");
+    let mut previous = Vec::new();
+    let _ = fs::remove_file(&snapshot);
     match socket.symlink_metadata() {
         Ok(meta) if meta.file_type().is_socket() => fs::remove_file(&socket)?,
         Ok(_) => return Err(error("storage", "unexpected file at owner socket")),
@@ -206,10 +250,12 @@ pub(super) fn serve(host: &str) -> Result<()> {
                 let reply = read(&stream).and_then(|request| owner.handle(request));
                 if owner.entries.is_empty() {
                     owner.connection.take();
+                    let _ = fs::remove_file(&snapshot);
                     fs::remove_file(&socket)?;
                     serde_json::to_writer(stream, &reply)?;
                     return Ok(());
                 }
+                owner.snapshot(&snapshot, &mut previous)?;
                 let _ = serde_json::to_writer(stream, &reply);
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -218,6 +264,7 @@ pub(super) fn serve(host: &str) -> Result<()> {
         if owner.entries.is_empty() {
             break;
         }
+        owner.snapshot(&snapshot, &mut previous)?;
         if Instant::now() >= next && owner.entries.values().any(|e| e.link.is_none()) {
             delay = if owner.recover() {
                 1
@@ -225,8 +272,10 @@ pub(super) fn serve(host: &str) -> Result<()> {
                 (delay * 2).min(30)
             };
             next = Instant::now() + Duration::from_secs(delay);
+            owner.snapshot(&snapshot, &mut previous)?;
         }
     }
+    let _ = fs::remove_file(snapshot);
     fs::remove_file(socket)?;
     Ok(())
 }

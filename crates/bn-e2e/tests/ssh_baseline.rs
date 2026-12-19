@@ -35,9 +35,13 @@ fn connect_picker_and_attach_cost() -> Result<()> {
     ensure!(list.stdout.contains("fixture") && ssh_calls(&sb).is_empty());
     sb.workspan(["machine", "connect", "--pick-stage", "preview", "fixture"])?
         .expect_success()?;
-    let previews = ssh_calls(&sb).len();
-    ensure!(previews <= 1, "unexpected picker fan-out: {previews}");
-    eprintln!("SSH calls: list=0 preview={previews}");
+    ensure!(ssh_calls(&sb).is_empty(), "passive preview started SSH");
+    sb.workspan(["machine", "connect", "--pick-stage", "refresh", "fixture"])?
+        .expect_success()?;
+    ensure!(
+        ssh_calls(&sb).len() == 1,
+        "refresh did not probe just one host"
+    );
 
     for stage in ["first attach", "repeat attach"] {
         let before = ssh_calls(&sb).len();
@@ -57,7 +61,7 @@ fn connect_picker_and_attach_cost() -> Result<()> {
     let dropped = sb.workspan(["machine", "connect", "fixture"])?;
     ensure!(dropped.code != Some(0) && dropped.stderr.contains("fixture"));
     ensure!(
-        ssh_calls(&sb).len() == previews + 3,
+        ssh_calls(&sb).len() == 4,
         "direct attach retried a failed login"
     );
     Ok(())
@@ -213,8 +217,11 @@ fn managed_view_reconnects_without_recreating_or_upgrading_access() -> Result<()
 
 #[test]
 #[ignore = "e2e: needs a built workspan binary"]
-fn plan_forward_on_an_occupied_local_port() -> Result<()> {
-    let sb = Sandbox::new()?;
+fn plan_view_never_opens_an_unrelated_local_listener() -> Result<()> {
+    if !proof::tmux_available() {
+        return Ok(());
+    }
+    let sb = sandbox()?;
     let busy = TcpListener::bind(("127.0.0.1", 0))?;
     let port = busy.local_addr()?.port().to_string();
     sb.fake_agent("ssh", &Behavior::Fail(255))?;
@@ -222,33 +229,16 @@ fn plan_forward_on_an_occupied_local_port() -> Result<()> {
     for name in browsers {
         sb.fake_agent(name, &Behavior::Succeed)?;
     }
-    let mut child = sb
-        .command(&sb.path("home/.config/bn/workspan"))
-        .args(["plan", "view", "--host", "fixture", "--port", &port])
-        .spawn()?;
-    let outcome = sb.wait_for("forward retry", Duration::from_secs(10), |s| {
-        ssh_calls(s).len() >= 2
-    });
-    let _ = child.kill();
-    child.wait()?;
-    outcome?;
-    let attempts = ssh_calls(&sb);
-    let opened = sb
+    let outcome = sb.workspan(["plan", "view", "--host", "fixture", "--port", &port])?;
+    ensure!(
+        outcome.code == Some(1) && outcome.stderr.contains("already in use"),
+        "{}",
+        outcome.output()
+    );
+    ensure!(ssh_calls(&sb).is_empty());
+    ensure!(!sb
         .shim_calls()
         .iter()
-        .filter(|(name, _, _)| browsers.contains(&name.as_str()))
-        .count();
-    eprintln!(
-        "Occupied port: {} forward attempts, {opened} browser requests",
-        attempts.len()
-    );
-    ensure!(attempts
-        .iter()
-        .all(|args| args.contains("ExitOnForwardFailure=yes")
-            && args.contains(&format!("-L {port}:127.0.0.1:{port}"))));
-    ensure!(
-        opened <= 1,
-        "a failed forward reopened the browser on retry"
-    );
+        .any(|(name, _, _)| browsers.contains(&name.as_str())));
     Ok(())
 }

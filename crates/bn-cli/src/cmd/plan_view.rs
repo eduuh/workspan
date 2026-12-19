@@ -10,7 +10,8 @@
 use bn_core::resolver::{Config, Resolved};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+#[cfg(test)]
+use std::time::Duration;
 
 /// Exit code of the remote script when the branch has no plan HTML there.
 const NOPLAN: i32 = 5;
@@ -18,7 +19,9 @@ const NOPLAN: i32 = 5;
 /// Newest `*.html` at most three levels under `dir`.
 fn newest_html(dir: &Path) -> Option<PathBuf> {
     fn walk(dir: &Path, depth: u8, best: &mut Option<(std::time::SystemTime, PathBuf)>) {
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
         for e in entries.flatten() {
             let p = e.path();
             if p.is_dir() && depth < 3 {
@@ -67,7 +70,8 @@ pub(crate) fn split_remote(out: &[u8]) -> Option<(String, Vec<u8>)> {
 
 /// Open a file or URL in this machine's browser: the Windows one from WSL, else `open` / `xdg-open`.
 pub(super) fn open_here(target: &str) -> bool {
-    let wsl = std::fs::read_to_string("/proc/version").is_ok_and(|v| v.to_lowercase().contains("microsoft"));
+    let wsl = std::fs::read_to_string("/proc/version")
+        .is_ok_and(|v| v.to_lowercase().contains("microsoft"));
     let run = |bin: &str, arg: &str| {
         Command::new(bin)
             .arg(arg)
@@ -113,36 +117,6 @@ fn fail(msg: &str) -> ! {
     std::process::exit(1);
 }
 
-/// Forward `port` from `host` until Ctrl-C, opening the page once it answers.
-fn forward_port(host: &str, port: u16) -> ! {
-    let url = format!("http://localhost:{port}");
-    let mut opened = false;
-    loop {
-        let child = Command::new("ssh")
-            .args(["-N", "-o", "ControlPath=none", "-o", "ExitOnForwardFailure=yes"])
-            .args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"])
-            .args(["-L", &format!("{port}:127.0.0.1:{port}"), host])
-            .stdin(Stdio::null())
-            .spawn();
-        let Ok(mut child) = child else { fail("could not start ssh") };
-        if !opened {
-            let deadline = Instant::now() + Duration::from_secs(15);
-            while Instant::now() < deadline
-                && std::net::TcpStream::connect(("127.0.0.1", port)).is_err()
-            {
-                std::thread::sleep(Duration::from_millis(250));
-            }
-            opened = open_here(&url);
-            eprintln!("workspan plan view: {url} forwarded from {host}; Ctrl-C stops it");
-        }
-        let status = child.wait();
-        eprintln!(
-            "workspan plan view: the forward to {host}:{port} ended ({status:?}); forwarding again in 3s (Ctrl-C to stop)"
-        );
-        std::thread::sleep(Duration::from_secs(3));
-    }
-}
-
 pub(crate) fn run(cfg: &Config, ctx: &Resolved, host: Option<&str>, port: Option<u16>) -> ! {
     if let Some(h) = host {
         if !crate::cmd::agent::safe_ssh_host(h) {
@@ -150,7 +124,13 @@ pub(crate) fn run(cfg: &Config, ctx: &Resolved, host: Option<&str>, port: Option
         }
     }
     match (host, port) {
-        (Some(h), Some(p)) => forward_port(h, p),
+        #[cfg(unix)]
+        (Some(h), Some(p)) => match super::ports::plan_view(cfg, h, p) {
+            Ok(()) => std::process::exit(0),
+            Err(message) => fail(&message),
+        },
+        #[cfg(not(unix))]
+        (Some(_), Some(_)) => fail("managed ports require Unix sockets and tmux; use WSL"),
         (None, Some(p)) => {
             open_here(&format!("http://localhost:{p}"));
             std::process::exit(0);
@@ -160,7 +140,11 @@ pub(crate) fn run(cfg: &Config, ctx: &Resolved, host: Option<&str>, port: Option
                 fail("no plan HTML in this branch's note folder yet");
             };
             println!("{}", file.display());
-            std::process::exit(if open_here(&file.to_string_lossy()) { 0 } else { 1 });
+            std::process::exit(if open_here(&file.to_string_lossy()) {
+                0
+            } else {
+                1
+            });
         }
         (Some(h), None) => {
             let root = cfg
@@ -187,7 +171,11 @@ pub(crate) fn run(cfg: &Config, ctx: &Resolved, host: Option<&str>, port: Option
                 fail(&format!("writing {}: {e}", local.display()));
             }
             println!("{}", local.display());
-            std::process::exit(if open_here(&local.to_string_lossy()) { 0 } else { 1 });
+            std::process::exit(if open_here(&local.to_string_lossy()) {
+                0
+            } else {
+                1
+            });
         }
     }
 }

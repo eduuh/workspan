@@ -21,8 +21,10 @@ mod view;
 pub enum ConnectStage {
     /// Emit the host row list (the fzf `start` reload feed).
     List,
-    /// Render the preview panel for the focused host: config facts + a live remote probe.
+    /// Show local configuration and cached status only.
     Preview,
+    /// Explicit live probe of the selected peer.
+    Refresh,
 }
 
 /// PATH prelude for remote one-shot commands: `ssh <host> '<cmd>'` runs a non-login shell whose
@@ -315,6 +317,7 @@ pub fn stage(cfg: &Config, stage: ConnectStage, host: Option<&str>) {
     match stage {
         ConnectStage::List => build_list(cfg),
         ConnectStage::Preview => preview(cfg, host.unwrap_or("")),
+        ConnectStage::Refresh => refresh(cfg, host.unwrap_or("")),
     }
 }
 
@@ -349,9 +352,6 @@ fn build_list(cfg: &Config) {
     }
 }
 
-/// The preview panel: connection facts from config, then a live probe of the remote's
-/// `workspan summary` (its status/agents dashboard), degrading to `uptime` when workspan is absent
-/// and to "unreachable" when ssh fails.
 fn preview(cfg: &Config, alias: &str) {
     if alias.is_empty() {
         return;
@@ -372,7 +372,12 @@ fn preview(cfg: &Config, alias: &str) {
     if !h.registered {
         println!("{}", ink.meta("not in [hosts] — connect still works"));
     }
-    println!();
+    crate::tat::mesh::preview(alias);
+}
+
+pub(crate) fn refresh(cfg: &Config, alias: &str) {
+    let h = find_host(cfg, alias);
+    let ink = style::Ink::always();
     // Live probe. BatchMode keeps a password prompt from wedging the preview pane; a short
     // ConnectTimeout keeps an unreachable box from freezing the picker.
     let remote_cmd = if h.extra.bn == Some(false) {
@@ -403,7 +408,7 @@ fn preview(cfg: &Config, alias: &str) {
     }
 }
 
-/// Interactive host picker: fzf over the row list with a live preview; a plain numbered list
+/// Interactive host picker: fzf over the row list with a cached preview; a plain numbered list
 /// read from stdin when fzf is absent.
 fn pick(cfg: &Config, window: bool, read_only: bool) {
     let all = load_hosts(cfg);
@@ -418,7 +423,10 @@ fn pick(cfg: &Config, window: bool, read_only: bool) {
         .arg("--reverse")
         .arg("--ansi")
         .arg("--delimiter=\t")
-        .arg("--header=Enter: connect (ssh + tmux)")
+        .arg("--header=Enter: connect (ssh + tmux) | Ctrl-R: check selected host")
+        .arg(format!(
+            "--bind=ctrl-r:preview({workspan} connect --pick-stage refresh {{1}})"
+        ))
         .arg(format!(
             "--preview={workspan} connect --pick-stage preview {{1}}"
         ))

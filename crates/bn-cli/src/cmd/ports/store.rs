@@ -150,12 +150,25 @@ pub(super) fn one(host: &str, request: Request) -> Result<Row> {
     let _guard = lock(&path.with_extension("lock"), true)?;
     let stream = match connect(&path)? {
         Some(s) => s,
-        None if matches!(request, Request::Add(..)) => start(host, &path)?,
+        None if matches!(request, Request::Add(..) | Request::Restore(_)) => start(host, &path)?,
         None => return Err(error("not_active", "no active mapping for that host")),
     };
     exchange(stream, request)?
         .pop()
         .ok_or_else(|| error("not_active", host))
+}
+
+// Never queue a passive preview behind a reconnect or a slow control operation.
+pub(super) fn cached(host: &str) -> Result<Vec<Row>> {
+    let socket = socket(host)?;
+    if !socket.exists() || lock(&socket.with_extension("owner"), false).is_ok() {
+        return Ok(Vec::new());
+    }
+    match fs::read(socket.with_extension("json")) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+    }
 }
 
 pub(super) fn live() -> Result<Vec<Row>> {

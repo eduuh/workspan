@@ -192,6 +192,14 @@ fn forwards_share_one_transport_and_restore_only_pins() -> Result<()> {
             .any(|(_, _, url)| url == &format!("http://127.0.0.1:{local}/web"))
     })?;
     success(&sb, &["pin", id])?;
+    let preview = sb.workspan(["machine", "connect", "--pick-stage", "preview", "fixture"])?;
+    ensure!(
+        preview
+            .stdout
+            .contains(&format!(":{local} -> :{remote}  active pinned")),
+        "{}",
+        preview.output()
+    );
     let second = success(
         &sb,
         &["forward", "fixture", &remote, "--local", &free_port()?],
@@ -225,13 +233,18 @@ fn forwards_share_one_transport_and_restore_only_pins() -> Result<()> {
         "reverse survived disconnect"
     );
     request(&local)?;
+    sb.tmux(&["new-session", "-d", "-s", "workspace", "sleep", "60"])?;
     success(&sb, &["stop", id])?;
     ensure!(success(&sb, &["list"])?[0]["state"] == "stopped");
     let replacement = TcpListener::bind(format!("127.0.0.1:{local}"))?;
     ensure!(ports(&sb, &["open", id])?["error"]["code"] == "not_active");
     ensure!(success(&sb, &["restore"])?[0]["reason"] == "port_in_use");
     drop(replacement);
-    ensure!(success(&sb, &["restore"])?[0]["state"] == "active");
+    ensure!(success(&sb, &["restore", "--startup"])?[0]["state"] == "pending");
+    ensure!(success(&sb, &["restore", "--startup"])? == serde_json::json!([]));
+    sb.wait_for("restored mapping", Duration::from_secs(10), |s| {
+        success(s, &["list"]).is_ok_and(|rows| rows[0]["state"] == "active")
+    })?;
     success(&sb, &["unpin", id])?;
     request(&local)?;
     success(&sb, &["stop", id])?;

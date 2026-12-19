@@ -117,7 +117,11 @@ pub(crate) enum PortsCmd {
     /// Remove the saved pin without stopping a live forward.
     Unpin { id: String },
     /// Resume pinned local forwards; never remap a port silently.
-    Restore,
+    Restore {
+        /// Claim this tmux server's startup once and queue offline pins.
+        #[arg(long)]
+        startup: bool,
+    },
     #[command(hide = true)]
     Owner { host: String },
     #[command(hide = true)]

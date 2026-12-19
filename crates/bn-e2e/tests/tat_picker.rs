@@ -192,7 +192,7 @@ fn assert_says(run: &Run, what: &str) -> anyhow::Result<()> {
 
 #[test]
 #[ignore = "e2e: needs a built workspan binary"]
-fn root_picker_lists_only_fresh_connected_mesh_machines() -> anyhow::Result<()> {
+fn root_picker_shows_all_configured_hosts_without_connecting() -> anyhow::Result<()> {
     require_tmux!();
     let sb = Sandbox::new()?;
     std::fs::create_dir_all(sb.path("home/.ssh"))?;
@@ -203,12 +203,13 @@ fn root_picker_lists_only_fresh_connected_mesh_machines() -> anyhow::Result<()> 
          # >>> bn mesh offline >>>\nHost offline\nHostName offline.example\n",
     )?;
     let status = sb.path("home/.cache/bn/tunnels.status");
+    sb.fake_agent("ssh", &bn_e2e::shims::Behavior::Fail(255))?;
     std::fs::write(&status, "online ok\nonline ok\noffline down\nunknown ok\n")?;
     sb.tmux(&["new-session", "-d", "-s", "host:offline"])?;
     let list = sb.workspan(["tat", "--pick-stage", "list"])?;
     assert_says(&list, "online (mesh)")?;
     assert_eq!(list.stdout.matches("\tmesh:online").count(), 1);
-    assert!(!list.stdout.contains("offline"), "{}", list.stdout);
+    assert_says(&list, "offline (mesh)  offline")?;
     assert!(!list.stdout.contains("unknown"), "{}", list.stdout);
     assert_says(
         &sb.workspan(["tat", "mesh:online", "--pick-stage", "preview"])?,
@@ -230,7 +231,9 @@ fn root_picker_lists_only_fresh_connected_mesh_machines() -> anyhow::Result<()> 
             .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(601)),
     )?;
     let stale = sb.workspan(["tat", "--pick-stage", "list"])?;
-    assert!(!stale.stdout.contains("mesh:"), "{}", stale.stdout);
+    assert_says(&stale, "online (mesh)  stale")?;
+    assert_says(&stale, "offline (mesh)  stale")?;
+    assert!(!sb.shim_calls().iter().any(|(name, _, _)| name == "ssh"));
     sb.assert_host_untouched()
 }
 

@@ -68,7 +68,7 @@ pub(crate) enum CmdAutomation {
         pick_arg: Option<String>,
     },
     /// Remote connect (the cross-machine `tat`): an fzf picker over your `~/.ssh/config` hosts
-    /// (enriched by config.toml `[hosts]`), preview shows the remote's live `workspan summary`. ↵ or
+    /// (enriched by config.toml `[hosts]`), cached preview, Ctrl-R for a live summary. Enter or
     /// `workspan connect <alias>` attaches to the remote `bn` tmux session, or opens a login
     /// shell if tmux is unavailable. Use `--window` to reconnect after transport loss.
     Connect {

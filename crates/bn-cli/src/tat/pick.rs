@@ -46,6 +46,12 @@ fn native_top_level(cfg: &Config, roots: &Roots, root_opt: Option<&str>) -> Opti
         .preview(50, move |r: &String| {
             tat_stage_output(root_opt, Some(r), "preview", None)
         })
+        .bind(Key::Ctrl('o'), "machine actions", |ctx| {
+            let Some(row) = ctx.focused.filter(|r| r.starts_with("mesh:")).cloned() else {
+                return Action::Stay;
+            };
+            Action::Suspend(Box::new(move || super::mesh::actions(cfg, &row)))
+        })
         .bind(Key::Ctrl('x'), "kill session", |ctx| match ctx.focused {
             Some(r) => {
                 kill_from_line(r);
@@ -79,6 +85,9 @@ fn fzf_top_level(cfg: &Config, roots: &Roots, root_opt: Option<&str>) -> Option<
         .arg("--preview-window=right:50%:wrap")
         .arg(format!(
             "--bind=start:reload({workspan} tat{root_flag} --pick-stage list)"
+        ))
+        .arg(format!(
+            "--bind=ctrl-o:execute({workspan} tat{root_flag} --pick-stage machine {{-1}})+refresh-preview"
         ))
         .arg(format!(
             "--bind=ctrl-x:execute-silent({workspan} tat{root_flag} --pick-stage kill {{-1}})+reload({workspan} tat{root_flag} --pick-stage list)"
