@@ -93,6 +93,36 @@ fn workiq_jobs_skip_unregistered_repos_then_record_one_no_tool_run() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn recipe_steps_stream_into_one_scoped_cron_event() {
+    use bn_core::test_support::{config, env_lock, EnvGuard};
+    let _lock = env_lock();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let _state = EnvGuard::set("BN_STATE_DIR", root.join("state"));
+    let _config = EnvGuard::set("BN_CONFIG_DIR", root.join("config"));
+    let _agents = EnvGuard::set("BN_AGENTS_DIR", root.join("agents"));
+    let _jobs = EnvGuard::set("BN_JOBS_DIR", root.join("shipped"));
+    let jobs = root.join("jobs/demo");
+    std::fs::create_dir_all(&jobs).unwrap();
+    std::fs::write(
+        jobs.join("recipe-test.json"),
+        r#"{"steps":[{"argv":["printf","first\n"]},{"argv":["printf","$HOME\n"]},{"argv":["false"]}]}"#,
+    ).unwrap();
+    let cfg = config(root);
+    let ctx = Resolved {
+        repo: "demo".into(),
+        branch: "topic".into(),
+    };
+    assert_eq!(run_job(&cfg, Some(&ctx), "recipe-test"), 1);
+    let rows = run_events("recipe-test");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].fields["scope"], "repo");
+    assert_eq!(rows[0].fields["branch"], "topic");
+    assert_eq!(rows[0].fields["output_tail"], "first\n$HOME");
+}
+
 #[test]
 fn named_agents_use_one_recorded_execution_boundary() {
     let _lock = bn_core::test_support::env_lock();

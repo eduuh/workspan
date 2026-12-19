@@ -10,6 +10,8 @@ mod run;
 #[cfg(unix)]
 mod runs;
 #[cfg(unix)]
+mod setup;
+#[cfg(unix)]
 mod window;
 
 /// The tmux status line and runs picker must never dispatch a worktree's `runs.sh`.
@@ -97,6 +99,7 @@ fn execute(
         return match cmd.name.as_str() {
             "run" => run::parse(args, cwd, ctx),
             "runs" => runs::parse(args, ctx, _json),
+            "setup-workspan" => setup::parse(args, cwd, ctx),
             "window" => window::parse(args, cwd, ctx),
             _ => unreachable!(),
         };

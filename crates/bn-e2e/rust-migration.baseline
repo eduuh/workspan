@@ -43,8 +43,6 @@ embedded 1 crates/bn-cli/src/tat/codespaces.rs
 embedded 1 crates/bn-core/src/worker/spawn.rs
 embedded 1 crates/bn-wt/src/wt/cleanup.rs
 embedded 1 crates/bn-wt/src/wt/reclaim.rs
-embedded 2 crates/bn-wt/src/wt_pool/warm.rs
-embedded 2 crates/bn-wt/src/wt_pool/warm/backfill.rs
 
 # Hooks, identity and workflow helpers -> native hook, PR and setup commands
 embedded 10 .claude/settings.json

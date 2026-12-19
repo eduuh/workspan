@@ -65,21 +65,21 @@ pub(crate) enum CmdMisc {
         shell: Shell,
     },
 
-    /// Run a worktree's build script — `<branch-artifacts>/jobs/<name>.sh` resolved branch → repo → global,
-    /// with `build` as the default and `--repo`/`--branch` for callers whose cwd can't answer it.
+    /// Run a .json build recipe or a user .sh script, resolved branch → project → repo → global.
+    /// A user script wins within its tier. Use --repo and --branch outside a checkout.
     Build {
         /// Emit a machine-readable JSON envelope instead of human text.
         #[arg(long)]
         json: bool,
-        /// Script name (default `build` → `build.sh`).
+        /// Job name (default `build`).
         name: Option<String>,
-        /// Resolve the script for this repo instead of the current dir (with `--branch`).
+        /// Resolve the job for this repo instead of the current dir (with `--branch`).
         #[arg(long)]
         repo: Option<String>,
         /// Target branch (with `--repo`).
         #[arg(long)]
         branch: Option<String>,
-        /// Extra arguments forwarded to the resolved script unchanged.
+        /// Extra arguments for the selected job.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         argv: Vec<String>,
     },

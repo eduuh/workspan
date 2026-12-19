@@ -28,6 +28,38 @@ fn records(root: &Path) -> Vec<Value> {
 }
 
 #[test]
+fn pooled_start_uses_notes_argv_in_the_checkout_and_honors_a_user_script_override() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let checkout = root.join("worktrees/demo/_pool/3");
+    fs::create_dir_all(&checkout).unwrap();
+    fs::write(checkout.join("marker"), "pool slot\n").unwrap();
+    fs::write(checkout.join("$HOME"), "literal argument\n").unwrap();
+    let jobs = root.join("notes/jobs/demo");
+    fs::create_dir_all(&jobs).unwrap();
+    fs::write(jobs.join("start.json"), r#"{"argv":["cat","marker"]}"#).unwrap();
+    let mut cmd = cli(root);
+    cmd.current_dir(&checkout)
+        .env("BN_WORKTREE_DIR", root.join("worktrees"))
+        .env("BN_NOTES_DIR", root.join("notes"))
+        .args([
+            "build",
+            "--repo",
+            "demo",
+            "--branch",
+            "remote-app",
+            "start",
+            "--",
+            "$HOME",
+        ]);
+    let output = cmd.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"pool slot\nliteral argument\n");
+    fs::write(jobs.join("start.sh"), "exit 37\n").unwrap();
+    assert_eq!(cmd.output().unwrap().status.code(), Some(37));
+}
+
+#[test]
 fn native_run_preserves_arguments_logs_and_task_scope_without_shipped_scripts() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path();

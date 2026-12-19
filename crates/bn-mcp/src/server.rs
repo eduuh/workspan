@@ -414,7 +414,7 @@ impl BnServer {
 
     #[tool(
         name = "workspan_cmd",
-        description = "Foreground command runner (run), retained history (runs), tmux windows (window) and the user's own commands (`cmds/<name>.sh`). Call with no name to list them (name, scope, description, usage). Call with a name and args to run one in this worktree; returns exit_code, stdout and stderr. Prefer a listed command over re-deriving the same steps by hand. Resolved branch -> project -> repo -> global -> built-in; global commands work even when no branch resolves."
+        description = "Foreground command runner (run), retained history (runs), project build job setup (setup-workspan), tmux windows (window) and the user's own commands (`cmds/<name>.sh`). Call with no name to list them (name, scope, description, usage). Call with a name and args to run one in this worktree; returns exit_code, stdout and stderr. Prefer a listed command over re-deriving the same steps by hand. Resolved branch -> project -> repo -> global -> built-in; global commands work even when no branch resolves."
     )]
     async fn workspan_cmd(
         &self,

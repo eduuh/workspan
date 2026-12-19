@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use crate::resolver::{self, Config, JobScope, Resolved};
 
+pub mod build;
 mod records;
 mod timeline;
 
@@ -42,11 +43,13 @@ pub struct CmdRef {
     pub native: bool,
 }
 
-const BUILTINS: [(&str, &str, &str); 3] = [
+const BUILTINS: [(&str, &str, &str); 4] = [
     ("run", "Run a foreground command with live output, private logs, heartbeats and inactivity warnings",
      "run [--label name] [--interval seconds] [--idle-after seconds] [--timeout seconds] [--log path] -- command..."),
     ("runs", "Inspect retained command runs, task timelines, logs and exact-command reruns",
      "runs [--json | --status | --badge | --logs id | --rerun id | --pick] [--timeline TASK_UID [--source NODE=RUNS_ROOT]]"),
+    ("setup-workspan", "Detect project manifests and write declarative build, publish, image and ship jobs in .bn/jobs",
+     "setup-workspan [-n|--dry-run] [-f|--force] [--mcp claude|copilot]"),
     ("window", "Open a tmux window in this repo's session (cwd here), optionally running a command in it; prints the window target",
      "window [-n name] [-d dir] [-f] [-- command...]"),
 ];

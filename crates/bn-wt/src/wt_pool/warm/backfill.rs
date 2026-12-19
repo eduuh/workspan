@@ -239,31 +239,48 @@ fn git(args: &[&str]) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    fn batch_command(mode: &str) -> std::process::Command {
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--ignored", "--nocapture", "blob_batch_child"])
+            .env("WORKSPAN_BATCH_FIXTURE", mode);
+        cmd
+    }
+
+    #[test]
+    #[ignore = "subprocess fixture for the cat-file pipe tests"]
+    fn blob_batch_child() {
+        use std::io::{Read, Write};
+        match std::env::var("WORKSPAN_BATCH_FIXTURE").as_deref() {
+            Ok("failure") => {
+                eprintln!("fetch failed");
+                std::process::exit(7);
+            }
+            Ok("drain") => {
+                std::thread::spawn(|| {
+                    std::thread::sleep(Duration::from_secs(5));
+                    std::process::exit(124);
+                });
+                let bytes = vec![b'x'; 1_048_576];
+                std::io::stdout().write_all(&bytes).unwrap();
+                std::io::stderr().write_all(&bytes).unwrap();
+                let mut input = Vec::new();
+                std::io::stdin().read_to_end(&mut input).unwrap();
+                assert_eq!(input.len(), 205_000);
+            }
+            _ => {}
+        }
+    }
+
     #[test]
     fn blob_batch_drains_output_while_writing_input() {
-        let mut cmd = std::process::Command::new("python3");
-        cmd.args([
-            "-c",
-            r#"import signal, sys
-signal.alarm(5)
-sys.stdout.buffer.write(b"x" * 1048576)
-sys.stdout.buffer.flush()
-sys.stderr.buffer.write(b"x" * 1048576)
-sys.stderr.buffer.flush()
-assert len(sys.stdin.buffer.read()) == 205000
-"#,
-        ]);
+        let mut cmd = batch_command("drain");
         let oids = vec!["a".repeat(40); 5000];
         run_blob_batch(&mut cmd, &oids).expect("all pipes must make progress simultaneously");
     }
 
     #[test]
     fn blob_batch_preserves_child_failure() {
-        let mut cmd = std::process::Command::new("python3");
-        cmd.args([
-            "-c",
-            "import sys; sys.stderr.write('fetch failed'); sys.exit(7)",
-        ]);
+        let mut cmd = batch_command("failure");
         let err = run_blob_batch(&mut cmd, &vec!["a".repeat(40); 5000]).unwrap_err();
         assert!(err.contains("exit status: 7"), "{err}");
         assert!(err.contains("fetch failed"), "{err}");

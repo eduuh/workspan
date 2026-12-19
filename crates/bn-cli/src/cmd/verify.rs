@@ -20,13 +20,54 @@ pub(crate) enum VerifyTarget {
         label: String,
         path: std::path::PathBuf,
     },
+    Recipe {
+        label: String,
+        path: std::path::PathBuf,
+    },
 }
 
 impl VerifyTarget {
+    fn job(label: &str, path: std::path::PathBuf) -> Self {
+        let label = label.to_owned();
+        if path.extension().is_some_and(|ext| ext == "json") {
+            Self::Recipe { label, path }
+        } else {
+            Self::Script { label, path }
+        }
+    }
+
     /// The step label shown while the gate runs.
     pub(crate) fn label(&self) -> &str {
         match self {
-            VerifyTarget::Command { label, .. } | VerifyTarget::Script { label, .. } => label,
+            Self::Command { label, .. }
+            | Self::Script { label, .. }
+            | Self::Recipe { label, .. } => label,
+        }
+    }
+
+    fn execute(
+        &self,
+        cwd: &std::path::Path,
+        mut run: impl FnMut(&mut std::process::Command) -> std::io::Result<i32>,
+    ) -> std::io::Result<i32> {
+        let shell = || std::process::Command::new("/bin/sh");
+        match self {
+            Self::Command { cmd, .. } => run(shell().arg("-c").arg(cmd)),
+            Self::Script { path, .. } => {
+                let snapshot = snapshot_gate_script(path, &std::env::temp_dir())
+                    .unwrap_or_else(|_| path.clone());
+                let result = run(shell().arg(&snapshot));
+                cleanup_snapshot(&snapshot, path);
+                result
+            }
+            Self::Recipe { path, .. } => {
+                // Snapshot the recipe once. A pre-land gate always executes in its
+                // disposable checkout, not in the worktree the file came from.
+                let recipe = bn_core::cmds::build::Recipe::read(path)?;
+                recipe.execute(cwd, &[], &mut |argv| {
+                    run(std::process::Command::new(&argv[0]).args(&argv[1..]))
+                })
+            }
         }
     }
 }
@@ -76,7 +117,7 @@ impl VerifyGate {
                     VerifyTarget::Command { cmd, .. } => {
                         println!("{}. command: {cmd}", index + 1);
                     }
-                    VerifyTarget::Script { label, path } => {
+                    VerifyTarget::Script { label, path } | VerifyTarget::Recipe { label, path } => {
                         println!("{}. {label}: {}", index + 1, path.display());
                     }
                 }
@@ -95,17 +136,14 @@ pub(crate) fn resolve_verify_target(
     ctx: &Resolved,
     job: Option<&str>,
 ) -> Result<Option<VerifyGate>, String> {
-    // An explicit --job forces a workspan job script (never the native command) — and must resolve.
+    // An explicit --job forces a file-backed job (never the configured command) and must resolve.
     if let Some(j) = job {
         return match resolver::job_script(cfg, Some(ctx), j) {
             Some((_, path)) => Ok(Some(VerifyGate {
-                targets: vec![VerifyTarget::Script {
-                    label: j.to_string(),
-                    path,
-                }],
+                targets: vec![VerifyTarget::job(j, path)],
             })),
             None => Err(format!(
-                "no '{j}' job for {} — create {}/{j}.sh",
+                "no '{j}' job for {} — create {}/{j}.sh or {j}.json",
                 ctx.repo,
                 cfg.notes_dir_for(&ctx.repo)
                     .join("jobs")
@@ -126,10 +164,8 @@ pub(crate) fn resolve_verify_target(
     let targets = ["build", "test", "lint"]
         .into_iter()
         .filter_map(|label| {
-            resolver::job_script(cfg, Some(ctx), label).map(|(_, path)| VerifyTarget::Script {
-                label: label.to_string(),
-                path,
-            })
+            resolver::job_script(cfg, Some(ctx), label)
+                .map(|(_, path)| VerifyTarget::job(label, path))
         })
         .collect::<Vec<_>>();
     Ok((!targets.is_empty()).then_some(VerifyGate { targets }))
@@ -375,52 +411,68 @@ fn execute_gate(
         log.lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(line.as_bytes());
-        let mut cmd = std::process::Command::new("/bin/sh");
-        let snapshot = match target {
-            VerifyTarget::Command {
-                cmd: configured, ..
-            } => {
-                cmd.arg("-c").arg(configured);
-                None
+        outcome.terminal = TerminalOutcome::Unknown;
+        let result = target.execute(cwd, |cmd| {
+            use std::os::unix::process::ExitStatusExt;
+            outcome.exit_code = None;
+            outcome.signal = signals.received();
+            if outcome.signal.is_some() {
+                outcome.terminal = TerminalOutcome::Cancelled;
+                return Err(std::io::ErrorKind::Interrupted.into());
             }
-            VerifyTarget::Script { path: script, .. } => {
-                let run_path = snapshot_gate_script(script, &std::env::temp_dir())
-                    .unwrap_or_else(|_| script.clone());
-                cmd.arg(&run_path);
-                Some((run_path, script.clone()))
+            if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
+                outcome.terminal = TerminalOutcome::TimedOut;
+                return Err(std::io::ErrorKind::TimedOut.into());
             }
-        };
-        cmd.current_dir(cwd).env("PATH", &gate_path);
-        if let Some(target_dir) = cargo_target_dir {
-            cmd.env("CARGO_TARGET_DIR", target_dir);
-        }
-        let result = process::run(&mut cmd, stream, inherit_stdin, log, deadline, signals);
-        if let Some((run_path, original)) = &snapshot {
-            cleanup_snapshot(run_path, original);
-        }
+            cmd.current_dir(cwd).env("PATH", &gate_path);
+            if let Some(target_dir) = cargo_target_dir {
+                cmd.env("CARGO_TARGET_DIR", target_dir);
+            }
+            let result =
+                process::run(cmd, stream, inherit_stdin, log, deadline, signals).map_err(|e| {
+                    if e.spawn_failed {
+                        outcome.terminal = TerminalOutcome::SpawnFailed;
+                    }
+                    e.error
+                })?;
+            outcome.exit_code = result.status.code();
+            outcome.signal = result.cancelled.or_else(|| result.status.signal());
+            outcome.truncated |= result.truncated;
+            // An interrupted or expired command must never enter a fallback step,
+            // even when its TERM handler deliberately returns success.
+            if result.timed_out {
+                outcome.terminal = TerminalOutcome::TimedOut;
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            if outcome.signal.is_some() {
+                outcome.terminal = TerminalOutcome::Cancelled;
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            Ok(outcome.exit_code.unwrap_or(1))
+        });
         match result {
-            Ok(result) => {
-                use std::os::unix::process::ExitStatusExt;
-                outcome.exit_code = result.status.code();
-                outcome.signal = result.cancelled.or_else(|| result.status.signal());
-                outcome.truncated |= result.truncated;
-                outcome.terminal = if result.timed_out {
-                    TerminalOutcome::TimedOut
-                } else if result.cancelled.is_some() || result.status.signal().is_some() {
-                    TerminalOutcome::Cancelled
-                } else if result.status.success() {
+            Ok(code) => {
+                outcome.exit_code = Some(code);
+                outcome.terminal = if code == 0 {
                     TerminalOutcome::Passed
                 } else {
                     TerminalOutcome::Failed
                 };
             }
+            Err(_)
+                if matches!(
+                    outcome.terminal,
+                    TerminalOutcome::TimedOut | TerminalOutcome::Cancelled
+                ) =>
+            {
+                return
+            }
             Err(error) => {
-                outcome.terminal = if error.spawn_failed {
-                    TerminalOutcome::SpawnFailed
-                } else {
-                    TerminalOutcome::Failed
-                };
-                let message = format!("failed to run {}: {}\n", target.label(), error.error);
+                if outcome.terminal != TerminalOutcome::SpawnFailed {
+                    outcome.terminal = TerminalOutcome::Failed;
+                }
+                outcome.exit_code = None;
+                let message = format!("failed to run {}: {error}\n", target.label());
                 log.lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .push(message.as_bytes());
@@ -557,6 +609,53 @@ mod tests {
             timeout: Some(std::time::Duration::from_secs(1)),
             identity: VerificationIdentity::new().unwrap(),
         }
+    }
+
+    #[test]
+    fn recipe_keeps_one_snapshot_identity_and_deadline_across_steps() {
+        use bn_core::test_support::{config, env_lock, EnvGuard};
+        let _lock = env_lock();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let _state = EnvGuard::set("BN_STATE_DIR", root.join("state"));
+        let jobs = root.join("jobs/demo");
+        std::fs::create_dir_all(&jobs).unwrap();
+        std::fs::write(
+            jobs.join("test.json"),
+            r#"{"steps":[
+                {"argv":["mv","jobs/demo/test.json","moved.json"]},
+                {"argv":["printenv","CARGO_TARGET_DIR"]},
+                {"argv":["sleep","5"],"fallback":["touch","should-not-run"]}
+            ]}"#,
+        )
+        .unwrap();
+        let ctx = Resolved {
+            repo: "demo".into(),
+            branch: "main".into(),
+        };
+        let gate = resolve_verify_target(&config(root), &ctx, Some("test"))
+            .unwrap()
+            .unwrap();
+        let options = timed_options();
+        let identity = options.identity.clone();
+        let log = GateLog::default();
+        let result = run_verify_gate_observed(
+            &gate,
+            root,
+            false,
+            Some(&root.join("shared-target")),
+            Some(&log),
+            options,
+            || {},
+        );
+        assert_eq!(result.identity, identity);
+        assert_eq!(result.terminal, TerminalOutcome::TimedOut);
+        assert_eq!(outcome_code(&result), 124);
+        assert!(result.cleanup_complete);
+        assert!(root.join("moved.json").exists());
+        assert!(!root.join("should-not-run").exists());
+        let output = log.lock().unwrap().finish().0;
+        assert!(String::from_utf8_lossy(&output).contains("shared-target"));
     }
 
     #[test]

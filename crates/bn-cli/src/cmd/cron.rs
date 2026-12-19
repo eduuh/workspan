@@ -147,7 +147,9 @@ pub(crate) fn run_job(cfg: &Config, ctx: Option<&Resolved>, job: &str) -> i32 {
             if *scope != resolver::JobScope::Global
                 || !shipped_file(path, &format!("jobs/{job}.sh"))
             {
-                return run_recorded_job(cfg, ctx, job, *scope, || run_repo_script(cfg, ctx, path));
+                return run_recorded_job(cfg, ctx, job, *scope, || {
+                    run_job_file(cfg, ctx, *scope, path)
+                });
             }
         }
         if agent.is_none() {
@@ -168,7 +170,9 @@ pub(crate) fn run_job(cfg: &Config, ctx: Option<&Resolved>, job: &str) -> i32 {
         }
         return 2;
     };
-    run_recorded_job(cfg, ctx, job, scope, || run_repo_script(cfg, ctx, &script))
+    run_recorded_job(cfg, ctx, job, scope, || {
+        run_job_file(cfg, ctx, scope, &script)
+    })
 }
 
 /// Single-quote a string for safe embedding inside a shell command.
@@ -185,7 +189,7 @@ pub(crate) use retire::{emit_cron_retire, emit_cron_unregister};
 #[path = "cron/exec.rs"]
 mod exec;
 pub(crate) use exec::job_path;
-use exec::{run_custom_command, run_repo_script};
+use exec::{run_custom_command, run_job_file};
 
 #[path = "cron/scheduler.rs"]
 mod scheduler;
