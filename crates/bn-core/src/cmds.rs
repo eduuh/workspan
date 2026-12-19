@@ -1,4 +1,4 @@
-//! `workspan cmd` — native foreground runs and user commands invoked by the CLI or MCP.
+//! `workspan cmd` — native foreground runs, tmux windows and user commands invoked by the CLI or MCP.
 //!
 //! A command is a job script in everything but intent. It resolves through the same tiers
 //! (branch → project → repo → global, see [`resolver::script_tier_dirs`]) under `cmds/` instead
@@ -42,11 +42,13 @@ pub struct CmdRef {
     pub native: bool,
 }
 
-const BUILTINS: [(&str, &str, &str); 2] = [
+const BUILTINS: [(&str, &str, &str); 3] = [
     ("run", "Run a foreground command with live output, private logs, heartbeats and inactivity warnings",
      "run [--label name] [--interval seconds] [--idle-after seconds] [--timeout seconds] [--log path] -- command..."),
     ("runs", "Inspect retained command runs, task timelines, logs and exact-command reruns",
      "runs [--json | --status | --badge | --logs id | --rerun id | --pick] [--timeline TASK_UID [--source NODE=RUNS_ROOT]]"),
+    ("window", "Open a tmux window in this repo's session (cwd here), optionally running a command in it; prints the window target",
+     "window [-n name] [-d dir] [-f] [-- command...]"),
 ];
 
 fn builtin(name: &str) -> Option<CmdRef> {
@@ -177,7 +179,7 @@ pub fn scope_dir(cfg: &Config, ctx: Option<&Resolved>, scope: JobScope) -> Optio
         .find_map(|(s, dir)| (s == scope).then_some(dir))
 }
 
-/// Write a starter `<dir>/<name>.sh`, refusing to overwrite one that exists.
+/// Reserve `<dir>/<name>.sh` with metadata only. All executable content belongs to the user.
 pub fn scaffold(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
     if !valid_name(name) {
         return Err(std::io::Error::new(
@@ -188,27 +190,19 @@ pub fn scaffold(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{name}.sh"));
     let body = format!(
-        "#!/bin/sh\n\
-         # description: TODO one line saying what `{name}` does (shown by `workspan cmd` and to agents)\n\
+        "# description: TODO one line saying what `{name}` does (shown by `workspan cmd` and to agents)\n\
          # usage: {name} [args...]\n\
          #\n\
          # Run with `workspan cmd {name} [args...]`. It runs in the caller's directory; $BN_CMD_REPO and\n\
          # $BN_CMD_BRANCH name the worktree it was called from (empty outside one), and\n\
-         # $BN_CMD_LIB is the shipped shell helpers dir (`. \"$BN_CMD_LIB/<file>.sh\"`).\n\
-         set -eu\n\
-         \n\
-         echo \"{name}: $*\"\n"
+         # $BN_CMD_LIB is the shipped shell helpers dir.\n\
+         # Add your own shell commands below. Arguments are available as \"$@\".\n"
     );
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)?;
     std::io::Write::write_all(&mut file, body.as_bytes())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
-    }
     Ok(path)
 }
 
@@ -445,7 +439,7 @@ mod tests {
 
     #[test]
     fn header_reads_description_and_usage_from_leading_comments() {
-        let text = "#!/bin/sh\n# description: Open a tmux window\n#usage: window [cmd]\necho\n";
+        let text = "# description: Open a tmux window\n#usage: window [cmd]\n";
         assert_eq!(
             parse_header(text),
             (
@@ -453,7 +447,7 @@ mod tests {
                 Some("window [cmd]".to_string())
             )
         );
-        assert_eq!(parse_header("#!/bin/sh\necho hi\n"), (None, None));
+        assert_eq!(parse_header("# no metadata\n"), (None, None));
     }
 
     #[test]
@@ -476,14 +470,37 @@ mod tests {
     }
 
     #[test]
-    fn scaffold_writes_a_runnable_script_once() {
+    fn scaffold_reserves_user_script_metadata_once() {
         let dir = tempfile::tempdir().unwrap();
         let path = scaffold(dir.path(), "hello").unwrap();
-        let (description, usage) = parse_header(&std::fs::read_to_string(&path).unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.lines().all(|line| line.starts_with('#')));
+        let (description, usage) = parse_header(&text);
         assert!(description.unwrap().contains("hello"));
         assert_eq!(usage.as_deref(), Some("hello [args...]"));
         assert!(scaffold(dir.path(), "hello").is_err(), "never overwrites");
         assert!(scaffold(dir.path(), "../evil").is_err());
+    }
+
+    #[test]
+    fn window_replaces_the_shipped_bridge_but_not_a_user_command() {
+        use crate::test_support::{env_lock, EnvGuard};
+
+        let _guard = env_lock();
+        let root = tempfile::tempdir().unwrap();
+        let _config = EnvGuard::set("BN_CONFIG_DIR", root.path().join("config"));
+        let _cmds = EnvGuard::remove("BN_CMDS_DIR");
+        let cfg = crate::test_support::config(root.path());
+        scaffold(&root.path().join("config/repo/config/cmds"), "window").unwrap();
+        assert!(find(&cfg, None, "window").unwrap().native);
+        let personal = scaffold(&root.path().join("cmds"), "window").unwrap();
+        let windows = list(&cfg, None)
+            .into_iter()
+            .filter(|cmd| cmd.name == "window")
+            .collect::<Vec<_>>();
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].path, personal);
+        assert_eq!(find(&cfg, None, "window").unwrap().path, personal);
     }
 
     #[cfg(unix)]
@@ -513,16 +530,20 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn captured_run_passes_args_and_kills_at_timeout() {
-        let mut ok = std::process::Command::new("/bin/sh");
-        ok.args(["-c", "echo \"$1\"; echo err >&2; exit 3", "sh", "a b"]);
+        let mut ok = std::process::Command::new("printf");
+        ok.args(["%s\n", "a b"]);
         let out = run_captured(ok, Duration::from_secs(10)).unwrap();
         assert_eq!(
             (out.code, out.stdout.as_str(), out.stderr.as_str()),
-            (Some(3), "a b\n", "err\n")
+            (Some(0), "a b\n", "")
         );
-
-        let mut slow = std::process::Command::new("/bin/sh");
-        slow.args(["-c", "sleep 5"]);
+        let mut fail = std::process::Command::new("cat");
+        fail.arg("not a file/in this directory");
+        let out = run_captured(fail, Duration::from_secs(10)).unwrap();
+        assert_eq!(out.code, Some(1));
+        assert!(out.stderr.contains("not a file/in this directory"));
+        let mut slow = std::process::Command::new("sleep");
+        slow.arg("5");
         let out = run_captured(slow, Duration::from_millis(100)).unwrap();
         assert!(out.timed_out && out.code.is_none());
     }

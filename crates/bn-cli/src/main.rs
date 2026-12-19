@@ -264,6 +264,18 @@ fn main() {
         inspection::run(cli);
         return;
     }
+    // Sleep before loading settings or opening the coordination DB; the reminder
+    // may be cancelled or claimed by a regular tick before the timer expires.
+    if let Some(Command::Coord(CmdCoord::Watchdog {
+        action:
+            Some(WatchdogCmd::Fire {
+                delay_seconds: Some(seconds),
+                ..
+            }),
+    })) = &cli.command
+    {
+        std::thread::sleep(std::time::Duration::from_secs(*seconds));
+    }
     // Discovery skips side-effecting command startup: no config migration, action log,
     // catch-up jobs or timer reconciliation before its snapshot.
     if let Some(Command::Coord(CmdCoord::Discover { task })) = &cli.command {

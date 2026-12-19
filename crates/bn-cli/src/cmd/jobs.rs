@@ -711,7 +711,7 @@ pub(crate) fn tmux_send_keys(target: &str, msg: &str) -> bool {
 /// your own open PRs, each stamped with state + reviewDecision. Replaces the gh+jq pipeline.
 pub(crate) fn fetch_review_queue() -> i32 {
     if !gh_ready() {
-        eprintln!("reviews: gh not found or not authenticated");
+        native_job_line("reviews: gh not found or not authenticated", true);
         return 0; // non-fatal, like the shim
     }
     let mut prs = Vec::new();
@@ -722,7 +722,10 @@ pub(crate) fn fetch_review_queue() -> i32 {
         prs.extend(gh_search_bucket(query, tag));
     }
     if prs.is_empty() {
-        println!("reviews: nothing to review and no open PRs of mine — leaving cache as-is");
+        native_job_line(
+            "reviews: nothing to review and no open PRs of mine — leaving cache as-is",
+            false,
+        );
         return 0;
     }
     let cache = bn_core::reviews::ReviewCache {
@@ -733,7 +736,7 @@ pub(crate) fn fetch_review_queue() -> i32 {
     let json = match serde_json::to_string_pretty(&cache) {
         Ok(j) => j,
         Err(e) => {
-            eprintln!("reviews: {e}");
+            native_job_line(&format!("reviews: {e}"), true);
             return 1;
         }
     };
@@ -742,15 +745,18 @@ pub(crate) fn fetch_review_queue() -> i32 {
     }
     match std::fs::write(&path, json) {
         Ok(()) => {
-            println!(
-                "reviews: wrote {} PR(s) to {}",
-                cache.prs.len(),
-                path.display()
+            native_job_line(
+                &format!(
+                    "reviews: wrote {} PR(s) to {}",
+                    cache.prs.len(),
+                    path.display()
+                ),
+                false,
             );
             0
         }
         Err(e) => {
-            eprintln!("reviews: {e}");
+            native_job_line(&format!("reviews: {e}"), true);
             1
         }
     }
@@ -922,6 +928,7 @@ pub(crate) fn attn_auto_max() -> usize {
 }
 
 pub(crate) mod lanes;
+pub(crate) mod m365;
 
 /// Sync retained state without staging historical branch artifacts.
 mod sync_state;

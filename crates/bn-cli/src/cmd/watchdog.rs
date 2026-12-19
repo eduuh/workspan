@@ -2,8 +2,8 @@
 //! [`bn_core::coord::policy`]; this file gathers the facts a rule needs, carries out the effect,
 //! and records the outcome.
 
-use crate::cmd::agent::{try_deliver_live, LiveDelivery};
 use crate::cli::coord_group::AsSeat;
+use crate::cmd::agent::{try_deliver_live, LiveDelivery};
 use crate::*;
 use bn_core::attention::{self, NewAttn};
 use bn_core::clock::{Clock, RealClock};
@@ -42,7 +42,12 @@ pub(crate) fn emit_watchdog(cfg: &Config, action: Option<WatchdogCmd>, json: boo
             who,
         } => {
             let kind = Kind::parse(&kind).unwrap_or_else(|| {
-                fail_json(json, CMD, "invalid_kind", &format!("unknown watchdog kind '{kind}'"))
+                fail_json(
+                    json,
+                    CMD,
+                    "invalid_kind",
+                    &format!("unknown watchdog kind '{kind}'"),
+                )
             });
             let every = every.map(|e| duration(&e, json));
             let new = NewWatchdog {
@@ -67,18 +72,24 @@ pub(crate) fn emit_watchdog(cfg: &Config, action: Option<WatchdogCmd>, json: boo
             }
         }
         WatchdogCmd::List { all, target, limit } => {
-            let target = target.map(|t| coord::normalize_seat(&t).unwrap_or_else(|e| die(json, &e)));
+            let target =
+                target.map(|t| coord::normalize_seat(&t).unwrap_or_else(|e| die(json, &e)));
             let rows = db
                 .watchdogs(all, target.as_deref(), limit)
                 .unwrap_or_else(|e| die(json, &e));
             if json {
-                println!("{}", Envelope::success(CMD, json!({"watchdogs": rows})).to_json());
+                println!(
+                    "{}",
+                    Envelope::success(CMD, json!({"watchdogs": rows})).to_json()
+                );
             } else {
                 render::print_list(&rows);
             }
         }
         WatchdogCmd::Show { id } => {
-            let wd = db.watchdog(wdnum(&id, json)).unwrap_or_else(|e| die(json, &e));
+            let wd = db
+                .watchdog(wdnum(&id, json))
+                .unwrap_or_else(|e| die(json, &e));
             if json {
                 println!("{}", Envelope::success(CMD, json!(wd)).to_json());
             } else {
@@ -88,7 +99,9 @@ pub(crate) fn emit_watchdog(cfg: &Config, action: Option<WatchdogCmd>, json: boo
         WatchdogCmd::Status { id, evals } => {
             let n = wdnum(&id, json);
             let wd = db.watchdog(n).unwrap_or_else(|e| die(json, &e));
-            let history = db.watchdog_evals(n, evals).unwrap_or_else(|e| die(json, &e));
+            let history = db
+                .watchdog_evals(n, evals)
+                .unwrap_or_else(|e| die(json, &e));
             if json {
                 let data = json!({"watchdog": wd, "evals": history});
                 println!("{}", Envelope::success(CMD, data).to_json());
@@ -127,7 +140,7 @@ pub(crate) fn emit_watchdog(cfg: &Config, action: Option<WatchdogCmd>, json: boo
                 println!("{}", report.summary());
             }
         }
-        WatchdogCmd::Fire { id } => {
+        WatchdogCmd::Fire { id, .. } => {
             let report = tick(cfg, &mut db, clock.now_epoch_secs(), Some(wdnum(&id, json)));
             if json {
                 println!("{}", Envelope::success(CMD, json!(report)).to_json());
@@ -386,7 +399,12 @@ fn duration(s: &str, json: bool) -> i64 {
 
 fn wdnum(id: &str, json: bool) -> i64 {
     parse_wdid(id).unwrap_or_else(|| {
-        fail_json(json, CMD, "invalid_id", &format!("'{id}' is not a watchdog id (wd<N>)"))
+        fail_json(
+            json,
+            CMD,
+            "invalid_id",
+            &format!("'{id}' is not a watchdog id (wd<N>)"),
+        )
     })
 }
 
@@ -398,8 +416,13 @@ fn acting(cfg: &Config, who: &AsSeat, json: bool) -> String {
         .map(|r| format!("{}:{}", r.repo, r.branch));
     let env = std::env::var("BN_SEAT").ok();
     let user = std::env::var("USER").unwrap_or_default();
-    coord::acting_seat(who.as_seat.as_deref(), env.as_deref(), here.as_deref(), &user)
-        .unwrap_or_else(|e| die(json, &e))
+    coord::acting_seat(
+        who.as_seat.as_deref(),
+        env.as_deref(),
+        here.as_deref(),
+        &user,
+    )
+    .unwrap_or_else(|e| die(json, &e))
 }
 
 fn die(json: bool, e: &CoordError) -> ! {

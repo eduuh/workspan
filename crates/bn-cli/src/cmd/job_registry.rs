@@ -71,9 +71,12 @@ pub(crate) fn native_job(job: &str) -> Option<NativeJob> {
 
 /// Scheduled agent manifests supply the opt-in and repository gates; these are their job bodies.
 pub(crate) fn lane_job(job: &str) -> Option<NativeJob> {
-    use crate::cmd::jobs::lanes;
+    use crate::cmd::jobs::{lanes, m365};
 
     match job {
+        "meetings" => Some(m365::job_meetings),
+        "m365-sweep" => Some(m365::job_sweep),
+        "pr-queue" => Some(|_, _| fetch_review_queue()),
         "blog-refresh" => Some(|_, _| lanes::run("blog-refresh", lanes::blog_refresh)),
         "worktree-sweep" => Some(|_, _| lanes::run("worktree-sweep", lanes::worktree_sweep)),
         "dep-prs" => Some(|_, _| lanes::run("dep-prs", lanes::dep_prs)),

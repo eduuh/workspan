@@ -34,11 +34,9 @@ program config/cmds/runs.py
 program config/cmds/runs.sh
 program config/cmds/setup-workspan.sh
 program config/cmds/window.sh
-embedded 1 crates/bn-cli/src/cmd/user_cmd.rs
-embedded 7 crates/bn-core/src/cmds.rs
+embedded 1 crates/bn-core/src/cmds.rs
 
 # Generated launchers and inline runtime logic -> Rust in the owning crate
-embedded 2 crates/bn-cli/src/cmd/agent/checkin.rs
 embedded 1 crates/bn-cli/src/cmd/agent/switch.rs
 embedded 10 crates/bn-cli/src/cmd/dispatch/launch_wrap.rs
 embedded 5 crates/bn-cli/src/cmd/routes/misc.rs

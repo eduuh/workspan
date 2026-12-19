@@ -30,6 +30,70 @@ fn make_repo_available(cfg: &mut Config, root: &std::path::Path, repo: &str) {
 }
 
 #[test]
+fn only_the_shipped_pr_queue_command_gets_the_native_shortcut() {
+    use bn_core::test_support::{config, env_lock, EnvGuard};
+    let _lock = env_lock();
+    let temp = tempfile::tempdir_in(".").unwrap();
+    let root = temp.path();
+    let _config = EnvGuard::set("BN_CONFIG_DIR", root.join("config"));
+    let _agents = EnvGuard::remove("BN_AGENTS_DIR");
+    let shipped = root.join("config/repo/config/agents");
+    let personal = root.join("agents");
+    let cfg = config(root);
+    for (dir, native) in [(shipped, true), (personal, false)] {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy("../../config/agents/pr-queue.md", dir.join("pr-queue.md")).unwrap();
+        let catalog = bn_core::agents::discover(&cfg, None).unwrap();
+        let agent = catalog.find("pr-queue").unwrap();
+        assert_eq!(
+            native_queue_command(agent, agent.run.as_deref().unwrap()),
+            native
+        );
+        assert!(!native_queue_command(agent, "workspan reviews --path"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn workiq_jobs_skip_unregistered_repos_then_record_one_no_tool_run() {
+    use bn_core::test_support::{config, env_lock, EnvGuard};
+    let _lock = env_lock();
+    let temp = tempfile::tempdir_in(".").unwrap();
+    let root = temp.path();
+    let _home = EnvGuard::set("HOME", root);
+    let _path = EnvGuard::set("PATH", root.join("tools"));
+    let _config = EnvGuard::set("BN_CONFIG", root.join("config.toml"));
+    let _cfg_dir = EnvGuard::set("BN_CONFIG_DIR", root.join("config"));
+    let _state = EnvGuard::set("BN_STATE_DIR", root.join("state"));
+    let _jobs = EnvGuard::set("BN_JOBS_DIR", root.join("jobs"));
+    let _agents = EnvGuard::set("BN_AGENTS_DIR", root.join("agents"));
+    let mut cfg = config(root);
+    cfg.worktree_dir = root.join("worktree");
+    std::fs::create_dir_all(root.join("agents")).unwrap();
+    let names = ["meetings", "m365-sweep"];
+    for name in names {
+        std::fs::copy(
+            format!("../../config/agents/{name}.md"),
+            root.join(format!("agents/{name}.md")),
+        )
+        .unwrap();
+        assert_eq!(run_job(&cfg, None, name), 0);
+        assert!(run_events(name).is_empty());
+    }
+    make_repo_available(&mut cfg, root, "workspan");
+    for name in names {
+        assert_eq!(run_job(&cfg, None, name), 0);
+        let runs = run_events(name);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].fields["scope"], "global");
+        assert_eq!(
+            runs[0].fields["output_tail"],
+            format!("{name}: workiq not found — skipping")
+        );
+    }
+}
+
+#[test]
 fn named_agents_use_one_recorded_execution_boundary() {
     let _lock = bn_core::test_support::env_lock();
     let temp = tempfile::tempdir().expect("tempdir");
@@ -165,7 +229,11 @@ fn scheduler_isolates_sibling_failures_and_backs_off_retries() {
     assert_eq!(run_events("a-fail").len(), 1);
     assert_eq!(run_events("z-good").len(), 1);
     let runs = run_events("due-agent");
-    assert_eq!(runs.len(), 1, "a due agent runs in the scheduler's own pass");
+    assert_eq!(
+        runs.len(),
+        1,
+        "a due agent runs in the scheduler's own pass"
+    );
     assert_eq!(
         runs[0]
             .fields
@@ -257,7 +325,11 @@ fn cron_health_creates_repair_task_and_starts_one_agent() {
     let task_id = repair.id().expect("task id").to_string();
 
     let launched = crate::cmd::dispatch::invocation::take_launched();
-    assert_eq!(launched.len(), 1, "one repair agent starts for the new task");
+    assert_eq!(
+        launched.len(),
+        1,
+        "one repair agent starts for the new task"
+    );
     let args = &launched[0];
     assert_eq!(args[0], "dispatch");
     assert!(args[1].contains("Fix failing cron job 'broken-cron'"));
