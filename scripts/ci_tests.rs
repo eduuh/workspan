@@ -3,6 +3,9 @@ use std::cell::Cell;
 use std::ffi::OsStr;
 use std::os::unix::net::UnixDatagram;
 
+#[path = "ci_maintenance.rs"]
+mod maintenance;
+
 struct Fixture(PathBuf);
 
 impl Fixture {

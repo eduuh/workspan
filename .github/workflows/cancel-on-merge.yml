@@ -16,51 +16,40 @@ on:
   pull_request:
     types: [closed]
 
-# Only the ability to cancel runs — no checkout, no contents access.
+# No PR checkout or contents permission. Only the final step receives the token.
 permissions:
   actions: write
 
 jobs:
   cancel:
     # `github.event.pull_request.merged` is a real boolean here, not a string.
-    if: github.event.pull_request.merged
+    if: github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == github.event.repository.default_branch
     name: cancel in-flight CI for the merged branch
     runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
     steps:
-      - name: Cancel runs still in flight on this PR's head branch
+      # Fetch only the public, immutable base revision, never code from the PR head.
+      - name: Fetch trusted maintenance source and toolchain pin
+        working-directory: ${{ runner.temp }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          BRANCH: ${{ github.event.pull_request.head.ref }}
-          SELF: ${{ github.run_id }}
-        run: |
-          set -euo pipefail
-
-          # `queued` and `in_progress` are separate states in the API and both matter: a run
-          # sitting in the queue is exactly the one worth killing on a small pool, and asking
-          # for one status does not return the other.
-          # Not named `status`: that is read-only in some shells, and a workflow step is not
-          # the place to discover it.
-          ids=""
-          for run_state in in_progress queued; do
-            found=$(gh api --paginate \
-              "repos/$REPO/actions/runs?branch=$BRANCH&status=$run_state" \
-              --jq '.workflow_runs[].id' || true)
-            ids="$ids $found"
-          done
-
-          # This workflow runs on the same branch, so it appears in its own results. Cancelling
-          # ourselves would abort the loop before the real runs are dealt with.
-          cancelled=0
-          for id in $(echo "$ids" | tr ' ' '\n' | grep -E '^[0-9]+$' | sort -u); do
-            [ "$id" = "$SELF" ] && continue
-            if gh api -X POST "repos/$REPO/actions/runs/$id/cancel" >/dev/null 2>&1; then
-              echo "cancelled run $id"
-              cancelled=$((cancelled + 1))
-            else
-              # Most likely it finished between the list and the cancel — a race, not a failure.
-              echo "could not cancel run $id (already finished?)"
-            fi
-          done
-
-          echo "::notice::cancelled $cancelled in-flight run(s) for merged branch $BRANCH"
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: curl --proto '=https' --tlsv1.2 -fsSL --fail-early -o ci_maintenance.rs "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$BASE_SHA/scripts/ci_maintenance.rs" -o rust-toolchain.toml "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$BASE_SHA/rust-toolchain.toml"
+      - name: Download rustup for Linux x64
+        run: curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$RUNNER_TEMP/rustup-init"
+      - run: chmod 700 "$RUNNER_TEMP/rustup-init"
+      - name: Install job-local Rust proxies
+        run: env CARGO_HOME="$RUNNER_TEMP/ci-cargo" RUSTUP_HOME="$HOME/ci-rust/$RUNNER_NAME/rustup" "$RUNNER_TEMP/rustup-init" -y --default-toolchain none --no-modify-path
+      - name: Compile Actions maintenance
+        working-directory: ${{ runner.temp }}
+        run: env CARGO_HOME="$RUNNER_TEMP/ci-cargo" RUSTUP_HOME="$HOME/ci-rust/$RUNNER_NAME/rustup" "$RUNNER_TEMP/ci-cargo/bin/rustc" --edition 2021 -D warnings ci_maintenance.rs -o maintenance
+      - name: Cancel in-flight CI for this merged PR and head commit
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR_ACTION: ${{ github.event.action }}
+          MERGED: ${{ github.event.pull_request.merged }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: ./maintenance cancel

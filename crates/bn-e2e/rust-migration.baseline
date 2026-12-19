@@ -20,8 +20,6 @@ program scripts/install-workspan.sh
 program scripts/rustc-wrapper
 
 # CI and release orchestration -> Rust developer tooling
-embedded 7 .github/workflows/cancel-on-merge.yml
-embedded 2 .github/workflows/cleanup.yml
 program scripts/cleanup-actions-storage.sh
 program scripts/release-pr.py
 
