@@ -2,6 +2,25 @@ use crate::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CmdMisc {
+    /// Exercise a receipt-backed legacy upgrade and rollback in a disposable copy only.
+    #[cfg(unix)]
+    RehearseRelease {
+        /// Directory containing the new release archives.
+        directory: std::path::PathBuf,
+        /// Isolated legacy user home, including its original binary and config paths.
+        #[arg(long)]
+        legacy_home: std::path::PathBuf,
+        /// Completed legacy installer run directory.
+        #[arg(long)]
+        receipt: std::path::PathBuf,
+        /// Existing scratch directory outside all three inputs.
+        #[arg(long)]
+        scratch: std::path::PathBuf,
+        #[arg(long)]
+        manifest_sha256: String,
+        #[arg(long)]
+        revision: String,
+    },
     /// Preview an offline installation or upgrade in a dedicated Workspan home. Never imports an unmanaged home.
     #[cfg(unix)]
     InstallRelease {

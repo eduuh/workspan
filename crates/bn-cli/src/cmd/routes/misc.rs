@@ -5,6 +5,25 @@ mod decompose;
 pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
     match action {
         #[cfg(unix)]
+        CmdMisc::RehearseRelease {
+            directory,
+            legacy_home,
+            receipt,
+            scratch,
+            manifest_sha256,
+            revision,
+        } => {
+            let result = crate::cmd::release_install::rehearse(
+                &legacy_home,
+                &receipt,
+                &scratch,
+                &directory,
+                &manifest_sha256,
+                &revision,
+            );
+            crate::cmd::release_install::report("rehearse-release", result, json);
+        }
+        #[cfg(unix)]
         CmdMisc::InstallRelease {
             directory,
             root,

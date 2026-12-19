@@ -18,7 +18,12 @@ pub struct Catalog {
 pub fn catalog_path(path: &str) -> bool {
     if matches!(
         path,
-        "config/AGENTS.md" | "config/crons.toml" | "config/workflow/tmux-native.conf"
+        "config/AGENTS.md"
+            | "config/crons.toml"
+            | "config/workflow/tmux-native.conf"
+            | "config/workflow/tmux.conf"
+            | "config/workflow/tmux-modern.conf"
+            | "config/workflow/tmux-3.8.conf"
     ) {
         return true;
     }

@@ -8,6 +8,9 @@ use std::io::{self, Error, Result};
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+mod legacy;
+pub(crate) use legacy::rehearse;
+
 const CORE: &[(&str, &str)] = &[
     ("bin/workspan", "../current/workspan"),
     ("bin/workspan-mcp", "../current/workspan-mcp"),

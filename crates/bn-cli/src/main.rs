@@ -293,7 +293,11 @@ fn main() {
     }
     #[cfg(unix)]
     if let Some(
-        command @ Command::Misc(CmdMisc::InstallRelease { .. } | CmdMisc::RollbackRelease { .. }),
+        command @ Command::Misc(
+            CmdMisc::InstallRelease { .. }
+            | CmdMisc::RollbackRelease { .. }
+            | CmdMisc::RehearseRelease { .. },
+        ),
     ) = cli.command
     {
         route_command(&Config::load(), command, cli.json);

@@ -129,11 +129,55 @@ fn catalog(revision: &str, version: &str, target: &str) -> io::Result<Catalog> {
         .split_terminator('\0')
         .filter(|path| catalog_path(path))
     {
-        let contents = git(&["show", &format!("{revision}:{path}")])?;
+        let mut contents = git(&["show", &format!("{revision}:{path}")])?;
+        if path.starts_with("config/workflow/tmux") {
+            contents = native_tmux(path, contents)?;
+        }
         catalog.files.insert(path.into(), contents);
+    }
+    for file in [
+        "tmux.conf",
+        "tmux-modern.conf",
+        "tmux-3.8.conf",
+        "themes/tokyo-night.conf",
+        "themes/tokyo-night-day.conf",
+    ] {
+        if !catalog
+            .files
+            .contains_key(&format!("config/workflow/{file}"))
+        {
+            return Err(io::Error::other(format!(
+                "missing release configuration: {file}"
+            )));
+        }
     }
     catalog.validate(revision, version, target)?;
     Ok(catalog)
+}
+
+// A standalone release has no vendor tree. The checkout keeps its opt-in selection
+// until the bridge ships; the release must not reference unavailable plugin files.
+fn native_tmux(path: &str, mut text: String) -> io::Result<String> {
+    if path == "config/workflow/tmux.conf" {
+        let (head, selection) = text
+            .split_once("# BEGIN checkout recovery selection\n")
+            .ok_or_else(|| io::Error::other("missing tmux recovery selection"))?;
+        let (_, tail) = selection
+            .split_once("# END checkout recovery selection\n")
+            .ok_or_else(|| io::Error::other("unterminated tmux recovery selection"))?;
+        text = format!("%if \"#{{==:#{{BN_HOME}},}}\"\nBN_HOME=\"$HOME/.bn\"\n%endif\n{head}source-file ~/.config/bn/repo/config/workflow/tmux-native.conf\n{tail}");
+    }
+    if text.lines().any(|line| {
+        !line.trim_start().starts_with('#')
+            && (line.contains("/plugins/") || line.contains(".sh\"") || line.contains(".sh'"))
+    }) {
+        return Err(io::Error::other(format!(
+            "legacy tmux dependency in {path}"
+        )));
+    }
+    Ok(text
+        .replace("$HOME/.config/bn/", "$BN_HOME/config/")
+        .replace("~/.config/bn/", "$BN_HOME/config/"))
 }
 
 fn archive(stage: &Path, out: &Path, name: &str) -> io::Result<String> {
