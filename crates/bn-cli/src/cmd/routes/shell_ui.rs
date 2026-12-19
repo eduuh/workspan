@@ -4,6 +4,7 @@ pub(super) fn route(cfg: &Config, action: CmdShellUi, json: bool) {
     match action {
         CmdShellUi::Edit { action } => crate::edit::route(cfg, *action, json),
         CmdShellUi::TmuxStatus { path } => emit_tmux_status(cfg, path),
+        CmdShellUi::TmuxTunnels => print!("{}", crate::cmd::machine::mesh::segment()),
         CmdShellUi::TmuxPrune { force } => emit_tmux_prune(cfg, force, json),
         CmdShellUi::TmuxSnapshotFilter { path } => emit_snapshot_filter(cfg, &path),
         CmdShellUi::TmuxGit { path, refresh } => {

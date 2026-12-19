@@ -52,6 +52,8 @@ pub(super) fn route(cfg: &Config, action: CmdStaff, json: bool) {
             crate::cmd::user_cmd::emit_cmd(cfg, name, args, new, &scope, which, json)
         }),
         CmdStaff::Machine { action } => match action {
+            MachineCmd::Resume(args) => crate::cmd::machine::handoff::resume(cfg, args, json),
+            MachineCmd::HandoffV1 => crate::cmd::machine::handoff::peer(cfg),
             #[cfg(unix)]
             MachineCmd::Ports { action } => crate::cmd::ports::run(cfg, action, json),
             #[cfg(not(unix))]
@@ -80,7 +82,10 @@ pub(super) fn route(cfg: &Config, action: CmdStaff, json: bool) {
             }
             MachineCmd::Mesh => std::process::exit(crate::cmd::machine::run_mesh(cfg, &["status".to_string()])),
             MachineCmd::Tailnet { sync } => crate::cmd::tailnet::emit_tailnet(cfg, sync, json),
-            MachineCmd::Send { args } => std::process::exit(crate::cmd::tailnet::send(&args)),
+            MachineCmd::Send(args) => match args.workspace.as_deref() {
+                Some(name) => crate::cmd::machine::handoff::send(cfg, name, &args, json),
+                None => std::process::exit(crate::cmd::tailnet::send(&args.args)),
+            },
         },
         CmdStaff::Cron {
             action,

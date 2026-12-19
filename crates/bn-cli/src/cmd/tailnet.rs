@@ -8,6 +8,7 @@
 //! `--sync` it shows the machines and their last recorded state, and touches nothing.
 
 use crate::*;
+use super::machine::settings;
 use bn_core::tailnet::{self, Peer, Tailnet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -150,31 +151,14 @@ fn classify(code: Option<i32>, stdout: &str, stderr: &str) -> (&'static str, Opt
     }
 }
 
-fn write_if_changed(path: &Path, content: &str) -> std::io::Result<bool> {
-    if std::fs::read_to_string(path).is_ok_and(|old| old == content) {
-        return Ok(false);
-    }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("bn-tmp");
-    std::fs::write(&tmp, content)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-    }
-    std::fs::rename(&tmp, path)?;
-    Ok(true)
-}
-
 /// Write the known_hosts file and the managed blocks; drop blocks for machines that left.
 fn write_ssh_config(cfg: &Config, candidates: &[&Peer]) -> std::io::Result<PathBuf> {
     let dir = crate::connect::ssh_dir();
+    let _lock = settings::lock(&dir)?;
     let known = dir.join(tailnet::KNOWN_HOSTS_FILE);
-    write_if_changed(&known, &tailnet::known_hosts_lines(candidates))?;
     let path = dir.join("config");
-    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let old = settings::read(&path)?;
+    settings::validate_blocks(&old, "tailnet")?;
     let mut new = old.clone();
     for gone in tailnet::managed_names(&old).iter().filter(|n| !candidates.iter().any(|p| &p.name == *n)) {
         new = tailnet::remove_block(&new, gone);
@@ -182,9 +166,8 @@ fn write_ssh_config(cfg: &Config, candidates: &[&Peer]) -> std::io::Result<PathB
     for peer in candidates {
         new = tailnet::upsert_block(&new, &peer.name, &tailnet::ssh_block(peer, &login_user(cfg, &peer.name)));
     }
-    if new != old {
-        write_if_changed(&path, &new)?;
-    }
+    settings::write(&known, &tailnet::known_hosts_lines(candidates))?;
+    if new != old { settings::write(&path, &new)?; }
     Ok(known)
 }
 
@@ -238,7 +221,7 @@ fn row(p: &Peer, user: String) -> Row {
 fn write_status(rows: &[Row]) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let body: String = rows.iter().map(|r| format!("{} {} {now} {}\n", r.name, r.state, r.dns)).collect();
-    let _ = write_if_changed(&status_path(), &body);
+    let _ = settings::write(&status_path(), &body);
 }
 
 /// The states the last sync recorded, by machine name.

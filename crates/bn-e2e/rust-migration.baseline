@@ -173,7 +173,6 @@ embedded 1 crates/bn-e2e/tests/agent_send.rs
 embedded 1 crates/bn-e2e/tests/json_schema.rs
 embedded 2 crates/bn-e2e/tests/mesh_sh.rs
 embedded 1 crates/bn-e2e/tests/tat_picker.rs
-embedded 1 crates/bn-e2e/tests/tmux_tunnels.rs
 embedded 2 crates/bn-e2e/tests/verify_preview.rs
 embedded 1 crates/bn-wt/src/wt_pool/switch.rs
 program scripts/check-build-run.sh

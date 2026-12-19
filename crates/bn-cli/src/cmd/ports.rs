@@ -124,7 +124,7 @@ enum Request {
 
 fn validate_host(cfg: &Config, host: &str) -> Result<()> {
     if !crate::cmd::agent::safe_ssh_host(host)
-        || !bn_core::hosts::load(&crate::connect::ssh_dir(), &cfg.hosts)
+        || !bn_core::hosts::load_interactive(&crate::connect::ssh_dir(), &cfg.hosts)
             .iter()
             .any(|h| h.alias == host)
     {

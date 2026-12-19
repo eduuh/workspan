@@ -19,6 +19,8 @@ pub(crate) enum CmdShellUi {
     /// One-line task/execution status badge for the tmux status bar.
     /// Resolves from the given path (tmux passes #{pane_current_path}) or cwd.
     TmuxStatus { path: Option<String> },
+    /// Render the cached mesh segment without consulting peers.
+    TmuxTunnels,
     /// Report tmux sessions that name no repository on this machine, and with `--force` kill them.
     /// workspan opens a session per repo and a window per worktree; anything else is left over from an
     /// older layout or made by hand. Dry run by default. Never automated — killing a session is

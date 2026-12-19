@@ -3,13 +3,14 @@ use super::{
     existing_session, run_ssh_with_live_stderr, ssh_command, INTERACTIVE_SSH_OPTIONS, REMOTE_PATH,
     REMOTE_TMUX_SESSION,
 };
-use bn_core::tmux::{tmux_command, tmux_run, tmux_try, TmuxError};
+use crate::cmd::machine::handoff;
+use bn_core::tmux::{tmux_command, tmux_run, tmux_try};
 use std::process::Command;
 use std::time::Duration;
 
 pub(super) fn run(alias: &str, session: Option<&str>, read_only: bool, supervise: bool) {
     if !crate::cmd::agent::safe_ssh_host(alias)
-        || session.is_some_and(|s| !crate::cmd::agent::safe_ssh_host(s) || s.starts_with('@'))
+        || session.is_some_and(|s| !handoff::valid_session(s))
     {
         crate::fail("workspan connect: invalid host or tmux session name");
     }
@@ -42,31 +43,6 @@ impl View<'_> {
             self.alias,
             self.session.unwrap_or(REMOTE_TMUX_SESSION)
         )
-    }
-
-    fn find(&self) -> Result<Option<String>, String> {
-        let listing = match tmux_try(&[
-            "list-panes",
-            "-a",
-            "-F",
-            "#{pane_id}\t#{pane_dead}\t#{pane_pid}\t#{@workspan_ssh}",
-        ]) {
-            Ok(listing) => listing,
-            Err(TmuxError::NoServer) => return Ok(None),
-            Err(error) => return Err(error.to_string()),
-        };
-        let key = self.key();
-        Ok(listing.lines().find_map(|line| {
-            let mut fields = line.split('\t');
-            let (pane, dead, pid, owner) = (
-                fields.next()?,
-                fields.next()?,
-                fields.next()?,
-                fields.next()?,
-            );
-            // A respawned pane can retain its options but no longer hosts our supervisor.
-            (dead == "0" && owner == format!("{pid}:{key}")).then(|| pane.to_owned())
-        }))
     }
 
     fn create(&self, label: &str) -> Result<String, String> {
@@ -115,7 +91,7 @@ impl View<'_> {
         let mut candidate = label.clone();
         let mut suffix = 1;
         let pane = loop {
-            if let Some(pane) = self.find()? {
+            if let Some(pane) = handoff::find_live(&self.key()).map_err(|e| e.to_string())? {
                 break pane;
             }
             match self.create(&candidate) {
@@ -128,6 +104,13 @@ impl View<'_> {
                 Err(e) => return Err(e),
             }
         };
+        if let Err(e) = handoff::remember(
+            self.alias,
+            self.session.unwrap_or(REMOTE_TMUX_SESSION),
+            self.read_only,
+        ) {
+            eprintln!("workspan: could not save managed view for resume: {e}");
+        }
         let verb = if std::env::var_os("TMUX").is_some() {
             "switch-client"
         } else {
@@ -160,6 +143,14 @@ impl View<'_> {
                 cmd.arg(format!(
                     "{REMOTE_PATH} exec tmux new-session -A -s {REMOTE_TMUX_SESSION}"
                 ));
+            } else if let Some(window) = self.session.filter(|s| s.contains(':')) {
+                let target = bn_core::tmux::exact_target(window);
+                let mut args = vec!["tmux", "attach-session"];
+                if self.read_only {
+                    args.push("-r");
+                }
+                args.extend(["-t", &target]);
+                cmd.arg(bn_core::worker::transport::build_remote_command(&args));
             } else {
                 cmd.arg(existing_session(
                     self.session.unwrap_or(REMOTE_TMUX_SESSION),

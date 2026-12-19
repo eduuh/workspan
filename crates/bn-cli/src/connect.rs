@@ -259,7 +259,7 @@ pub(crate) fn ssh_dir() -> PathBuf {
 }
 
 fn load_hosts(cfg: &Config) -> Vec<Host> {
-    hosts::load(&ssh_dir(), &cfg.hosts)
+    hosts::load_interactive(&ssh_dir(), &cfg.hosts)
 }
 
 fn host_by_alias<'a>(all: &'a [Host], alias: &str) -> Option<&'a Host> {

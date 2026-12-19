@@ -75,6 +75,13 @@ fn states(run: &str) -> anyhow::Result<Vec<(String, String)>> {
 #[ignore = "e2e: needs a built workspan binary"]
 fn sync_writes_one_block_per_machine_and_is_idempotent() -> anyhow::Result<()> {
     let sb = sandbox()?;
+    #[cfg(unix)]
+    {
+        let config = sb.path("home/.ssh/config");
+        let target = sb.path("home/managed-config");
+        std::fs::rename(&config, &target)?;
+        std::os::unix::fs::symlink(target, config)?;
+    }
     let run = sb.workspan(["machine", "tailnet", "--sync", "--json"])?;
     run.expect_success()?;
     assert_eq!(
@@ -86,6 +93,8 @@ fn sync_writes_one_block_per_machine_and_is_idempotent() -> anyhow::Result<()> {
     );
 
     let config = std::fs::read_to_string(sb.path("home/.ssh/config"))?;
+    #[cfg(unix)]
+    assert!(sb.path("home/.ssh/config").is_symlink());
     assert!(
         config.starts_with("Host github.com\n  User git\n"),
         "{config}"
@@ -122,5 +131,10 @@ fn sync_writes_one_block_per_machine_and_is_idempotent() -> anyhow::Result<()> {
         !after.contains("bn tailnet box") && after.contains("bn tailnet station"),
         "{after}"
     );
+    let damaged = format!("{after}# >>> bn tailnet old >>>\nHost keep-me\n");
+    std::fs::write(sb.path("home/.ssh/config"), &damaged)?;
+    let rejected = sb.workspan(["machine", "tailnet", "--sync"])?;
+    assert_ne!(rejected.code, Some(0));
+    assert_eq!(std::fs::read_to_string(sb.path("home/.ssh/config"))?, damaged);
     Ok(())
 }

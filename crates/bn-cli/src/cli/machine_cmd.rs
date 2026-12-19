@@ -7,6 +7,10 @@ use crate::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum MachineCmd {
+    /// Choose an existing managed view, or a named workspace's remote window.
+    Resume(ResumeArgs),
+    #[command(hide = true)]
+    HandoffV1,
     /// Private loopback SSH forwards. List known services without connecting or scanning.
     Ports {
         #[command(subcommand)]
@@ -69,11 +73,51 @@ pub(crate) enum MachineCmd {
     ///
     /// The device is a mesh machine's name or any device's tailnet name (a phone too). It lands in
     /// that device's Taildrop inbox; on linux, `tailscale file get <dir>` there collects it.
-    Send {
-        /// The files, then the device.
-        #[arg(required = true, num_args = 2..)]
-        args: Vec<String>,
-    },
+    ///
+    /// For one workspace file: send --workspace NAME [--host HOST] SOURCE DESTINATION.
+    /// The workspace path is relative to its checkout; both parent directories must exist.
+    Send(SendArgs),
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct ResumeArgs {
+    /// Inspect availability without opening a view.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Resolve an existing workspace instead of this computer's saved views.
+    #[arg(long)]
+    pub workspace: Option<String>,
+    /// Look up the workspace directly on this SSH host, or filter saved views by host.
+    #[arg(long)]
+    pub host: Option<String>,
+    /// Select this row instead of prompting (one-based).
+    #[arg(long, conflicts_with = "dry_run")]
+    pub select: Option<usize>,
+    /// Observe only. Saved read-only views always remain read-only.
+    #[arg(long)]
+    pub read_only: bool,
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct SendArgs {
+    /// The files then the device, or one source and destination with --workspace.
+    #[arg(required = true, num_args = 2..)]
+    pub args: Vec<String>,
+    /// Transfer one file over SSH instead of using Taildrop.
+    #[arg(long)]
+    pub workspace: Option<String>,
+    /// Select the workspace on this SSH host (no local manifest needed).
+    #[arg(long, requires = "workspace")]
+    pub host: Option<String>,
+    /// Disambiguate a workspace with multiple repositories.
+    #[arg(long, requires = "workspace")]
+    pub repo: Option<String>,
+    /// Copy from the workspace to this computer instead.
+    #[arg(long, requires = "workspace")]
+    pub retrieve: bool,
+    /// Explicitly confirm replacing an existing regular file.
+    #[arg(long, requires = "workspace")]
+    pub overwrite: bool,
 }
 
 #[derive(Subcommand, Debug)]

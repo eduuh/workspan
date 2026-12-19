@@ -1,6 +1,5 @@
 use crate::cmd::agent::mesh::tunnel_hosts_in;
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 pub(crate) fn hosts() -> BTreeMap<String, &'static str> {
     let config =
@@ -9,15 +8,7 @@ pub(crate) fn hosts() -> BTreeMap<String, &'static str> {
         .into_iter()
         .map(|host| (host, "unknown"))
         .collect();
-    let Some(home) = dirs::home_dir() else {
-        return hosts;
-    };
-    let status = home.join(".cache/bn/tunnels.status");
-    let age = std::fs::metadata(&status)
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|modified| modified.elapsed().ok());
-    let Ok(status) = std::fs::read_to_string(status) else {
+    let Some((fresh, status)) = crate::cmd::machine::mesh::tunnel_status() else {
         return hosts;
     };
     for line in status.lines() {
@@ -27,7 +18,8 @@ pub(crate) fn hosts() -> BTreeMap<String, &'static str> {
         };
         if let Some((_, value)) = hosts.iter_mut().find(|(h, _)| name.eq_ignore_ascii_case(h)) {
             *value = match state {
-                _ if age.is_none_or(|age| age >= Duration::from_secs(600)) => "stale",
+                _ if !fresh => "stale",
+                _ if *value == "online" => "online",
                 "ok" => "online",
                 "down" | "offline" => "offline",
                 _ => "unavailable",

@@ -271,11 +271,11 @@ fn main() {
         cmd::hook::run(action);
         return;
     }
-    // Port owners and relay peers must not run cron catch-up, print migration
-    // notices into the wire protocol, or log browser URLs.
+    // Background owners and peer protocols must not run cron catch-up,
+    // print migration notices into the wire protocol, or log private arguments.
     if let Some(
         command @ Command::Staff(CmdStaff::Machine {
-            action: MachineCmd::Ports { .. },
+            action: MachineCmd::Ports { .. } | MachineCmd::HandoffV1,
         }),
     ) = cli.command
     {
@@ -399,7 +399,7 @@ fn is_internal_callback(command: &Option<Command>) -> bool {
             action: Some(CronCmd::Running),
             ..
         })) | Some(Command::ShellUi(
-            CmdShellUi::TmuxGit { .. } | CmdShellUi::TmuxStatus { .. }
+            CmdShellUi::TmuxGit { .. } | CmdShellUi::TmuxStatus { .. } | CmdShellUi::TmuxTunnels
         ))
     )
 }

@@ -301,3 +301,63 @@ pub fn load(ssh_dir: &Path, extras: &HashMap<String, HostExtra>) -> Vec<Host> {
     let text = std::fs::read_to_string(ssh_dir.join("config")).unwrap_or_default();
     merge(parse_ssh_config(&text), extras)
 }
+
+/// Interactive connections and private port mappings may use a managed
+/// loopback proxy. The worker inventory still excludes all localhost targets.
+pub fn load_interactive(ssh_dir: &Path, extras: &HashMap<String, HostExtra>) -> Vec<Host> {
+    let text = std::fs::read_to_string(ssh_dir.join("config")).unwrap_or_default();
+    let mut hosts = merge(parse_ssh_config(&text), extras);
+    for (start, line) in text.match_indices("# >>> bn tunnel ") {
+        if start != 0 && !text[..start].ends_with('\n') {
+            continue;
+        }
+        let Some((marker, body)) = text[start + line.len()..].split_once('\n') else {
+            continue;
+        };
+        let Some(name) = marker.trim_end().strip_suffix(" >>>") else {
+            continue;
+        };
+        let Some((body, _)) = body.split_once(&format!("# <<< bn tunnel {name} <<<")) else {
+            continue;
+        };
+        if !body
+            .lines()
+            .any(|l| l.trim() == format!("HostKeyAlias bn-tunnel-{name}"))
+        {
+            continue;
+        }
+        for mut host in parse_ssh_config(body) {
+            if host.hostname.as_deref() == Some("127.0.0.1")
+                && host.port.is_some_and(|port| port > 0)
+                && !host.alias.eq_ignore_ascii_case("localhost")
+                && !matches!(host.alias.as_str(), "127.0.0.1" | "::1")
+                && !hosts.iter().any(|h| h.alias == host.alias)
+            {
+                if let Some(extra) = extras.get(&host.alias) {
+                    host.registered = true;
+                    host.extra = extra.clone();
+                }
+                hosts.push(host);
+            }
+        }
+    }
+    hosts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_loopback_is_interactive_only() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config"), "Host local\n HostName 127.0.0.1\n\
+            # >>> bn tunnel pc >>>\nHost pc laptop\n HostName 127.0.0.1\n Port 2456\n HostKeyAlias bn-tunnel-pc\n# <<< bn tunnel pc <<<\n").unwrap();
+        assert!(load(dir.path(), &HashMap::new()).is_empty());
+        let hosts = load_interactive(dir.path(), &HashMap::new());
+        assert_eq!(
+            hosts.iter().map(|h| h.alias.as_str()).collect::<Vec<_>>(),
+            ["pc", "laptop"]
+        );
+    }
+}

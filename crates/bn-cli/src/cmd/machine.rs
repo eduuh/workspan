@@ -1,5 +1,8 @@
 //! `workspan machine list` / `workspan machine merge` — see [`crate::cli::machine_cmd`].
 use crate::*;
+pub(crate) mod handoff;
+pub(crate) mod mesh;
+pub(crate) mod settings;
 use bn_core::machine_state::{
     machine_dirs, merge_machine, resolve_machine_dir, same_machine, LogMerge, MachineDir,
 };
@@ -129,10 +132,11 @@ fn report(
     );
 }
 
-/// `workspan machine join | leave | mesh`: the `mesh` job script with these arguments, attached to this
-/// terminal. A shell job because the rest of the mesh plumbing (tunnel-host, tunnel-auto) is one,
-/// and they share its helpers. The exit code is the script's.
+/// Status is native. Join/leave retain the installed bridge until both peers can migrate.
 pub(crate) fn run_mesh(cfg: &Config, args: &[String]) -> i32 {
+    if args.first().is_some_and(|a| a == "status") {
+        return mesh::status(cfg);
+    }
     let Some((_, script)) = bn_core::resolver::job_script(cfg, None, "mesh") else {
         eprintln!("workspan machine: the mesh job (config/jobs/mesh.sh) is not installed; update bn");
         return 2;
