@@ -5,6 +5,46 @@ use std::process::Command;
 
 const JOBS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/jobs");
 
+#[test]
+fn tunnel_session_migration_keeps_the_existing_pane() {
+    if !bn_e2e::proof::tmux_available() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let env = bn_e2e::env::contract(home.path(), 0, "2026-01-15");
+    fs::create_dir_all(home.path().join("tmux")).unwrap();
+    fs::create_dir_all(home.path().join("home")).unwrap();
+    let tmux = |args: &[&str]| bn_e2e::proof::sandbox_tmux(&env, args).unwrap();
+    let start = tmux(&[
+        "new-session",
+        "-d",
+        "-s",
+        "bn-tunnels",
+        "-n",
+        "fixture",
+        "sleep",
+        "30",
+    ]);
+    assert!(start.status.success(), "{start:?}");
+    let panes = |session: &str| {
+        let result = tmux(&["list-panes", "-t", session, "-F", "#{pane_id}:#{pane_pid}"]);
+        assert!(result.status.success(), "{result:?}");
+        result.stdout
+    };
+    let before = panes("=bn-tunnels");
+    for _ in 0..2 {
+        assert_eq!(
+            mesh_sh(home.path(), "bn_tunnel_session").trim(),
+            "workspan-tunnels"
+        );
+        assert_eq!(panes("=workspan-tunnels"), before);
+        assert!(!tmux(&["has-session", "-t", "=bn-tunnels"]).status.success());
+    }
+    assert!(tmux(&["kill-session", "-t", "=workspan-tunnels"])
+        .status
+        .success());
+}
+
 /// Run `script` with lib/mesh.sh sourced and `$HOME` at `home`; its stdout.
 fn mesh_sh(home: &std::path::Path, script: &str) -> String {
     let out = Command::new("sh")
@@ -13,6 +53,9 @@ fn mesh_sh(home: &std::path::Path, script: &str) -> String {
         // `$0` decides where lib/mesh.sh finds lib/tunnel.sh, as it does for a real job.
         .arg(format!("{JOBS}/mesh.sh"))
         .env("HOME", home)
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .env("TMUX_TMPDIR", home.join("tmux"))
         .env("BN_MESH_CONF", home.join("mesh.conf"))
         .output()
         .unwrap();

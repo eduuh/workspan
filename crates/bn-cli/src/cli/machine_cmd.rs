@@ -54,7 +54,8 @@ pub(crate) enum MachineCmd {
     ///
     /// Writes a `workspan mesh` block into ~/.ssh/config, trusts the machine's key here, and holds a
     /// reverse forward open (tmux window workspan-tunnels:mesh-<name>) so it can ssh back even when this
-    /// machine is behind NAT. Two-way joins need a compatible Workspan on the peer.
+    /// machine is behind NAT. Two-way joins need a compatible Workspan on the peer so
+    /// `workspan agent msg` can reach agents on either side.
     Join {
         /// The name to reach it by (`ssh <name>`), letters, digits and dashes.
         name: String,

@@ -11,7 +11,7 @@
 #      with `gh ssh-key add` (first time only; needs gh's admin:public_key scope, which it asks
 #      for at a terminal). tunnel-host authorizes that account's keys; nothing else is needed;
 #   2. for each host, runs `devtunnel connect` in window `tunnel-<machine>` of the tmux session
-#      `bn-tunnels`, forwarding the host's SSH port (derived from its name, read from its tunnel)
+#      `workspan-tunnels`, forwarding the host's SSH port (derived from its name, read from its tunnel)
 #      to the same port on 127.0.0.1 here;
 #   3. writes a managed `Host <machine>` block in ~/.ssh/config, so `ssh <machine>` and
 #      `workspan connect <machine>` work.
