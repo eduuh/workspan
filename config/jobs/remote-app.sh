@@ -13,7 +13,7 @@
 #      session `bn-jobs`, where it keeps running whatever the link does;
 #   3. waits until every port in BN_APP_PORTS listens on the host;
 #   4. forwards those ports to the SAME port numbers here, in window `app-<machine>` of the local
-#      tmux session `bn-tunnels` (ssh -N -L loop that reconnects). Same numbers because apps often
+#      tmux session `workspan-tunnels` (ssh -N -L loop that reconnects). Same numbers because apps often
 #      reference their own ports (a dev server may load assets from https://localhost:<DEV_SERVER_PORT>/) and
 #      sign-in redirects back to them. A port already taken here is reported and not forwarded;
 #      stop the local server first, or use the host's own browser.

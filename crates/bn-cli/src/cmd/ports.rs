@@ -222,11 +222,9 @@ fn app_ports() -> BTreeSet<(String, u16)> {
     // Only the fixed-port mappings declared by remote-app, never arbitrary listeners.
     let windows = bn_core::tmux::tmux_raw(&[
         "list-panes",
-        "-s",
-        "-t",
-        "=bn-tunnels:",
+        "-a",
         "-f",
-        "#{m:app-*,#{window_name}}",
+        "#{&&:#{m:app-*,#{window_name}},#{||:#{==:#{session_name},workspan-tunnels},#{==:#{session_name},bn-tunnels}}}",
         "-F",
         "#{window_name}\t#{pane_start_command}",
     ])

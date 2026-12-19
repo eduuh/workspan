@@ -148,16 +148,21 @@ bn_tunnel_login() {
 # `tmux kill-server` and restart) must not strand a tunnel, and tunnel-auto can find the windows.
 bn_tunnel_session() {
   command -v tmux >/dev/null 2>&1 || return 1
-  tmux has-session -t bn-tunnels 2>/dev/null && { echo bn-tunnels; return 0; }
+  tmux has-session -t '=workspan-tunnels' 2>/dev/null && { echo workspan-tunnels; return 0; }
+  if tmux has-session -t '=bn-tunnels' 2>/dev/null; then
+    tmux rename-session -t '=bn-tunnels' workspan-tunnels || return 1
+    echo workspan-tunnels
+    return 0
+  fi
   # Started from a systemd unit (the tunnel-auto timer after a reboot, before anyone opened tmux),
   # a tmux server started here would live in the unit's cgroup and be killed when the job exits.
   # A scope of its own keeps it: `--scope` runs tmux in this environment under a new transient unit.
   if [ -n "${INVOCATION_ID:-}" ] && ! tmux list-sessions >/dev/null 2>&1 && command -v systemd-run >/dev/null 2>&1; then
-    systemd-run --user --scope --quiet --collect --unit="bn-tmux-$$" tmux new-session -d -s bn-tunnels -n home >/dev/null 2>&1 || return 1
+    systemd-run --user --scope --quiet --collect --unit="workspan-tmux-$$" tmux new-session -d -s workspan-tunnels -n home >/dev/null 2>&1 || return 1
   else
-    tmux new-session -d -s bn-tunnels -n home || return 1
+    tmux new-session -d -s workspan-tunnels -n home || return 1
   fi
-  echo bn-tunnels
+  echo workspan-tunnels
 }
 
 # bn_tunnel_port_for <machine> -- the SSH port a host uses, derived from its name so hosts never

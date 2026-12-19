@@ -31,7 +31,7 @@ pub(crate) enum MachineCmd {
     /// Put a machine on the mesh over plain ssh, both ways: workspan machine join <name> <user@host[:port]>.
     ///
     /// Writes a `workspan mesh` block into ~/.ssh/config, trusts the machine's key here, and holds a
-    /// reverse forward open (tmux window bn-tunnels:mesh-<name>) so it can ssh back even when this
+    /// reverse forward open (tmux window workspan-tunnels:mesh-<name>) so it can ssh back even when this
     /// machine is behind NAT. Then `workspan agent msg` reaches agents on either side. Runs the `mesh`
     /// job (config/jobs/mesh.sh).
     Join {
