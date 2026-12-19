@@ -47,11 +47,19 @@ struct Pane {
     pid: u32,
     task: Option<Task>,
     live: bool,
+    relay: String,
 }
 
 fn pane(window: &str) -> io::Result<Option<Pane>> {
-    let format = "#{window_name}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{@workspan_mesh_owner}";
-    let text = match tmux_try(&["list-panes", "-a", "-F", format]) {
+    let format = "#{window_name}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{@workspan_mesh_owner}\t#{@workspan_tunnel_state}";
+    let text = match tmux_try(&[
+        "list-panes",
+        "-a",
+        "-f",
+        "#{||:#{==:#{session_name},workspan-tunnels},#{==:#{session_name},bn-tunnels}}",
+        "-F",
+        format,
+    ]) {
         Ok(text) => text,
         Err(err) if err.is_unreachable() => return Ok(None),
         Err(err) => return Err(io::Error::other(err)),
@@ -59,7 +67,7 @@ fn pane(window: &str) -> io::Result<Option<Pane>> {
     let mut found = None;
     for row in text.lines() {
         let fields: Vec<_> = row.split('\t').collect();
-        let [name, id, pid, dead, tag] = fields.as_slice() else {
+        let [name, id, pid, dead, tag, relay] = fields.as_slice() else {
             continue;
         };
         let task = tag
@@ -77,6 +85,7 @@ fn pane(window: &str) -> io::Result<Option<Pane>> {
             pid: pid.parse().unwrap_or_default(),
             task,
             live: *dead == "0",
+            relay: relay.to_string(),
         });
     }
     Ok(found)
@@ -90,10 +99,29 @@ pub(super) fn running(task: &Task) -> bool {
 }
 
 pub(super) fn hosting(port: u16) -> bool {
+    host_state(port).as_deref() == Some("running")
+}
+
+pub(super) fn host_state(port: u16) -> Option<String> {
     pane("tunnel")
         .ok()
         .flatten()
-        .is_some_and(|p| p.live && matches!(p.task,Some(Task::Host {port:p,..}) if p == port))
+        .filter(|p| p.live && matches!(p.task,Some(Task::Host {port:p,..}) if p == port))
+        .map(|p| p.relay)
+}
+
+pub(super) fn cooling_down(port: u16, clients: &[&str]) -> bool {
+    host_state(port).as_deref() == Some("rate-limited")
+        || clients.iter().any(|name| {
+            pane(&format!("tunnel-{name}"))
+                .ok()
+                .flatten()
+                .is_some_and(|p| {
+                    p.live
+                        && matches!(p.task, Some(Task::Connect { .. }))
+                        && p.relay == "rate-limited"
+                })
+        })
 }
 
 pub(super) fn lan_hosting() -> bool {
@@ -119,10 +147,67 @@ pub(super) fn listening(task: &Task, port: u16, lan: bool) -> bool {
     } else {
         std::net::Ipv4Addr::LOCALHOST
     };
-    get_sockets_info(AddressFamilyFlags::IPV4,ProtocolFlags::TCP).is_ok_and(|sockets| sockets.iter().any(|s| {
+    let verified = get_sockets_info(AddressFamilyFlags::IPV4,ProtocolFlags::TCP).is_ok_and(|sockets| sockets.iter().any(|s| {
         matches!(&s.protocol_socket_info,ProtocolSocketInfo::Tcp(tcp) if tcp.state==TcpState::Listen && tcp.local_port==port && tcp.local_addr==addr)
             && s.associated_pids.contains(&owner.pid)
-    }))
+    }));
+    #[cfg(target_os = "macos")]
+    if !verified {
+        return mac_listener(&bn_core::runner::RealRunner, owner.pid, port, lan);
+    }
+    verified
+}
+
+// Some macOS socket inventories omit PIDs. Never treat an unrelated
+// process on the same port as the SSH listener we may publish.
+#[cfg(any(test, target_os = "macos"))]
+fn mac_listener(
+    runner: &dyn bn_core::runner::CommandRunner,
+    pid: u32,
+    port: u16,
+    lan: bool,
+) -> bool {
+    let result = runner.run_with_timeout(
+        "/usr/sbin/lsof",
+        &[
+            "-nP",
+            "-a",
+            "-p",
+            &pid.to_string(),
+            &format!("-i4TCP:{port}"),
+            "-sTCP:LISTEN",
+            "-Fpn",
+        ],
+        Duration::from_secs(2),
+    );
+    let address = if lan { "*" } else { "127.0.0.1" };
+    let process = format!("p{pid}");
+    let endpoint = format!("n{address}:{port}");
+    result.success
+        && result.stdout.lines().any(|line| line == process)
+        && result.stdout.lines().any(|line| line == endpoint)
+}
+
+#[cfg(test)]
+#[test]
+fn mac_listener_requires_the_requested_bind_mode_and_owned_process() {
+    use bn_core::runner::FakeRunner;
+    let runner = FakeRunner::new().on(
+        "/usr/sbin/lsof",
+        &[
+            "-nP",
+            "-a",
+            "-p",
+            "42",
+            "-i4TCP:2345",
+            "-sTCP:LISTEN",
+            "-Fpn",
+        ],
+        "p42\nf3\nn127.0.0.1:2345\n",
+    );
+    assert!(mac_listener(&runner, 42, 2345, false));
+    assert!(!mac_listener(&runner, 42, 2345, true));
+    assert!(!mac_listener(&runner, 43, 2345, false));
 }
 
 pub(super) fn stop(window: &str) -> io::Result<()> {
@@ -138,13 +223,19 @@ pub(super) fn stop(window: &str) -> io::Result<()> {
 }
 
 pub(super) fn ensure(task: Task) -> io::Result<()> {
+    if !tmux_ok(&["has-session", "-t", "=workspan-tunnels"])
+        && tmux_ok(&["has-session", "-t", "=bn-tunnels"])
+    {
+        tmux_try(&["rename-session", "-t", "=bn-tunnels", "workspan-tunnels"])
+            .map_err(io::Error::other)?;
+    }
     let window = task.window();
     if running(&task) {
         return Ok(());
     }
     stop(&window)?;
-    if !tmux_ok(&["has-session", "-t", "=bn-tunnels"]) {
-        let new = ["new-session", "-d", "-s", "bn-tunnels", "-n", "home"];
+    if !tmux_ok(&["has-session", "-t", "=workspan-tunnels"]) {
+        let new = ["new-session", "-d", "-s", "workspan-tunnels", "-n", "home"];
         if std::env::var_os("INVOCATION_ID").is_some() && !tmux_ok(&["list-sessions"]) {
             if !Command::new("systemd-run")
                 .args(["--user", "--scope", "--quiet", "--collect", "tmux"])
@@ -168,7 +259,7 @@ pub(super) fn ensure(task: Task) -> io::Result<()> {
         "-F",
         "#{pane_id}:#{pane_pid}",
         "-t",
-        "=bn-tunnels:",
+        "=workspan-tunnels:",
         "-n",
         &window,
     ];
@@ -176,6 +267,7 @@ pub(super) fn ensure(task: Task) -> io::Result<()> {
     let environment: Vec<_> = [
         "BN_SSH_DIR",
         "BN_TUNNEL_CONF",
+        "BN_TUNNEL_SSHD_HOME",
         "BN_MESH_CONF",
         "BN_TUNNEL_WATCH_SECONDS",
     ]
@@ -373,7 +465,19 @@ fn link(name: &str, local: u16, remote: u16) -> io::Result<()> {
 fn devtunnel(cfg: &Config, id: &str, port: u16, host: bool) -> io::Result<()> {
     let mode = if host { "host" } else { "connect" };
     let mut delay = 10;
+    let pane = std::env::var("TMUX_PANE").map_err(io::Error::other)?;
+    let mark = |state: &str| {
+        tmux_ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &pane,
+            "@workspan_tunnel_state",
+            state,
+        ])
+    };
     loop {
+        mark("starting");
         if host && !maintenance::Preferences::load(cfg)?.host {
             return Ok(());
         }
@@ -384,8 +488,8 @@ fn devtunnel(cfg: &Config, id: &str, port: u16, host: bool) -> io::Result<()> {
                 "Dev Tunnel port changed; run machine maintain",
             ));
         }
+        let lan = host && maintenance::Preferences::load(cfg)?.lan;
         if host {
-            let lan = maintenance::Preferences::load(cfg)?.lan;
             if !listening(&Task::Sshd { port, lan }, port, lan) {
                 return Err(io::Error::other("not hosting an unverified local listener"));
             }
@@ -399,6 +503,7 @@ fn devtunnel(cfg: &Config, id: &str, port: u16, host: bool) -> io::Result<()> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
+        mark("running");
         let rate = |pipe: Box<dyn Read + Send>| {
             thread::spawn(move || {
                 let mut limited = false;
@@ -411,7 +516,6 @@ fn devtunnel(cfg: &Config, id: &str, port: u16, host: bool) -> io::Result<()> {
         let stdout = child.stdout.take().map(|p| rate(Box::new(p)));
         let stderr = child.stderr.take().map(|p| rate(Box::new(p)));
         if host {
-            let lan = maintenance::Preferences::load(cfg)?.lan;
             while child.try_wait()?.is_none() {
                 if !listening(&Task::Sshd { port, lan }, port, lan) {
                     let _ = child.kill();
@@ -433,6 +537,7 @@ fn devtunnel(cfg: &Config, id: &str, port: u16, host: bool) -> io::Result<()> {
             delay = 10;
         }
         let wait = if limited { 300 } else { delay };
+        mark(if limited { "rate-limited" } else { "backoff" });
         let jitter = u64::from(
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

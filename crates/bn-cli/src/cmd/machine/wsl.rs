@@ -188,7 +188,7 @@ fn keeper(cfg: &Config, dir: &Path, role: Role, distro: &str) -> io::Result<Stri
     };
     main_session()?;
     role.set_ready(dir, true)?;
-    // Give the user's normal tmux restore a chance before creating bn-tunnels.
+    // Give the user's normal tmux restore a chance before creating workspan-tunnels.
     let mut next = Instant::now() + Duration::from_secs(60);
     while ROLES
         .iter()

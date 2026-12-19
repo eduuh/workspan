@@ -1,4 +1,4 @@
-use super::{maintenance, mesh, settings, windows};
+use super::{fleet, maintenance, mesh, report, settings, windows};
 use crate::{cmd::agent::mesh::REMOTE_PATH, connect::ssh_dir, Config};
 use bn_core::worker::transport::{RealSshRunner, SshRun, SshRunner};
 use serde::{Deserialize, Serialize};
@@ -72,7 +72,12 @@ fn check_name(name: &str) -> io::Result<()> {
 }
 
 #[derive(Serialize, Deserialize)]
-enum Request {
+pub(super) enum Request {
+    Fleet {
+        repo: String,
+    },
+    Upgrade(fleet::Upgrade),
+    Report,
     Install {
         name: String,
         target: String,
@@ -87,12 +92,20 @@ enum Request {
 }
 
 #[derive(Serialize, Deserialize)]
-enum Reply {
+pub(super) enum Reply {
+    Fleet(fleet::Snapshot),
+    Upgrade(Result<String, String>),
+    Report(Option<report::Report>),
     Key(String),
     Done,
 }
 
-fn request(name: &str, config: Option<&Path>, req: Request) -> io::Result<Reply> {
+pub(super) fn call(
+    name: &str,
+    config: Option<&Path>,
+    req: Request,
+    runner: &dyn SshRunner,
+) -> io::Result<SshRun> {
     let mut argv = mesh::ssh_args(config);
     argv.extend([
         "--".into(),
@@ -100,11 +113,36 @@ fn request(name: &str, config: Option<&Path>, req: Request) -> io::Result<Reply>
         format!("{REMOTE_PATH} workspan machine mesh-v1"),
     ]);
     let body = serde_json::to_vec(&req)?;
+    Ok(runner.run(&argv, Some(&body), Duration::from_secs(24)))
+}
+
+pub(super) fn check_tunnel(name: &str) -> bool {
+    let Ok(SshRun::Spawned {
+        status: Some(code),
+        stdout,
+        ..
+    }) = call(name, None, Request::Report, &RealSshRunner)
+    else {
+        return false;
+    };
+    if code == 0 {
+        if let Ok(Reply::Report(Some(snapshot))) = serde_json::from_str(&stdout) {
+            if let Err(e) = snapshot.cache_peer(name) {
+                eprintln!("{name}: could not cache host report: {e}");
+            }
+        }
+    }
+    // Older peers reject Report, but their remote exit status still proves
+    // SSH reached the machine. Do not overwrite their last verified report.
+    code != 255
+}
+
+fn request(name: &str, config: Option<&Path>, req: Request) -> io::Result<Reply> {
     if let SshRun::Spawned {
         status: Some(0),
         stdout,
         ..
-    } = RealSshRunner.run(&argv, Some(&body), Duration::from_secs(24))
+    } = call(name, config, req, &RealSshRunner)?
     {
         if let Ok(reply) = serde_json::from_str(&stdout) {
             return Ok(reply);
@@ -113,14 +151,22 @@ fn request(name: &str, config: Option<&Path>, req: Request) -> io::Result<Reply>
     Err(io::Error::other(format!("{name}: mesh-v1 request failed; verify SSH trust, compatible Workspan and an existing id_ed25519 key on the peer")))
 }
 
-pub(super) fn peer() -> io::Result<String> {
+pub(super) fn peer(cfg: &Config) -> io::Result<String> {
     if std::env::var_os("SSH_CONNECTION").is_none() {
         return Err(io::Error::other("expected an SSH mesh request"));
     }
-    let req: Request = serde_json::from_reader(io::stdin().take(4096))?;
+    let mut bytes = Vec::new();
+    io::stdin().take(4097).read_to_end(&mut bytes)?;
+    if bytes.len() > 4096 {
+        return Err(io::Error::other("oversized mesh-v1 request"));
+    }
+    let req: Request = serde_json::from_slice(&bytes)?;
     let dir = ssh_dir();
     let path = dir.join("config");
     let reply = match req {
+        Request::Fleet { repo } => Reply::Fleet(fleet::snapshot(cfg, &repo)?),
+        Request::Upgrade(request) => Reply::Upgrade(request.run().map_err(|e| e.to_string())),
+        Request::Report => Reply::Report(report::local()),
         Request::Check { name } => {
             check_name(&name)?;
             let mut args = mesh::ssh_args(None);
@@ -137,7 +183,7 @@ pub(super) fn peer() -> io::Result<String> {
             }
             Reply::Done
         }
-        req => {
+        req @ (Request::Install { .. } | Request::Remove { .. }) => {
             let _lock = settings::lock(&dir)?;
             let (name, body, reply) = match req {
                 Request::Install {
@@ -154,7 +200,7 @@ pub(super) fn peer() -> io::Result<String> {
                     check_name(&name)?;
                     (name, String::new(), Reply::Done)
                 }
-                Request::Check { .. } => unreachable!(),
+                _ => unreachable!(),
             };
             if mesh::nodes(&mesh::conf())?.contains_key(&name) {
                 return Err(io::Error::other("the return alias belongs to a local join"));

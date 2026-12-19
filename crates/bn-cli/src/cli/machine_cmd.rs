@@ -7,6 +7,24 @@ use crate::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum MachineCmd {
+    /// Ask each managed machine once for version, pool, last build and active windows.
+    Fleet {
+        /// Repository to check, or BN_FLEET_REPO.
+        repo: Option<String>,
+    },
+    /// Preview a verified upgrade of a receipt-managed peer using archives already on that peer.
+    Upgrade {
+        host: String,
+        /// Absolute release directory on the peer.
+        directory: std::path::PathBuf,
+        #[arg(long)]
+        manifest_sha256: String,
+        #[arg(long)]
+        revision: String,
+        /// Activate the verified release on this host only. Defaults to preview.
+        #[arg(long)]
+        apply: bool,
+    },
     /// Choose an existing managed view, or a named workspace's remote window.
     Resume(ResumeArgs),
     #[command(hide = true)]
@@ -35,7 +53,7 @@ pub(crate) enum MachineCmd {
     /// Put a machine on the mesh over plain ssh, both ways: workspan machine join <name> <user@host[:port]>.
     ///
     /// Writes a `workspan mesh` block into ~/.ssh/config, trusts the machine's key here, and holds a
-    /// reverse forward open (tmux window bn-tunnels:mesh-<name>) so it can ssh back even when this
+    /// reverse forward open (tmux window workspan-tunnels:mesh-<name>) so it can ssh back even when this
     /// machine is behind NAT. Two-way joins need a compatible Workspan on the peer.
     Join {
         /// The name to reach it by (`ssh <name>`), letters, digits and dashes.
@@ -65,6 +83,9 @@ pub(crate) enum MachineCmd {
         /// Show settings and missing prerequisites without connecting or changing files.
         #[arg(long)]
         dry_run: bool,
+        /// Check prerequisites, login and scheduling without changing settings or starting services.
+        #[arg(long, conflicts_with = "dry_run")]
+        check: bool,
         /// Only connect to other hosts; persist the hosting opt-out on this machine.
         #[arg(long, conflicts_with = "host")]
         connect_only: bool,

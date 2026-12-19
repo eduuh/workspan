@@ -1,7 +1,7 @@
 use super::{
     join,
     maintenance::Preferences,
-    settings,
+    prerequisites, settings,
     windows::{self, Task},
 };
 use crate::connect::ssh_dir;
@@ -41,15 +41,45 @@ pub(super) fn listening(port: u16) -> bool {
 }
 
 fn sshd() -> io::Result<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .map(|p| p.join("sshd"))
-        .chain([PathBuf::from("/usr/sbin/sshd")])
-        .find(|p| p.is_file())
+    prerequisites::find("sshd")
+        .into_iter()
+        .chain([
+            PathBuf::from("/usr/sbin/sshd"),
+            sshd_home().join("usr/sbin/sshd"),
+        ])
+        .find(|p| prerequisites::executable(p))
         .ok_or_else(|| {
             io::Error::other("install OpenSSH server (sshd) or use machine setup --connect-only")
         })?
         .canonicalize()
+}
+
+fn sshd_home() -> PathBuf {
+    std::env::var_os("BN_TUNNEL_SSHD_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            dirs::home_dir()
+                .unwrap_or_default()
+                .join(".local/share/bn/openssh")
+        })
+}
+
+fn unpacked_root(daemon: &std::path::Path) -> Option<PathBuf> {
+    let home = sshd_home().canonicalize().ok()?;
+    (daemon == home.join("usr/sbin/sshd").as_path()).then_some(home)
+}
+
+fn sshd_command(daemon: &std::path::Path) -> Command {
+    let mut command = Command::new(daemon);
+    if let Some(home) = unpacked_root(daemon) {
+        if let Ok(paths) = std::env::join_paths(
+            ["x86_64-linux-gnu", "aarch64-linux-gnu"].map(|arch| home.join("usr/lib").join(arch)),
+        ) {
+            command.env("LD_LIBRARY_PATH", paths);
+        }
+    }
+    command
 }
 
 pub(super) fn sshd_available() -> bool {
@@ -64,7 +94,23 @@ fn sshd_config(port: u16, lan: bool) -> io::Result<String> {
         .ok_or_else(|| io::Error::other("unsupported SSH path"))?;
     let user = join::username()?;
     let listen = if lan { "0.0.0.0" } else { "127.0.0.1" };
-    Ok(format!("# Written by workspan machine\nPort {port}\nListenAddress {listen}\nHostKey \"{dir}/bn-sshd/host_ed25519\"\nPidFile none\nAuthorizedKeysFile \"{dir}/authorized_keys\"\nPubkeyAuthentication yes\nAuthenticationMethods publickey\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nPermitRootLogin no\nAllowUsers {user}\nSubsystem sftp internal-sftp\nClientAliveInterval 30\nClientAliveCountMax 3\nAllowTcpForwarding local\n"))
+    let mut body = format!("# Written by workspan machine\nPort {port}\nListenAddress {listen}\nHostKey \"{dir}/bn-sshd/host_ed25519\"\nPidFile none\nAuthorizedKeysFile \"{dir}/authorized_keys\"\nPubkeyAuthentication yes\nAuthenticationMethods publickey\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nPermitRootLogin no\nAllowUsers {user}\nSubsystem sftp internal-sftp\nClientAliveInterval 30\nClientAliveCountMax 3\nAllowTcpForwarding local\n");
+    if let Some(home) = unpacked_root(&sshd()?) {
+        for (helper, setting) in [
+            ("sshd-session", "SshdSessionPath"),
+            ("sshd-auth", "SshdAuthPath"),
+        ] {
+            let path = home.join("usr/lib/openssh").join(helper);
+            if prerequisites::executable(&path) {
+                let path = path
+                    .to_str()
+                    .filter(|s| !s.contains(['\r', '\n', '"', '\\', '%']))
+                    .ok_or_else(|| io::Error::other("unsupported OpenSSH helper path"))?;
+                body.push_str(&format!("{setting} \"{path}\"\n"));
+            }
+        }
+    }
+    Ok(body)
 }
 
 pub(super) fn serve_sshd(port: u16, lan: bool) -> io::Result<()> {
@@ -72,7 +118,7 @@ pub(super) fn serve_sshd(port: u16, lan: bool) -> io::Result<()> {
     if settings::read(&config)? != sshd_config(port, lan)? {
         return Err(io::Error::other("unexpected managed sshd configuration"));
     }
-    let mut cmd = Command::new(sshd()?);
+    let mut cmd = sshd_command(&sshd()?);
     cmd.args(["-D", "-e", "-f"])
         .arg(config)
         .stdin(Stdio::null());
@@ -131,7 +177,7 @@ pub(super) fn ensure_sshd(port: u16, lan: bool) -> io::Result<()> {
         ));
     }
     settings::write(&path, &sshd_config(port, lan)?)?;
-    if !Command::new(daemon)
+    if !sshd_command(&daemon)
         .args(["-t", "-f"])
         .arg(path)
         .stdin(Stdio::null())
@@ -154,7 +200,7 @@ pub(super) fn ensure_sshd(port: u16, lan: bool) -> io::Result<()> {
         std::thread::sleep(Duration::from_millis(100));
     }
     Err(io::Error::other(
-        "cannot verify owned sshd listener in bn-tunnels:workspan-sshd",
+        "cannot verify owned sshd listener in workspan-tunnels:workspan-sshd",
     ))
 }
 
@@ -271,15 +317,16 @@ pub(super) struct Client<'a> {
 
 impl Client<'static> {
     pub(super) fn new() -> Self {
-        let home = dirs::home_dir().unwrap_or_default().join("bin/devtunnel");
-        let path = if std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .any(|p| p.join("devtunnel").is_file())
-            || !home.is_file()
-        {
-            "devtunnel".into()
-        } else {
-            home.to_string_lossy().into_owned()
-        };
+        let home = dirs::home_dir().unwrap_or_default();
+        let path = prerequisites::find("devtunnel")
+            .into_iter()
+            .chain([
+                home.join("bin/devtunnel"),
+                home.join(".local/bin/devtunnel"),
+            ])
+            .find(|p| prerequisites::executable(p))
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "devtunnel".into());
         Self {
             path,
             runner: &RealRunner,
@@ -310,16 +357,42 @@ impl Client<'_> {
     }
 
     pub(super) fn account(&self) -> io::Result<String> {
-        let user = self.run(&["user", "show"])?.to_ascii_lowercase();
-        user.lines().find_map(|line| line.trim().strip_prefix("logged in as ")).map(|s| s.trim_end_matches('.'))
-            .filter(|s| !s.is_empty() && !s.chars().any(char::is_control)).map(str::to_owned)
-            .ok_or_else(|| io::Error::other("Dev Tunnels signed out; run devtunnel user login -g -d on the same account as your peers"))
+        let output =
+            self.runner
+                .run_with_timeout(&self.path, &["user", "show"], Duration::from_secs(10));
+        let user = output.stdout.to_ascii_lowercase();
+        if !output.success {
+            let message = if output.stderr.to_ascii_lowercase().contains("icu") {
+                "devtunnel requires ICU; install the ICU runtime for this platform".into()
+            } else {
+                format!(
+                    "cannot check Dev Tunnels login; verify `devtunnel --version` and `{}`",
+                    prerequisites::login_command()
+                )
+            };
+            return Err(io::Error::other(message));
+        }
+        user.lines()
+            .find_map(|line| line.trim().strip_prefix("logged in as "))
+            .map(|s| s.trim_end_matches('.'))
+            .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!(
+                        "Dev Tunnels signed out; run `{}` on the same account as your peers",
+                        prerequisites::login_command()
+                    ),
+                )
+            })
     }
 
     pub(super) fn verify_account(&self) -> io::Result<()> {
         if settings::values(&Preferences::path())?.get("bn.tunnelaccount") != Some(&self.account()?)
         {
-            return Err(io::Error::other(
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
                 "Dev Tunnels account changed or unconfirmed; check your sign-in and machine setup",
             ));
         }
@@ -543,9 +616,18 @@ fn client_config(host: &Host, port: u16, aliases: &mut BTreeSet<String>) -> io::
         body.push_str(&format!("Match originalhost {} exec \"nc -z -w 1 {ip} {port}\"\n  HostName {ip}\n  StrictHostKeyChecking yes\n",names.join(",")));
     }
     body.push_str(&format!("Host {}\n  HostName 127.0.0.1\n  Port {port}\n  User {user}\n  HostKeyAlias bn-tunnel-{}\n  StrictHostKeyChecking accept-new\n  ServerAliveInterval 15\n  ServerAliveCountMax 4\n  ControlMaster auto\n  ControlPath ~/.ssh/cm-%C\n  ControlPersist 10m",names.join(" "),host.name));
-    let key = std::env::var_os("BN_TUNNEL_KEY")
+    let key = match std::env::var_os("BN_TUNNEL_KEY")
+        .filter(|key| !key.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| ssh_dir().join("bn_tunnel_ed25519"));
+    {
+        Some(path) if !path.is_file() => {
+            return Err(io::Error::other(
+                "configured tunnel identity unavailable; keeping existing SSH routes",
+            ))
+        }
+        Some(path) => path,
+        None => ssh_dir().join("bn_tunnel_ed25519"),
+    };
     if key.is_file() {
         let path = key
             .to_str()
@@ -562,9 +644,12 @@ fn client_config(host: &Host, port: u16, aliases: &mut BTreeSet<String>) -> io::
     Ok(body)
 }
 
-fn authorize(runner: &dyn CommandRunner) -> io::Result<()> {
-    let account = std::env::var("BN_TUNNEL_GITHUB_USER")
+pub(super) fn github_account(runner: &dyn CommandRunner) -> io::Result<String> {
+    let local = settings::values(&Preferences::path())?;
+    std::env::var("BN_TUNNEL_GITHUB_USER")
         .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| local.get("bn.tunnelgithubuser").cloned())
         .or_else(|| {
             crate::git::git_capture(
                 &["config", "--global", "--get", "bn.tunnelGithubUser"],
@@ -584,9 +669,13 @@ fn authorize(runner: &dyn CommandRunner) -> io::Result<()> {
         .filter(|name| settings::valid_name(name, 39))
         .ok_or_else(|| {
             io::Error::other(
-                "set BN_TUNNEL_GITHUB_USER to the GitHub account whose public SSH keys you trust",
+                "run `gh auth login` or set BN_TUNNEL_GITHUB_USER to the GitHub account whose public SSH keys you trust",
             )
-        })?;
+        })
+}
+
+fn authorize(runner: &dyn CommandRunner) -> io::Result<()> {
+    let account = github_account(runner)?;
     let body = runner
         .run_with_timeout(
             "curl",

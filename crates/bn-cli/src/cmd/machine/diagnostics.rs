@@ -1,4 +1,4 @@
-use super::{maintenance::Preferences, mesh, settings, tunnels, windows};
+use super::{maintenance::Preferences, mesh, report, settings, tunnels, windows};
 use crate::{connect::ssh_dir, Config, Envelope};
 use bn_core::runner::{CommandRunner, RealRunner};
 use bn_core::worker::transport::{RealSshRunner, SshRun, SshRunner};
@@ -15,32 +15,6 @@ struct Row {
     route: String,
     host_end: String,
     note: String,
-}
-
-fn report(cfg: &Config, name: &str) -> Option<String> {
-    let text = crate::git::git_capture(
-        &[
-            "cat-file",
-            "-p",
-            &format!("refs/bn-status/{name}:tunnels.status"),
-        ],
-        Some(&cfg.work_root),
-        true,
-    )?;
-    let field = |key: &str| text.lines().find_map(|l| l.strip_prefix(key));
-    let age = bn_core::util::now_epoch_secs().checked_sub(field("at=")?.parse().ok()?)?;
-    if age > 1500 {
-        return Some(format!(
-            "last report {}m ago; peer or watchdog may be offline",
-            age / 60
-        ));
-    }
-    if field("role=") == Some("off") {
-        return Some("hosting is disabled on this machine".into());
-    }
-    field("reason=")
-        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
-        .map(|s| s.chars().take(180).collect())
 }
 
 fn route(name: &str) -> String {
@@ -94,7 +68,7 @@ fn check(cfg: &Config, name: &str, host: Option<&tunnels::Host>, known: bool) ->
     let note = if state == "ok" {
         String::new()
     } else {
-        report(cfg, name).unwrap_or_else(|| note.into())
+        report::peer(cfg, name).unwrap_or_else(|| note.into())
     };
     Row {
         machine,
@@ -167,6 +141,7 @@ pub(super) fn emit(cfg: &Config, json: bool) -> io::Result<()> {
         .into_iter()
         .map(|name| (name.to_ascii_lowercase(), (name.to_owned(), None, true)))
         .collect::<BTreeMap<_, _>>();
+    let mut local_connections = None;
     let account = match client.account().and_then(|account| {
         if prefs
             .account
@@ -183,6 +158,7 @@ pub(super) fn emit(cfg: &Config, json: bool) -> io::Result<()> {
         Ok(hosts) => {
             for host in hosts {
                 if host.name.eq_ignore_ascii_case(&prefs.name) {
+                    local_connections = host.connections;
                     continue;
                 }
                 let entry = known
@@ -208,7 +184,18 @@ pub(super) fn emit(cfg: &Config, json: bool) -> io::Result<()> {
     rows.extend(codespaces(&config)?);
     let hosting = if !prefs.host {
         "off".to_string()
-    } else if windows::hosting(prefs.port) && tunnels::listening(prefs.port) {
+    } else if local_connections == Some(0) {
+        "no host connected to the relay".into()
+    } else if windows::hosting(prefs.port)
+        && windows::listening(
+            &windows::Task::Sshd {
+                port: prefs.port,
+                lan: prefs.lan,
+            },
+            prefs.port,
+            prefs.lan,
+        )
+    {
         format!("hosting on port {}", prefs.port)
     } else {
         "not hosting locally".into()
@@ -218,13 +205,18 @@ pub(super) fn emit(cfg: &Config, json: bool) -> io::Result<()> {
         Some(_) => "stale",
         None => "no checks yet",
     };
+    let report = report::local();
     if json {
-        println!("{}",Envelope::success("machine-tunnels",json!({"machine":prefs.name,"nickname":prefs.nick,"account":account,"hosting":hosting,"watchdog":watchdog,"machines":rows})).to_json());
+        let data = json!({"machine":prefs.name,"nickname":prefs.nick,"account":account,"hosting":hosting,"watchdog":watchdog,"report":report,"machines":rows});
+        println!("{}", Envelope::success("machine-tunnels", data).to_json());
     } else {
         println!(
             "tunnels: {}\n  account    {account}\n  this host  {hosting}\n  watchdog   {watchdog}",
             prefs.name
         );
+        if let Some(note) = report.and_then(|r| r.summary()) {
+            println!("  report     {note}");
+        }
         println!(
             "  {:<20} {:<5} {:<24} {:<8} NOTE",
             "MACHINE", "STATE", "ROUTE", "HOST-END"

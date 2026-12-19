@@ -45,6 +45,42 @@ impl Home {
 }
 
 #[test]
+fn fleet_keeps_offline_rows_and_upgrade_refuses_unmanaged_targets() {
+    let home = Home::new();
+    fs::write(
+        home.0.path().join(".ssh/config"),
+        "# >>> bn mesh desk >>>\nHost desk\n  HostName desk.invalid\n# <<< bn mesh desk <<<\nHost personal\n",
+    ).unwrap();
+    let result = home
+        .machine(&["fleet", "test-repo", "--json"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let response: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let rows = response["data"]["machines"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0]["status"]["version"].is_string());
+    assert_eq!(rows[1]["host"], "desk");
+    assert_eq!(rows[1]["error"], "unreachable");
+    let refused = home
+        .machine(&[
+            "upgrade",
+            "personal",
+            "/release",
+            "--revision",
+            &"a".repeat(40),
+            "--manifest-sha256",
+            &"a".repeat(64),
+            "--apply",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("managed mesh host"));
+}
+
+#[test]
 fn wsl_preview_needs_no_windows_tools_or_local_registration() {
     let home = Home::new();
     let preview = home
@@ -67,10 +103,27 @@ fn preview_is_read_only_and_an_offline_setup_still_honors_opt_out() {
     let path = home.0.path().join(".config/bn/tunnel.conf");
     let preview = home
         .machine(&["setup", "--dry-run", "--connect-only"])
+        .env("BN_TUNNEL_LOGIN", "microsoft")
         .output()
         .unwrap();
     assert!(preview.status.success(), "{preview:?}");
+    let text = String::from_utf8(preview.stdout).unwrap();
+    assert!(
+        text.contains("devtunnel missing") && text.contains("devtunnel user login -d"),
+        "{text}"
+    );
+    assert!(!text.contains("sshd missing"), "{text}");
+    let check = home
+        .machine(&["setup", "--check", "--connect-only"])
+        .output()
+        .unwrap();
+    assert!(!check.status.success());
+    assert!(
+        String::from_utf8_lossy(&check.stderr).contains("tmux missing"),
+        "{check:?}"
+    );
     assert!(!path.exists());
+    assert!(!home.0.path().join(".cache/bn/tunnel-report").exists());
     let setup = home
         .machine(&["setup", "--connect-only", "--nick", "lab"])
         .output()
@@ -89,6 +142,44 @@ fn preview_is_read_only_and_an_offline_setup_still_honors_opt_out() {
         "{first}"
     );
     assert!(!home.0.path().join(".ssh/bn-sshd").exists());
+}
+
+#[test]
+fn offline_watchdog_reports_only_health_even_when_account_lookup_fails() {
+    let home = Home::new();
+    let config = home.0.path().join(".config/bn");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("tunnel.conf"),
+        "[bn]\ntunnelHost = off\ntunnelEnabled = true\ntunnelAccount = not-for-peers\n",
+    )
+    .unwrap();
+    let output = home.machine(&["maintain", "--once"]).output().unwrap();
+    assert!(!output.status.success());
+    let path = home.0.path().join(".cache/bn/tunnel-report");
+    let report = fs::read_to_string(path).unwrap();
+    assert!(
+        report.contains("\nrole=off\nhost=\nreason=Dev Tunnels unavailable"),
+        "{report}"
+    );
+    let mut peer = home
+        .machine(&["mesh-v1"])
+        .env("SSH_CONNECTION", "fixture")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    peer.stdin
+        .take()
+        .unwrap()
+        .write_all(br#""Report""#)
+        .unwrap();
+    let reply = peer.wait_with_output().unwrap();
+    assert!(reply.status.success(), "{reply:?}");
+    let data: serde_json::Value = serde_json::from_slice(&reply.stdout).unwrap();
+    assert_eq!(data["Report"]["role"], "off");
+    assert_eq!(data["Report"]["reason"], "service");
+    assert!(!report.contains("not-for-peers") && !data.to_string().contains("not-for-peers"));
 }
 
 #[test]
@@ -187,11 +278,16 @@ fn repeated_offline_maintenance_owns_one_watchdog_on_a_private_tmux_server() {
                 "list-panes",
                 "-a",
                 "-F",
-                "#{pane_id} #{window_name} #{@workspan_mesh_owner}",
+                "#{session_name} #{pane_id} #{window_name} #{@workspan_mesh_owner}",
             ])
             .output()
             .unwrap();
         let text = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            text.lines().all(|row| row.starts_with("workspan-tunnels ")),
+            "{text}"
+        );
+        assert!(text.contains("parking"), "{text}");
         assert_eq!(text.matches("tunnel-watch").count(), 1, "{text}");
         assert!(text.contains(":\"Watch\""), "{text}");
         text

@@ -1,10 +1,13 @@
 //! `workspan machine list` / `workspan machine merge` — see [`crate::cli::machine_cmd`].
 use crate::*;
 mod diagnostics;
+pub(crate) mod fleet;
 pub(crate) mod handoff;
 mod join;
 mod maintenance;
 pub(crate) mod mesh;
+mod prerequisites;
+mod report;
 pub(crate) mod settings;
 mod tunnels;
 mod windows;
@@ -152,14 +155,15 @@ pub(crate) fn run_mesh(cfg: &Config, action: MachineCmd, json: bool) {
         } => join::join(cfg, &name, &target, back.as_deref(), no_back, dry_run),
         MachineCmd::Leave { name, dry_run } => join::leave(cfg, &name, dry_run),
         MachineCmd::Mesh => std::process::exit(mesh::status(cfg)),
-        MachineCmd::MeshV1 => join::peer(),
+        MachineCmd::MeshV1 => join::peer(cfg),
         MachineCmd::MeshWorker { task } => windows::serve(cfg, &task),
         MachineCmd::Setup {
             dry_run,
+            check,
             connect_only,
             host,
             nick,
-        } => maintenance::setup(cfg, dry_run, connect_only, host, nick),
+        } => maintenance::setup(cfg, dry_run, check, connect_only, host, nick),
         MachineCmd::Maintain { once, dry_run } => maintenance::maintain(cfg, once, dry_run),
         MachineCmd::Wsl { action } => wsl::run(
             cfg,

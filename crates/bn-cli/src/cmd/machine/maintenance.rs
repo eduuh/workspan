@@ -1,4 +1,8 @@
-use super::{mesh, settings, tunnels, windows};
+use super::{
+    join, mesh, prerequisites,
+    report::{Reason, Report},
+    settings, tunnels, windows,
+};
 use crate::{connect::ssh_dir, Config};
 use bn_core::flock::{self, FlockOutcome, LockGuard};
 use bn_core::runner::{CommandRunner, RealRunner};
@@ -90,18 +94,31 @@ impl Preferences {
     }
 
     fn preview(&self) -> String {
-        format!("{}: host={}, LAN={}, auto={}, SSH port={}, nickname={}; requires tmux, a signed-in devtunnel and trusted SSH keys{}",
-            self.name,self.host,self.lan,self.auto,self.port,self.nick.as_deref().unwrap_or("-"),if self.host {", plus sshd"} else {""})
+        format!(
+            "{}: host={}, LAN={}, auto={}, SSH port={}, nickname={}",
+            self.name,
+            self.host,
+            self.lan,
+            self.auto,
+            self.port,
+            self.nick.as_deref().unwrap_or("-")
+        )
     }
 }
 
 pub(super) fn setup(
     cfg: &Config,
     dry_run: bool,
+    check: bool,
     connect_only: bool,
     host: bool,
     nick: Option<String>,
 ) -> io::Result<String> {
+    let _pass = if dry_run || check {
+        None
+    } else {
+        Some(exclusive()?)
+    };
     let mut prefs = Preferences::load(cfg)?;
     let flag = |name: &str, fallback: bool| match std::env::var(name).as_deref() {
         Ok("1") => Ok(true),
@@ -121,45 +138,61 @@ pub(super) fn setup(
         prefs.nick = (!s.is_empty()).then_some(s);
     }
     let summary = prefs.preview();
+    let checks = prerequisites::inspect(cfg, &prefs, dry_run);
     if dry_run {
-        return Ok(format!("would configure {summary}"));
+        return Ok(format!("would configure {summary}{}", checks.describe()));
     }
-    let _pass = exclusive()?;
-    let state = Preferences::path();
-    let on = |yes: bool| Some(if yes { "on" } else { "off" });
-    settings::update(
-        &state,
-        &[
-            ("bn.tunnelHost", on(prefs.host)),
-            ("bn.tunnelLan", on(prefs.lan)),
-            ("bn.tunnelAuto", on(prefs.auto)),
-            ("bn.tunnelNick", Some(prefs.nick.as_deref().unwrap_or(""))),
-            ("bn.tunnelName", Some(&prefs.name)),
-        ],
-    )?;
-    opt_out(&prefs)?;
-    let client = tunnels::Client::new();
-    let account = client.account()?;
-    if prefs
-        .account
-        .as_ref()
-        .is_some_and(|expected| expected != &account)
-    {
-        return Err(io::Error::other(
-            "Dev Tunnels signed in under a different account; existing routes preserved",
+    if check {
+        checks.account()?;
+        return Ok(format!(
+            "ready: {summary}; Dev Tunnels signed in{}",
+            checks.describe()
         ));
     }
-    settings::update(
-        &state,
-        &[
-            ("bn.tunnelAccount", Some(&account)),
+    if prerequisites::find("git").is_none() {
+        return Err(io::Error::other(
+            "install git before saving machine settings",
+        ));
+    }
+    let state = Preferences::path();
+    let on = |yes: bool| Some(if yes { "on" } else { "off" });
+    let account = checks.account();
+    let mut changes = vec![("bn.tunnelNick", Some(prefs.nick.as_deref().unwrap_or("")))];
+    // Apply opt-outs even offline, but never enable additional access after
+    // a failed dependency, account or login check.
+    for (key, enabled) in [
+        ("bn.tunnelHost", prefs.host),
+        ("bn.tunnelLan", prefs.lan),
+        ("bn.tunnelAuto", prefs.auto),
+    ] {
+        if !enabled || account.is_ok() {
+            changes.push((key, on(enabled)));
+        }
+    }
+    if let Ok(account) = &account {
+        changes.extend([
+            ("bn.tunnelName", Some(prefs.name.as_str())),
+            ("bn.tunnelAccount", Some(*account)),
             ("bn.tunnelEnabled", on(true)),
-        ],
-    )?;
+        ]);
+        if let Some(user) = checks.github.as_deref() {
+            changes.push(("bn.tunnelGithubUser", Some(user)));
+        }
+    }
+    settings::update(&state, &changes)?;
+    opt_out(&prefs)?;
+    let account = account.inspect_err(|_| {
+        let _ = Report::new(
+            prefs.host,
+            prefs.host.then_some(false),
+            checks.issue.unwrap_or(Reason::Prerequisites),
+        )
+        .publish();
+    })?;
     prefs.enabled = true;
-    prefs.account = Some(account);
+    prefs.account = Some(account.to_owned());
     pass(cfg, &prefs, false, true)?;
-    Ok(format!("configured {summary}"))
+    Ok(format!("configured {summary}{}", checks.describe()))
 }
 
 fn opt_out(prefs: &Preferences) -> io::Result<()> {
@@ -317,12 +350,17 @@ fn pass(cfg: &Config, prefs: &Preferences, once: bool, setup: bool) -> io::Resul
     let hosting = prefs.host
         && (prefs.enabled || legacy_host || prefs.auto && enrolled && tunnels::sshd_available());
     let connecting = prefs.enabled || !known.is_empty() || prefs.auto && enrolled;
+    let mut reason = if enrolled && prefs.host && prefs.auto && !hosting {
+        Reason::NoSshd
+    } else {
+        Reason::Healthy
+    };
     if let Err(e) = opt_out(prefs) {
         errors.push(e.to_string());
     }
     let needs_repair = setup
         || !fresh("machine-maintain.repaired", 900)
-        || hosting && !windows::hosting(prefs.port)
+        || hosting && windows::host_state(prefs.port).is_none()
         || states.values().any(|ok| !ok)
         || hosting
             && !windows::listening(
@@ -335,11 +373,15 @@ fn pass(cfg: &Config, prefs: &Preferences, once: bool, setup: bool) -> io::Resul
             )
         || mesh::tunnel_status()
             .is_none_or(|(fresh, text)| !fresh || text.lines().any(|l| l.ends_with(" down")));
-    if (hosting || connecting) && needs_repair {
+    if (hosting || connecting)
+        && needs_repair
+        && (setup || !windows::cooling_down(prefs.port, &known))
+    {
         match client.verify_account() {
             Ok(()) => {
                 if hosting {
                     if let Err(e) = client.host(prefs) {
+                        reason = Reason::Service;
                         errors.push(e.to_string());
                     }
                 }
@@ -355,7 +397,14 @@ fn pass(cfg: &Config, prefs: &Preferences, once: bool, setup: bool) -> io::Resul
                     )?;
                 }
             }
-            Err(e) => errors.push(format!("{e}; run workspan machine setup")),
+            Err(e) => {
+                reason = match e.kind() {
+                    io::ErrorKind::PermissionDenied => Reason::SignedOut,
+                    io::ErrorKind::InvalidData => Reason::Account,
+                    _ => Reason::Service,
+                };
+                errors.push(format!("{e}; run workspan machine setup --check"));
+            }
         }
     }
     if config.try_exists()? {
@@ -366,22 +415,42 @@ fn pass(cfg: &Config, prefs: &Preferences, once: bool, setup: bool) -> io::Resul
             settings::write(&config, &new)?;
         }
     }
+    let mut host = None;
     if hosting {
-        let live = windows::listening(
+        let listener = windows::listening(
             &windows::Task::Sshd {
                 port: prefs.port,
                 lan: prefs.lan,
             },
             prefs.port,
             prefs.lan,
-        ) && windows::hosting(prefs.port);
+        );
+        let state = windows::host_state(prefs.port);
+        let live = listener && state.as_deref() == Some("running");
+        if !live && reason == Reason::Healthy {
+            reason = if !listener {
+                Reason::Listener
+            } else if state.as_deref() == Some("rate-limited") {
+                Reason::Throttled
+            } else {
+                Reason::Relay
+            };
+        }
+        host = Some(live);
         states.insert("host".into(), live);
     }
-    for name in tunnels::managed_names(&settings::read(&config)?) {
-        if !reachable.contains(&name.to_ascii_lowercase()) {
-            states.insert(name.to_owned(), mesh::probe(name, "true").is_some());
+    let current = settings::read(&config)?;
+    std::thread::scope(|scope| {
+        let mut probes = Vec::new();
+        for name in tunnels::managed_names(&current) {
+            if !reachable.contains(&name.to_ascii_lowercase()) {
+                probes.push((name, scope.spawn(move || join::check_tunnel(name))));
+            }
         }
-    }
+        for (name, probe) in probes {
+            states.insert(name.to_owned(), probe.join().unwrap_or(false));
+        }
+    });
     keep_nodes(cfg, &mut states)?;
     let active = !states.is_empty() || enrolled;
     if active {
@@ -389,8 +458,14 @@ fn pass(cfg: &Config, prefs: &Preferences, once: bool, setup: bool) -> io::Resul
     }
     if active && !once {
         if let Err(e) = windows::ensure(windows::Task::Watch) {
+            if reason == Reason::Healthy {
+                reason = Reason::Watchdog;
+            }
             errors.push(e.to_string());
         }
+    }
+    if enrolled {
+        Report::new(prefs.host, host, reason).publish()?;
     }
     if let Some(nick) = &prefs.nick {
         tmux_ok(&["set-option", "-g", "@bn_machine", nick]);

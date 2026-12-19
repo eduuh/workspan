@@ -54,6 +54,21 @@ pub(super) fn route(cfg: &Config, action: CmdStaff, json: bool) {
             crate::cmd::user_cmd::emit_cmd(cfg, name, args, new, &scope, which, json)
         }),
         CmdStaff::Machine { action } => match action {
+            MachineCmd::Fleet { repo } => crate::cmd::machine::fleet::show(cfg, repo, json),
+            MachineCmd::Upgrade {
+                host,
+                directory,
+                manifest_sha256,
+                revision,
+                apply,
+            } => crate::cmd::machine::fleet::upgrade(
+                &host,
+                directory,
+                manifest_sha256,
+                revision,
+                apply,
+                json,
+            ),
             MachineCmd::Resume(args) => crate::cmd::machine::handoff::resume(cfg, args, json),
             MachineCmd::HandoffV1 => crate::cmd::machine::handoff::peer(cfg),
             #[cfg(unix)]
