@@ -5,6 +5,68 @@ fn tmux_result<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
     result.unwrap_or_else(|error| fail(&format!("tmux: {error:#}")))
 }
 
+#[cfg(unix)]
+fn codespace_picker(cfg: &Config) -> std::io::Result<()> {
+    use bn_core::worker::transport::{build_remote_command, validate_alias};
+    use std::io::{self, Write};
+    use tui_picker::{Item, Outcome, Picker};
+    let mut hosts = bn_core::hosts::load_interactive(&crate::connect::ssh_dir(), &cfg.hosts);
+    hosts.retain(|host| validate_alias(&host.alias).is_ok());
+    hosts.sort_by_key(|host| !host.alias.starts_with("cs-"));
+    if hosts.is_empty() {
+        return Err(io::Error::other("no SSH aliases in ~/.ssh/config"));
+    }
+    let items = hosts
+        .into_iter()
+        .map(|h| Item::new(h.alias.clone(), h.alias))
+        .collect();
+    let Outcome::Selected { items, .. } = tui_picker::run(Picker::new("Codespace", items)) else {
+        return Ok(());
+    };
+    let Some(alias) = items.first() else {
+        return Ok(());
+    };
+    let repo = std::process::Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .output()?;
+    let root = String::from_utf8_lossy(&repo.stdout);
+    let name = std::path::Path::new(root.trim_end())
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|_| repo.status.success())
+        .ok_or_else(|| io::Error::other("open from a Git checkout"))?;
+    let default = format!("/workspaces/{name}");
+    print!("Remote repo path [{default}]: ");
+    io::stdout().flush()?;
+    let mut input = String::new();
+    if io::stdin().read_line(&mut input)? == 0 {
+        return Ok(());
+    }
+    let path = input.trim_end_matches(['\r', '\n']);
+    let path = if path.is_empty() { &default } else { path };
+    if !std::path::Path::new(path).is_absolute() || path.chars().any(char::is_control) {
+        return Err(io::Error::other(
+            "expected an absolute remote checkout path",
+        ));
+    }
+    let status = std::process::Command::new("ssh")
+        .args(["-tt", "-oClearAllForwardings=yes", "--", alias])
+        .arg(build_remote_command(&[
+            "workspan",
+            "tmux",
+            "diff",
+            "--codespace-v1",
+            path,
+        ]))
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::other(format!(
+            "Codespace diff failed ({status}); check SSH and the peer's workspan version"
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn route(cfg: &Config, action: CmdShellUi, json: bool) {
     match action {
         CmdShellUi::Edit { action } => crate::edit::route(cfg, *action, json),
@@ -55,12 +117,41 @@ pub(super) fn route(cfg: &Config, action: CmdShellUi, json: bool) {
             stamp,
         } => tmux_result(tmux_tools::logging::run(&pane, &action, stamp.as_deref())),
         #[cfg(unix)]
-        CmdShellUi::TmuxExtract { pane } => tmux_result(tmux_tools::extract::extract(&pane)),
+        CmdShellUi::TmuxExtract { pane, client } => match client {
+            Some(client) => {
+                tmux_result(tmux_tools::bindings::text_popup(&pane, &client, "extract"))
+            }
+            None => tmux_result(tmux_tools::extract::extract(&pane)),
+        },
         #[cfg(unix)]
-        CmdShellUi::TmuxHints { pane } => tmux_result(tmux_tools::extract::hints(&pane)),
+        CmdShellUi::TmuxHints { pane, client } => match client {
+            Some(client) => tmux_result(tmux_tools::bindings::text_popup(&pane, &client, "hints")),
+            None => tmux_result(tmux_tools::extract::hints(&pane)),
+        },
         #[cfg(unix)]
         CmdShellUi::TmuxClipboard { action, pane } => {
             tmux_result(tmux_tools::clipboard::run(&action, pane.as_deref()))
+        }
+        #[cfg(unix)]
+        CmdShellUi::TmuxPopup { tool, args } => {
+            tmux_result(tmux_tools::bindings::popup(&tool, &args))
+        }
+        #[cfg(unix)]
+        CmdShellUi::TmuxNameSession { id } => tmux_result(name_tmux_session(&id)),
+        #[cfg(unix)]
+        CmdShellUi::TmuxDiff {
+            pane,
+            client,
+            codespace,
+            codespace_v1,
+        } => {
+            if codespace {
+                tmux_result(codespace_picker(cfg));
+            } else if let Some(path) = codespace_v1 {
+                tmux_result(tmux_tools::bindings::codespace_diff(&path));
+            } else if let Some(pane) = pane {
+                tmux_result(tmux_tools::bindings::diff(&pane, client.as_deref()));
+            }
         }
         #[cfg(unix)]
         CmdShellUi::TmuxBorders => tmux_result(tmux_tools::bindings::borders()),

@@ -36,6 +36,52 @@ fn private_file(dir: &Path, prefix: &str, suffix: &str) -> Result<PathBuf> {
 
 #[test]
 #[ignore = "e2e: needs a built workspan and tmux"]
+fn session_naming_never_discards_a_numbered_command_window() -> Result<()> {
+    if !proof::tmux_available() {
+        return Ok(());
+    }
+    let sb = Sandbox::new()?;
+    let repo = sb.repo();
+    let create = |name: &str| {
+        tm(
+            &sb,
+            &[
+                "new-session",
+                "-dP",
+                "-F",
+                "#{session_id}",
+                "-s",
+                name,
+                "-c",
+                repo.to_str().context("repo path")?,
+                "cat",
+            ],
+        )
+    };
+    let first = create("71")?;
+    sb.workspan(["tmux", "name-session", &first])?
+        .expect_success()?;
+    ensure!(sb.tmux_sessions()? == ["repo"]);
+    let second = create("72")?;
+    sb.workspan(["tmux", "name-session", &second])?
+        .expect_success()?;
+    ensure!(
+        tm(
+            &sb,
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                &format!("{second}:"),
+                "#{session_name}"
+            ]
+        )? == "72"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "e2e: needs a built workspan and tmux"]
 fn private_layout_restores_history_once_without_overwriting_live_sessions() -> Result<()> {
     if !proof::tmux_available() {
         return Ok(());
@@ -242,6 +288,13 @@ fn pane_recording_is_opt_in_private_and_leaves_foreign_pipes_alone() -> Result<(
             && !read("tmux-screen-")?.contains("RECORD_ME")
     );
     ensure!(read("tmux-history-")?.contains("RECORD_ME"));
+    if tm(&sb, &["display-message", "-p", "#{>=:#{version},3.8}"])? == "1" {
+        log("times")?.expect_success()?;
+        let timed = read("tmux-history-times-")?;
+        ensure!(timed.lines().any(|line| line
+            .split_once("RECORD_ME")
+            .is_some_and(|(prefix, _)| prefix.bytes().any(|b| b.is_ascii_digit()))));
+    }
     tm(&sb, &["pipe-pane", "-t", &id, "sleep 30"])?;
     let stale = private_file(&logs, "tmux-%", ".log")?;
     tm(
@@ -257,6 +310,54 @@ fn pane_recording_is_opt_in_private_and_leaves_foreign_pipes_alone() -> Result<(
     )?;
     ensure!(log("toggle")?.code != Some(0));
     ensure!(tm(&sb, &["display-message", "-p", "-t", &id, "#{pane_pipe}"])? == "1");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "e2e: needs a built workspan and tmux"]
+fn clipboard_pastes_into_the_requested_pane_and_cleans_up_the_private_buffer() -> Result<()> {
+    if !proof::tmux_available()
+        || fs::read_to_string("/proc/version").is_ok_and(|v| v.to_lowercase().contains("microsoft"))
+    {
+        return Ok(());
+    }
+    let sb = Sandbox::new()?;
+    sb.fake_agent("wl-paste", &bn_e2e::shims::Behavior::Succeed)?;
+    let pane = tm(
+        &sb,
+        &[
+            "new-session",
+            "-dP",
+            "-F",
+            "#{pane_id}",
+            "-s",
+            "repo",
+            "cat",
+        ],
+    )?;
+    let other = tm(
+        &sb,
+        &["split-window", "-P", "-F", "#{pane_id}", "-t", &pane, "cat"],
+    )?;
+    tm(&sb, &["set-buffer", "unrelated"])?;
+    let paste = sb
+        .command(&sb.path("home/.config/bn/workspan"))
+        .env("WAYLAND_DISPLAY", "sandbox")
+        .env_remove("DISPLAY")
+        .args(["tmux", "clipboard", "paste", &pane])
+        .output()?;
+    ensure!(
+        paste.status.success(),
+        "{}",
+        String::from_utf8_lossy(&paste.stderr)
+    );
+    sb.wait_for("clipboard paste", WAIT, |s| {
+        s.capture_pane(&pane)
+            .is_ok_and(|text| text.contains("[fake-agent] done"))
+    })?;
+    ensure!(!sb.capture_pane(&other)?.contains("[fake-agent] done"));
+    ensure!(tm(&sb, &["show-buffer"])? == "unrelated");
     Ok(())
 }
 

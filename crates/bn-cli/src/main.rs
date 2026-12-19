@@ -465,6 +465,9 @@ fn is_internal_callback(command: &Option<Command>) -> bool {
                 | CmdShellUi::TmuxExtract { .. }
                 | CmdShellUi::TmuxHints { .. }
                 | CmdShellUi::TmuxClipboard { .. }
+                | CmdShellUi::TmuxPopup { .. }
+                | CmdShellUi::TmuxNameSession { .. }
+                | CmdShellUi::TmuxDiff { .. }
                 | CmdShellUi::TmuxBorders
                 | CmdShellUi::TmuxClose { .. }
                 | CmdShellUi::TmuxAgentShell { .. }

@@ -141,8 +141,6 @@ program config/workflow/bin/tmux-git-diff.sh
 program config/workflow/bin/tmux-name-session.sh
 program config/workflow/bin/tmux-need.sh
 program config/workflow/bin/tmux-open-selection.py
-embedded 1 config/workflow/tmux-3.8.conf
-embedded 1 config/workflow/tmux.conf
 
 # Tests, fixtures and probes -> Cargo integration tests and bn-e2e sandbox
 program config/workflow/tests/guard_git_test.sh

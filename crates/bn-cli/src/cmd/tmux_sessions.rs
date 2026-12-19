@@ -20,6 +20,36 @@ use crate::*;
 use std::collections::BTreeSet;
 
 #[cfg(unix)]
+pub(crate) fn name_tmux_session(id: &str) -> Result<(), String> {
+    tmux_tools::bindings::name_session(id, IDLE_COMMANDS, repo_session_name)
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(unix)]
+fn repo_session_name(path: &str) -> std::io::Result<String> {
+    let git = std::process::Command::new("git")
+        .args([
+            "-C",
+            path,
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ])
+        .output()?;
+    let common = String::from_utf8_lossy(&git.stdout);
+    let common = common.trim_end_matches('\n');
+    let repo = std::path::Path::new(common.strip_suffix("/.git").unwrap_or(common))
+        .file_name()
+        .and_then(|v| v.to_str())
+        .filter(|_| git.status.success())
+        .unwrap_or("home");
+    Ok(repo
+        .strip_suffix(".git")
+        .unwrap_or(repo)
+        .replace(['.', ':'], "-"))
+}
+
+#[cfg(unix)]
 pub(crate) fn tmux_agent_shell(agent: &str) -> std::io::Result<()> {
     use std::os::unix::process::CommandExt;
     use std::process::Command;

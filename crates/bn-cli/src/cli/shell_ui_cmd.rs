@@ -68,16 +68,49 @@ pub(crate) enum CmdShellUi {
     },
     /// Fuzzy-find words, paths, URLs and lines from the source pane's history.
     #[cfg(unix)]
-    TmuxExtract { pane: String },
+    TmuxExtract {
+        pane: String,
+        /// Open the picker on this tmux client instead of the current terminal.
+        #[arg(long)]
+        client: Option<String>,
+    },
     /// Show letter hints for visible paths, URLs and IDs in the source pane.
     #[cfg(unix)]
-    TmuxHints { pane: String },
-    /// Copy stdin to the system clipboard or paste into a pane without pressing Enter.
+    TmuxHints {
+        pane: String,
+        #[arg(long)]
+        client: Option<String>,
+    },
+    /// Copy stdin to the system clipboard, or paste to stdout or a specific pane.
     #[cfg(unix)]
     TmuxClipboard {
         #[arg(value_parser = ["copy", "paste"])]
         action: String,
         pane: Option<String>,
+    },
+    /// Run a picker or an optional tool inside a popup, keeping missing-tool errors visible.
+    #[cfg(unix)]
+    TmuxPopup {
+        #[arg(value_parser = ["workspan", "lazygit", "yazi", "btop", "lazydocker", "lazysql", "k9s", "nvim"])]
+        tool: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Name a newly created numbered session after its repository.
+    #[cfg(unix)]
+    TmuxNameSession { id: String },
+    /// Review tracked changes against main in a popup or opt-in floating pane.
+    #[cfg(unix)]
+    TmuxDiff {
+        #[arg(required_unless_present_any = ["codespace", "codespace_v1"])]
+        pane: Option<String>,
+        #[arg(long, requires = "pane")]
+        client: Option<String>,
+        /// Pick an SSH alias and review a Codespace checkout with a compatible peer.
+        #[arg(long, conflicts_with_all = ["pane", "codespace_v1"])]
+        codespace: bool,
+        #[arg(long, hide = true, conflicts_with = "pane")]
+        codespace_v1: Option<std::path::PathBuf>,
     },
     /// Refresh pane labels on existing split windows after a config reload.
     #[cfg(unix)]

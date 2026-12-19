@@ -71,6 +71,12 @@ pub(crate) const ROUTES: &[(&str, &str, &[&str])] = &[
     #[cfg(unix)]
     ("tmux", "clipboard", &["tmux-clipboard"]),
     #[cfg(unix)]
+    ("tmux", "popup", &["tmux-popup"]),
+    #[cfg(unix)]
+    ("tmux", "name-session", &["tmux-name-session"]),
+    #[cfg(unix)]
+    ("tmux", "diff", &["tmux-diff"]),
+    #[cfg(unix)]
     ("tmux", "borders", &["tmux-borders"]),
     #[cfg(unix)]
     ("tmux", "close", &["tmux-close"]),
