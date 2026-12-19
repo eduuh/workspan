@@ -122,25 +122,6 @@ fi && echo STARTED"#,
     )
 }
 
-/// The local view: attach to the remote window, and attach again whenever that ends in anything
-/// but a normal detach, as long as the window is still there. A drop is not always ssh's 255: a
-/// killed or hung connection ends with other codes, so the window itself is the test. A second,
-/// short ssh asks for it; when that cannot connect either, the loop keeps waiting.
-pub(crate) fn attach_loop(host: &str, target: &str) -> String {
-    let q = crate::wt::shq;
-    let attach = q(&format!("tmux attach -t {}", q(target)));
-    let exists = q(&format!("tmux has-session -t {}", q(target)));
-    format!(
-        "while :; do ssh -tt -o ControlPath=none -o ServerAliveInterval=15 -o ServerAliveCountMax=4 {h} {attach} && exit 0; \
-         ssh -o BatchMode=yes -o ConnectTimeout=10 {h} {exists} 2>/dev/null; \
-         [ $? -eq 1 ] && {{ echo \"workspan: the agent's window on {hs} is gone.\"; exit 0; }}; \
-         echo \"workspan: lost the connection to {hs}; the agent is still running there. Attaching again in 5s (Ctrl-C to stop).\"; \
-         sleep 5; done",
-        h = q(host),
-        hs = host.replace('"', ""),
-    )
-}
-
 /// Read what the start script printed.
 pub(crate) fn parse_start(code: Option<i32>, stdout: &str) -> Result<Started, String> {
     match (code, stdout.lines().last().unwrap_or("").trim()) {
@@ -202,10 +183,10 @@ pub(crate) fn start(cfg: &crate::Config, host: &str, repo: &str, branch: &str, l
     }
 }
 
-/// Replace this process with the attach view of the agent's window on `host`.
+/// Only the view retries. The launch above is never replayed after a disconnect.
 pub(crate) fn attach(host: &str, repo: &str, branch: &str) -> ! {
-    let target = format!("={repo}:={}", bn_core::orchestrate::tmux_window_name(branch));
-    super::exec_harness("sh", &["-c".to_string(), attach_loop(host, &target)])
+    let target = format!("{repo}:{}", bn_core::orchestrate::tmux_window_name(branch));
+    crate::connect::attach_agent(host, &target)
 }
 
 /// The pane on `host` that a window target should type into: its agent pane when the window also
@@ -274,16 +255,6 @@ mod tests {
             .expect("sh runs");
         let cmd = String::from_utf8_lossy(&out.stdout);
         assert!(cmd.starts_with("'bn' 'agent' 'launch' 'claude' '--seed' 'it'\\''s $HOME';"), "{cmd}");
-    }
-
-    #[test]
-    fn the_attach_loop_ends_on_detach_and_retries_while_the_window_lives() {
-        let l = attach_loop("CPC-a", "=bn:=feat-x");
-        assert!(l.contains("ssh -tt -o ControlPath=none"));
-        assert!(l.contains("'CPC-a'"));
-        assert!(l.contains("tmux attach -t"));
-        assert!(l.contains("&& exit 0;"), "a normal detach ends the view");
-        assert!(l.contains("tmux has-session -t"), "anything else checks the window before giving up");
     }
 
     #[test]

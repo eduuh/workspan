@@ -36,6 +36,25 @@ pub(crate) fn preview(host: &str) {
     for line in crate::cmd::ports::preview(host) {
         println!("  {line}");
     }
+    for target in live_targets(host) {
+        println!("  Agent: {target}");
+    }
+}
+
+fn live_targets(host: &str) -> Vec<String> {
+    let Some(dir) = crate::cmd::agent::mesh::directory::cached() else {
+        return Vec::new();
+    };
+    dir.entries
+        .into_iter()
+        .filter(|entry| entry.reachable && entry.host == host)
+        .flat_map(|entry| entry.agents)
+        .filter_map(|agent| {
+            let target = agent["target"].as_str()?;
+            (target.contains(':') && crate::cmd::machine::handoff::valid_session(target))
+                .then(|| target.to_owned())
+        })
+        .collect()
 }
 
 pub(super) fn actions(cfg: &bn_core::resolver::Config, row: &str) {
@@ -46,12 +65,23 @@ pub(super) fn actions(cfg: &bn_core::resolver::Config, row: &str) {
         return;
     }
     let mut choices = vec![("refresh".into(), "Check this machine now".into())];
+    let targets = live_targets(host);
+    choices.extend(
+        targets
+            .iter()
+            .map(|target| (format!("agent {target}"), format!("Attach to {target}"))),
+    );
     #[cfg(unix)]
     choices.extend(crate::cmd::ports::actions(host));
     let Some(action) = super::commands::pick_one(&choices, host) else {
         return;
     };
-    if action == "refresh" {
+    if let Some(target) = action.strip_prefix("agent ") {
+        if targets.iter().any(|t| t == target) {
+            crate::connect::managed(cfg, host, Some(target), false, false);
+        }
+        return;
+    } else if action == "refresh" {
         crate::connect::refresh(cfg, host);
     } else {
         #[cfg(unix)]

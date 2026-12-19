@@ -139,8 +139,13 @@ fn save(dir: &Directory) {
 
 /// The saved directory, when it is fresh and lists exactly `hosts`.
 pub(crate) fn load_fresh(hosts: &[String]) -> Option<Directory> {
+    cached().filter(|dir| dir.covers(hosts))
+}
+
+/// Passive single-host views may use one entry even when the mesh has changed.
+pub(crate) fn cached() -> Option<Directory> {
     let dir: Directory = serde_json::from_str(&std::fs::read_to_string(path()).ok()?).ok()?;
-    (dir.age_secs() >= 0 && dir.age_secs() < FRESH_SECS && dir.covers(hosts)).then_some(dir)
+    (0..FRESH_SECS).contains(&dir.age_secs()).then_some(dir)
 }
 
 /// The fresh directory for `hosts`, or a new ask when there is none (or `fresh` is set).

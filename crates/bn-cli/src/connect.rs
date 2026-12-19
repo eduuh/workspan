@@ -15,6 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod view;
+pub(crate) use view::attach_agent;
 
 /// The hidden callback stages a `connect` fzf session re-invokes (`workspan connect --pick-stage <s>`).
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]

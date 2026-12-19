@@ -211,10 +211,22 @@ fn root_picker_shows_all_configured_hosts_without_connecting() -> anyhow::Result
     assert_eq!(list.stdout.matches("\tmesh:online").count(), 1);
     assert_says(&list, "offline (mesh)  offline")?;
     assert!(!list.stdout.contains("unknown"), "{}", list.stdout);
-    assert_says(
-        &sb.workspan(["tat", "mesh:online", "--pick-stage", "preview"])?,
-        "F12",
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    std::fs::write(
+        sb.path("state/mesh-directory.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "fetched_at": now, "entries": [
+                {"host":"other", "reachable":true, "agents":[{"target":"other:work"}]},
+                {"host":"online", "reachable":true, "agents":[{"target":"example:work"}]}
+            ]
+        }))?,
     )?;
+    let preview = sb.workspan(["tat", "mesh:online", "--pick-stage", "preview"])?;
+    assert_says(&preview, "F12")?;
+    assert_says(&preview, "Agent: example:work")?;
+    assert!(!preview.stdout.contains("other:work"));
     sb.fake_agent(
         "tmux",
         &bn_e2e::shims::Behavior::Script("printf '%%99\\t0\\t321\\t321:online:bn:rw\\n'".into()),

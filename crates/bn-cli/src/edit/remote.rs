@@ -45,48 +45,82 @@ echo "SOCK=$sock""#,
 }
 
 /// The local loop: forward the socket, run the UI, and connect again only after a drop.
-pub(crate) fn ui_loop(host: &str, remote_sock: &str, local_sock: &str) -> String {
-    let q = crate::wt::shq;
-    let alive = q(&format!(
-        "export PATH=\"$HOME/.local/bin:$PATH\"; nvim --server {} --remote-expr 1",
-        q(remote_sock)
-    ));
-    format!(
-        r#"h={h}; r={r}; l={l}
-while :; do
-  rm -f "$l"
-  ssh -N -o ControlPath=none -o ExitOnForwardFailure=yes -o StreamLocalBindUnlink=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -L "$l:$r" "$h" &
-  fw=$!
-  i=0; until [ -S "$l" ] || [ $i -ge 60 ] || ! kill -0 $fw 2>/dev/null; do sleep 0.25; i=$((i + 1)); done
-  [ -S "$l" ] && nvim --remote-ui --server "$l"
-  if kill -0 $fw 2>/dev/null; then
-    kill $fw 2>/dev/null; wait $fw 2>/dev/null; rm -f "$l"
-    if ssh -o BatchMode=yes -o ConnectTimeout=10 "$h" {alive} >/dev/null 2>&1; then
-      echo "workspan: detached; the editor keeps running on $h (workspan edit remote $h to come back)."
-    else
-      echo "workspan: the editor on $h has quit."
-    fi
-    exit 0
-  fi
-  wait $fw 2>/dev/null
-  echo "workspan: lost the connection to $h; the editor is still running there. Reconnecting in 3s (Ctrl-C to stop)."
-  sleep 3
-done"#,
-        h = q(host),
-        r = q(remote_sock),
-        l = q(local_sock),
-    )
-}
-
-/// A short local socket path (a unix socket path must stay under 108 bytes).
-fn local_socket(host: &str, repo: &str, window: &str) -> String {
-    let dir = std::env::var("XDG_RUNTIME_DIR")
-        .ok()
-        .filter(|d| std::path::Path::new(d).is_dir())
-        .unwrap_or_else(|| "/tmp".to_string());
-    let mut name = format!("bn-nvim-{host}-{repo}-{window}");
-    name.truncate(60);
-    format!("{dir}/{name}.sock")
+fn ui_loop(host: &str, remote: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    use std::time::{Duration, Instant};
+    let mut delay = 3;
+    loop {
+        let dir = tempfile::Builder::new()
+            .prefix("ws-ui-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")?;
+        let local = dir.path().join("nvim");
+        let mut ssh = Command::new("ssh")
+            .args([
+                "-N",
+                "-oControlPath=none",
+                "-oExitOnForwardFailure=yes",
+                "-oBatchMode=yes",
+                "-oConnectTimeout=10",
+                "-oServerAliveInterval=15",
+                "-oServerAliveCountMax=4",
+                "-L",
+            ])
+            .arg(format!("{}:{remote}", local.display()))
+            .args(["--", host])
+            .stdin(Stdio::null())
+            .spawn()?;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let result = loop {
+            if ssh.try_wait()?.is_some() {
+                break None;
+            }
+            if local
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_socket())
+            {
+                delay = 3;
+                break Some(
+                    Command::new("nvim")
+                        .args(["--remote-ui", "--server"])
+                        .arg(&local)
+                        .status(),
+                );
+            }
+            if Instant::now() >= deadline {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        if ssh.try_wait()?.is_none() {
+            let _ = ssh.kill();
+            ssh.wait()?;
+            if let Some(status) = result {
+                status?;
+                let check = bn_core::worker::transport::build_remote_command(&[
+                    "nvim",
+                    "--server",
+                    remote,
+                    "--remote-expr",
+                    "1",
+                ]);
+                if crate::cmd::agent::shared_ssh(host, 10)
+                    .arg(check)
+                    .stdin(Stdio::null())
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+                {
+                    eprintln!("workspan: detached; the editor keeps running on {host}.");
+                } else {
+                    eprintln!("workspan: editor on {host} quit or is unreachable.");
+                }
+                return Ok(());
+            }
+        }
+        eprintln!("workspan: lost {host}; reconnecting to the editor in {delay}s (Ctrl-C to stop)");
+        std::thread::sleep(Duration::from_secs(delay));
+        delay = (delay * 2).min(30);
+    }
 }
 
 /// Pull the socket path out of what the remote script printed.
@@ -95,7 +129,7 @@ pub(crate) fn parse_sock(stdout: &str) -> Option<String> {
         .lines()
         .rev()
         .find_map(|l| l.trim().strip_prefix("SOCK=").map(str::to_string))
-        .filter(|s| s.starts_with('/'))
+        .filter(|s| s.starts_with('/') && !s.contains(':') && !s.chars().any(char::is_control))
 }
 
 /// `workspan edit remote <machine>` from inside a worktree: never returns.
@@ -148,15 +182,10 @@ pub(crate) fn run(cfg: &bn_core::resolver::Config, host: &str) -> ! {
         eprintln!("workspan edit remote: {why}");
         std::process::exit(1);
     };
-    let local_sock = local_socket(host, &ctx.repo, &window);
-    let err = {
-        use std::os::unix::process::CommandExt;
-        Command::new("sh")
-            .args(["-c", &ui_loop(host, &remote_sock, &local_sock)])
-            .exec()
-    };
-    eprintln!("workspan edit remote: {err}");
-    std::process::exit(127);
+    match ui_loop(host, &remote_sock) {
+        Ok(()) => std::process::exit(0),
+        Err(e) => crate::fail(&format!("workspan edit remote: {e}")),
+    }
 }
 
 #[cfg(test)]
@@ -174,18 +203,6 @@ mod tests {
     }
 
     #[test]
-    fn the_ui_loop_stops_on_quit_or_detach_and_retries_only_after_a_drop() {
-        let l = ui_loop("CPC-a", "/tmp/r.sock", "/tmp/l.sock");
-        assert!(l.contains("-L \"$l:$r\""));
-        assert!(l.contains("StreamLocalBindUnlink=yes"));
-        assert!(l.contains("nvim --remote-ui --server \"$l\""));
-        // Forward still up after the UI ends = the user ended it: exit either way.
-        assert!(l.contains("if kill -0 $fw"));
-        assert!(l.contains("exit 0"));
-        assert!(l.contains("Reconnecting in 3s"));
-    }
-
-    #[test]
     fn the_socket_path_is_read_from_the_last_sock_line() {
         assert_eq!(
             parse_sock("motd\nSOCK=/tmp/a.sock\n"),
@@ -193,11 +210,6 @@ mod tests {
         );
         assert_eq!(parse_sock("SOCK=relative"), None);
         assert_eq!(parse_sock("NOSTART"), None);
-    }
-
-    #[test]
-    fn the_local_socket_stays_short() {
-        let p = local_socket(&"h".repeat(80), "bn", "branch");
-        assert!(p.len() < 108, "{p}");
+        assert_eq!(parse_sock("SOCK=/tmp/foo:3000"), None);
     }
 }
