@@ -45,6 +45,23 @@ impl Home {
 }
 
 #[test]
+fn wsl_preview_needs_no_windows_tools_or_local_registration() {
+    let home = Home::new();
+    let preview = home
+        .machine(&["wsl", "boot", "--dry-run"])
+        .env("BN_WSL_DISTRO", "Ubuntu-24.04")
+        .output()
+        .unwrap();
+    assert!(preview.status.success(), "{preview:?}");
+    let text = String::from_utf8(preview.stdout).unwrap();
+    assert!(
+        text.contains("Ubuntu-24.04") && text.contains("S4U"),
+        "{text}"
+    );
+    assert!(!home.0.path().join(".config/bn/wsl").exists());
+}
+
+#[test]
 fn preview_is_read_only_and_an_offline_setup_still_honors_opt_out() {
     let home = Home::new();
     let path = home.0.path().join(".config/bn/tunnel.conf");

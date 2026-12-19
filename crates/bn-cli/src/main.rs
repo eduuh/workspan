@@ -294,6 +294,7 @@ fn main() {
                 | MachineCmd::MeshWorker { .. }
                 | MachineCmd::Setup { .. }
                 | MachineCmd::Maintain { .. }
+                | MachineCmd::Wsl { .. }
                 | MachineCmd::Join { dry_run: true, .. }
                 | MachineCmd::Leave { dry_run: true, .. }
                 | MachineCmd::Resume(_)

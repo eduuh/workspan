@@ -84,6 +84,11 @@ pub(crate) enum MachineCmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Keep WSL running via an explicitly registered Windows scheduled task.
+    Wsl {
+        #[command(subcommand)]
+        action: Option<WslCmd>,
+    },
     #[command(hide = true)]
     MeshV1,
     #[command(hide = true)]
@@ -109,6 +114,35 @@ pub(crate) enum MachineCmd {
     /// For one workspace file: send --workspace NAME [--host HOST] SOURCE DESTINATION.
     /// The workspace path is relative to its checkout; both parent directories must exist.
     Send(SendArgs),
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum WslCmd {
+    /// Inspect both registrations and the local keeper. This is the default.
+    Status,
+    /// Start this distro at Windows sign-in and recheck it every five minutes.
+    Install {
+        /// Preview without contacting Windows or creating files.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Separately opt into startup before sign-in. Requires elevated Windows rights and S4U.
+    Boot {
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove only this installation's unchanged sign-in task, or the boot task with --boot.
+    Remove {
+        #[arg(long)]
+        boot: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    #[command(hide = true)]
+    Keeper {
+        #[arg(long)]
+        boot: bool,
+    },
 }
 
 #[derive(clap::Args, Debug)]

@@ -8,6 +8,7 @@ pub(crate) mod mesh;
 pub(crate) mod settings;
 mod tunnels;
 mod windows;
+mod wsl;
 use bn_core::machine_state::{
     machine_dirs, merge_machine, resolve_machine_dir, same_machine, LogMerge, MachineDir,
 };
@@ -160,6 +161,10 @@ pub(crate) fn run_mesh(cfg: &Config, action: MachineCmd, json: bool) {
             nick,
         } => maintenance::setup(cfg, dry_run, connect_only, host, nick),
         MachineCmd::Maintain { once, dry_run } => maintenance::maintain(cfg, once, dry_run),
+        MachineCmd::Wsl { action } => wsl::run(
+            cfg,
+            action.unwrap_or(crate::cli::machine_cmd::WslCmd::Status),
+        ),
         _ => unreachable!(),
     };
     match result {
