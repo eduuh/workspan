@@ -44,12 +44,15 @@ pub(crate) enum CmdShellUi {
         #[arg(long)]
         quiet: bool,
     },
-    /// Restore missing sessions from the private layout or an existing resurrect snapshot.
+    /// Restore missing sessions and windows, keeping live panes and user edits.
     #[cfg(unix)]
     TmuxRestore {
         /// Respect startup opt-outs and claim recovery once per server.
         #[arg(long)]
         startup: bool,
+        /// Delayed agent recovery when the server had no saved layout.
+        #[arg(long, hide = true, conflicts_with = "startup")]
+        fallback: bool,
     },
     #[cfg(unix)]
     #[command(hide = true)]
@@ -75,6 +78,18 @@ pub(crate) enum CmdShellUi {
         #[arg(value_parser = ["copy", "paste"])]
         action: String,
         pane: Option<String>,
+    },
+    /// Refresh pane labels on existing split windows after a config reload.
+    #[cfg(unix)]
+    TmuxBorders,
+    /// Move this client to its previous or next session, then close the original by ID.
+    #[cfg(unix)]
+    TmuxClose { session: String, client: String },
+    /// Launch an agent in the current pane, then hand the terminal back to a shell.
+    #[cfg(unix)]
+    TmuxAgentShell {
+        #[arg(value_parser = ["copilot", "claude"])]
+        agent: String,
     },
     /// Report tmux sessions that name no repository on this machine, and with `--force` kill them.
     /// workspan opens a session per repo and a window per worktree; anything else is left over from an

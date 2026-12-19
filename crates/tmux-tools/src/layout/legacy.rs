@@ -34,10 +34,27 @@ pub(super) fn read() -> Result<Option<Layout>> {
     let mut layout = parse(&fs::read_to_string(last)?)?;
     let archive = dir.join("pane_contents.tar.gz");
     if history_mode()?.is_some() && archive.is_file() {
+        // A missing pane is normal, but a corrupt archive must not silently
+        // produce a partial recovery followed by a fresh automatic save.
+        let listing = Command::new("tar")
+            .env_remove("TAR_OPTIONS")
+            .arg("-tzf")
+            .arg(&archive)
+            .output()
+            .context("list legacy tmux pane archive")?;
+        ensure!(listing.status.success(), "invalid legacy tmux pane archive");
+        let names = String::from_utf8_lossy(&listing.stdout);
+        let members = names
+            .lines()
+            .map(|name| (name.strip_prefix("./").unwrap_or(name), name))
+            .collect::<HashMap<_, _>>();
         for (name, session) in &mut layout.sessions {
             for (index, window) in &mut session.windows {
                 for (number, pane) in &mut window.panes {
-                    pane.history = history(&archive, &format!("{name}:{index}.{number}"))?;
+                    let key = format!("pane_contents/pane-{name}:{index}.{number}");
+                    if let Some(member) = members.get(key.as_str()) {
+                        pane.history = history(&archive, member)?;
+                    }
                 }
             }
         }
@@ -45,16 +62,19 @@ pub(super) fn read() -> Result<Option<Layout>> {
     Ok(Some(layout))
 }
 
-fn history(archive: &Path, target: &str) -> Result<String> {
+fn history(archive: &Path, member: &str) -> Result<String> {
     // Ask tar for one member on stdout, never extract paths from the archive.
     let output = Command::new("tar")
         .env_remove("TAR_OPTIONS")
         .arg("-xzOf")
         .arg(archive)
-        .arg(format!("./pane_contents/pane-{target}"))
+        .arg(member)
         .output()
         .context("read legacy tmux pane archive")?;
-    // Resurrect omits panes that had no visible content.
+    ensure!(
+        output.status.success(),
+        "could not read legacy tmux pane history"
+    );
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 

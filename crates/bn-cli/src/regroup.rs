@@ -70,6 +70,12 @@ pub(crate) const ROUTES: &[(&str, &str, &[&str])] = &[
     ("tmux", "hints", &["tmux-hints"]),
     #[cfg(unix)]
     ("tmux", "clipboard", &["tmux-clipboard"]),
+    #[cfg(unix)]
+    ("tmux", "borders", &["tmux-borders"]),
+    #[cfg(unix)]
+    ("tmux", "close", &["tmux-close"]),
+    #[cfg(unix)]
+    ("tmux", "agent-shell", &["tmux-agent-shell"]),
     ("tmux", "git", &["tmux-git"]),
     ("tmux", "attn-count", &["tmux-attn-count"]),
     ("tmux", "done-badge", &["tmux-done-badge"]),

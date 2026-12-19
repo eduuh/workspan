@@ -9,6 +9,26 @@ use tmux_kit::tmux_try;
 
 const MARKER: &str = "@bn_logging_file";
 
+// A pane option may outlive a crashed recorder. A stale path alone must never
+// authorize stopping a different program's pipe.
+fn owns_pipe(id: &str, path: &Path) -> Result<bool> {
+    if path.parent().is_none_or(|dir| !dir.is_absolute())
+        || path.parent() != Some(directory("toggle")?.as_path())
+        || !path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.starts_with(&format!("tmux-{id}-")) && s.ends_with(".log"))
+        || !path.symlink_metadata().is_ok_and(|m| m.is_file())
+    {
+        return Ok(false);
+    }
+    let file = File::open(path)?;
+    Ok(matches!(
+        file.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ))
+}
+
 fn directory(action: &str) -> Result<PathBuf> {
     let key = match action {
         "screen" => "@screen-capture-path",
@@ -42,6 +62,15 @@ pub fn run(id: &str, action: &str, stamp: Option<&str>) -> Result<()> {
         );
         let path = directory(action)?.join(format!("tmux-{id}-{stamp}.log"));
         let mut file = create(&path)?;
+        file.lock()?;
+        tmux_try(&[
+            "set-option",
+            "-p",
+            "-t",
+            id,
+            MARKER,
+            &path.to_string_lossy(),
+        ])?;
         let result = filter(io::stdin().lock(), &mut file);
         if tmux_try(&["show-option", "-pqv", "-t", id, MARKER])
             .is_ok_and(|v| v.trim_end() == path.to_string_lossy())
@@ -65,7 +94,7 @@ pub fn run(id: &str, action: &str, stamp: Option<&str>) -> Result<()> {
     if action == "toggle" && pipe == "1" {
         let path = tmux_try(&["show-option", "-pqv", "-t", id, MARKER])?;
         ensure!(
-            !path.trim().is_empty(),
+            owns_pipe(id, Path::new(path.trim_end()))?,
             "this pane already has an output pipe; not replacing it"
         );
         tmux_try(&["pipe-pane", "-t", id])?;
@@ -99,18 +128,7 @@ pub fn run(id: &str, action: &str, stamp: Option<&str>) -> Result<()> {
         .replace('#', "##")
         .replace('%', "%%");
     let command = format!("'{exe}' tmux-log record '#{{pane_id}}' {stamp}");
-    tmux_try(&[
-        "set-option",
-        "-p",
-        "-t",
-        id,
-        MARKER,
-        &path.to_string_lossy(),
-    ])?;
-    if let Err(error) = tmux_try(&["pipe-pane", "-o", "-t", id, &command]) {
-        let _ = tmux_try(&["set-option", "-pu", "-t", id, MARKER]);
-        return Err(error.into());
-    }
+    tmux_try(&["pipe-pane", "-o", "-t", id, &command])?;
     message(id, &format!("Started logging to {}", path.display()))
 }
 

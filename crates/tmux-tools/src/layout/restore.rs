@@ -5,6 +5,8 @@ use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
+use tempfile::TempPath;
 
 fn startup_enabled() -> Result<bool> {
     let delay = pane::option("@continuum-restore-max-delay")?
@@ -21,26 +23,50 @@ fn startup_enabled() -> Result<bool> {
 pub fn restore(startup: bool) -> Result<bool> {
     let store = locked_store()?;
     if startup && !startup_enabled()? {
+        if pane::option(RECOVERY)? == "pending" {
+            recovery_state("ready")?;
+        }
         return Ok(false);
     }
+    recovery_state("restoring")?;
+    let result = restore_locked(&store, startup);
+    if result.is_err() {
+        let _ = recovery_state("failed");
+        let _ = tmux_try(&["display-message", "Layout restore failed; auto-save paused. Retry workspan tmux restore or save explicitly."]);
+    } else {
+        recovery_state("ready")?;
+    }
+    result
+}
+
+fn restore_locked(store: &Store, startup: bool) -> Result<bool> {
     let Some(layout) = store.read(startup)? else {
         return Ok(false);
     };
-    let existing = tmux_try(&["list-sessions", "-F", "#{session_name}"])?;
+    let sessions = tmux_try(&["list-sessions", "-F", "#{session_id} #{session_name}"])?;
+    let existing = sessions
+        .lines()
+        .filter_map(|row| row.split_once(' '))
+        .map(|(id, name)| (name, id))
+        .collect::<HashMap<_, _>>();
     let mut created = HashMap::new();
+    let mut replays = Vec::new();
     for (name, session) in &layout.sessions {
-        if session.group.is_some() || existing.lines().any(|n| n == name) {
+        if session.group.is_some() {
             continue;
         }
-        let id =
-            restore_session(name, session).with_context(|| format!("restore session {name}"))?;
-        created.insert(name, id);
+        let live = existing.get(name.as_str()).copied();
+        if let Some(id) = restore_session(name, session, live, &mut replays)
+            .with_context(|| format!("restore session {name}"))?
+        {
+            created.insert(name, id);
+        }
     }
     for (name, session) in &layout.sessions {
         let Some(owner) = session.group.as_ref().and_then(|g| created.get(g)) else {
             continue;
         };
-        if existing.lines().any(|n| n == name) {
+        if existing.contains_key(name.as_str()) {
             continue;
         }
         let id = tmux_try(&[
@@ -55,6 +81,15 @@ pub fn restore(startup: bool) -> Result<bool> {
         ])?;
         select_windows(id.trim(), session)?;
         created.insert(name, id.trim().to_string());
+    }
+    // Never start adopting panes while their replay processes are still writing.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while replays.iter().any(|p| p.exists()) {
+        ensure!(
+            Instant::now() < deadline,
+            "timed out replaying pane history"
+        );
+        std::thread::sleep(Duration::from_millis(40));
     }
     if startup {
         tmux_try(&["set-option", "-g", "@workspan_restored", "1"])?;
@@ -88,10 +123,37 @@ fn select_windows(id: &str, session: &Session) -> Result<()> {
     Ok(())
 }
 
-fn restore_session(name: &str, session: &Session) -> Result<String> {
+fn restore_session(
+    name: &str,
+    session: &Session,
+    live: Option<&str>,
+    replays: &mut Vec<TempPath>,
+) -> Result<Option<String>> {
     let name = literal(name);
-    let mut id = String::new();
+    let mut id = live.unwrap_or_default().to_owned();
+    let mut restored = false;
+    let occupied = if let Some(sid) = live {
+        tmux_try(&[
+            "list-windows",
+            "-t",
+            sid,
+            "-F",
+            "#{window_index} #{window_name}",
+        ])?
+    } else {
+        String::new()
+    };
     for (index, window) in &session.windows {
+        // The initial shell may already have been named for this repo. Add only
+        // genuinely missing windows: a rename or renumber is not a new window.
+        if occupied
+            .lines()
+            .filter_map(|row| row.split_once(' '))
+            .any(|(n, label)| n.parse::<u32>() == Ok(*index) || label == window.name)
+        {
+            continue;
+        }
+        restored = true;
         let label = literal(&window.name);
         let mut wid = String::new();
         let mut active = None;
@@ -105,7 +167,7 @@ fn restore_session(name: &str, session: &Session) -> Result<String> {
             } else {
                 vec!["split-window", "-t", &wid]
             };
-            let output = start_pane(&args, pane)?;
+            let output = start_pane(&args, pane, replays)?;
             let fields = output.split_whitespace().collect::<Vec<_>>();
             let &[sid, window_id, pid, current] = fields.as_slice() else {
                 bail!("missing restored pane IDs")
@@ -148,11 +210,13 @@ fn restore_session(name: &str, session: &Session) -> Result<String> {
         }
     }
     ensure!(!id.is_empty(), "no windows");
-    select_windows(&id, session)?;
-    Ok(id)
+    if live.is_none() {
+        select_windows(&id, session)?;
+    }
+    Ok(restored.then_some(id))
 }
 
-fn start_pane(args: &[&str], pane: &Pane) -> Result<String> {
+fn start_pane(args: &[&str], pane: &Pane, replays: &mut Vec<TempPath>) -> Result<String> {
     let mut argv = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     argv.extend([
         "-dP".into(),
@@ -188,14 +252,9 @@ fn start_pane(args: &[&str], pane: &Pane) -> Result<String> {
         "tmux-replay".into(),
         token,
     ]);
-    let (_file, path) = file.keep()?;
-    match tmux_try(&argv) {
-        Ok(output) => Ok(output),
-        Err(error) => {
-            let _ = fs::remove_file(path);
-            Err(error.into())
-        }
-    }
+    let output = tmux_try(&argv)?;
+    replays.push(file.into_temp_path());
+    Ok(output)
 }
 
 /// A pane's initial process writes history as output, never as input to its shell.
@@ -208,20 +267,21 @@ pub fn replay(token: &str) -> Result<()> {
     );
     let path = root()?.join(token);
     let file = File::open(&path)?;
-    fs::remove_file(path)?;
     let (history, editor): (String, Option<Editor>) =
         serde_json::from_reader(BufReader::new(file))?;
     if !history.is_empty() {
         let mut stdout = io::stdout().lock();
         crate::logging::filter(history.as_bytes(), &mut stdout)?;
         writeln!(stdout)?;
+        stdout.flush()?;
     }
+    fs::remove_file(path)?;
     if let Some(editor) = editor {
         let exe = match editor {
             Editor::Nvim => "nvim",
             Editor::Vim => "vim",
         };
-        let mut cmd = Command::new(exe);
+        let mut cmd = crate::selection::popup_command(exe);
         if Path::new("Session.vim").is_file()
             && pane::option(&format!("@resurrect-strategy-{exe}"))? == "session"
         {

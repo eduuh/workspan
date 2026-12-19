@@ -99,6 +99,12 @@ fn private_layout_restores_history_once_without_overwriting_live_sessions() -> R
     sb.workspan(["tmux", "save", "--periodic"])?
         .expect_success()?;
     ensure!(data == fs::read_to_string(&path)?, "save interval ignored");
+    tm(&sb, &["set", "-g", "@workspan_restore_state", "pending"])?;
+    sb.workspan(["tmux", "save", "--quiet"])?.expect_success()?;
+    ensure!(
+        data == fs::read_to_string(&path)?,
+        "early hook replaced layout"
+    );
     sb.workspan(["tmux", "restore", "--startup"])?
         .expect_success()?;
     sb.wait_for("restored history", WAIT, |s| {
@@ -119,8 +125,13 @@ fn private_layout_restores_history_once_without_overwriting_live_sessions() -> R
     );
     ensure!(sb.tmux_windows()?.contains(&"repo:branch two".to_string()));
     tm(&sb, &["rename-window", "-t", "repo:7", "user edits"])?;
+    tm(&sb, &["kill-window", "-t", "repo:0"])?;
     sb.workspan(["tmux", "restore"])?.expect_success()?;
     ensure!(sb.tmux_windows()?.contains(&"repo:user edits".to_string()));
+    sb.wait_for("missing window restored", WAIT, |s| {
+        s.capture_pane("repo:0.0")
+            .is_ok_and(|t| t.contains("saved history"))
+    })?;
     tm(&sb, &["kill-session", "-t", "=repo"])?;
     sb.workspan(["tmux", "restore", "--startup"])?
         .expect_success()?;
@@ -156,6 +167,13 @@ fn legacy_layout_and_archive_are_read_only_and_commands_are_not_replayed() -> Re
         &sb,
         &["set", "-g", "@resurrect-capture-pane-contents", "on"],
     )?;
+    let archive = dir.join("pane_contents.tar.gz");
+    let bytes = fs::read(&archive)?;
+    fs::write(&archive, "truncated")?;
+    ensure!(sb.workspan(["tmux", "restore"])?.code != Some(0));
+    sb.workspan(["tmux", "save", "--quiet"])?.expect_success()?;
+    ensure!(sb.tmux_sessions()? == ["survivor"]);
+    fs::write(&archive, bytes)?;
     sb.workspan(["tmux", "restore"])?.expect_success()?;
     sb.wait_for("archive text", WAIT, |s| {
         s.capture_pane("repo:2")
@@ -191,6 +209,13 @@ fn pane_recording_is_opt_in_private_and_leaves_foreign_pipes_alone() -> Result<(
         ],
     )?;
     tm(&sb, &["split-window", "-t", &id, "cat"])?;
+    sb.workspan(["tmux", "borders"])?.expect_success()?;
+    ensure!(
+        tm(
+            &sb,
+            &["display-message", "-p", "-t", &id, "#{pane-border-status}"]
+        )? == "top"
+    );
     ensure!(!logs.exists());
     let log = |action: &str| sb.workspan(["tmux", "log", action, &id]);
     log("toggle")?.expect_success()?;
@@ -218,6 +243,18 @@ fn pane_recording_is_opt_in_private_and_leaves_foreign_pipes_alone() -> Result<(
     );
     ensure!(read("tmux-history-")?.contains("RECORD_ME"));
     tm(&sb, &["pipe-pane", "-t", &id, "sleep 30"])?;
+    let stale = private_file(&logs, "tmux-%", ".log")?;
+    tm(
+        &sb,
+        &[
+            "set",
+            "-p",
+            "-t",
+            &id,
+            "@bn_logging_file",
+            stale.to_str().context("log path")?,
+        ],
+    )?;
     ensure!(log("toggle")?.code != Some(0));
     ensure!(tm(&sb, &["display-message", "-p", "-t", &id, "#{pane_pipe}"])? == "1");
     Ok(())
@@ -230,6 +267,8 @@ fn a_visible_hint_copies_the_literal_url_and_tab_inserts_without_enter() -> Resu
         return Ok(());
     }
     let sb = Sandbox::new()?;
+    sb.fake_agent("nvim", &bn_e2e::shims::Behavior::Succeed)?;
+    let repo = sb.repo();
     let id = tm(
         &sb,
         &[
@@ -239,6 +278,8 @@ fn a_visible_hint_copies_the_literal_url_and_tab_inserts_without_enter() -> Resu
             "#{pane_id}",
             "-s",
             "repo",
+            "-c",
+            repo.to_str().context("source directory")?,
             "cat",
         ],
     )?;
@@ -286,6 +327,28 @@ fn a_visible_hint_copies_the_literal_url_and_tab_inserts_without_enter() -> Resu
         tm(&sb, &["send-keys", "-t", &picker, "Tab"])?;
         sb.wait_for("literal insert", WAIT, |s| {
             s.capture_pane(&id).is_ok_and(|t| t.trim() == url.repeat(2))
+        })?;
+        tm(&sb, &["send-keys", "-t", &id, "Enter"])?;
+        sb.wait_for("line echoed by cat", WAIT, |s| {
+            s.capture_pane(&id)
+                .is_ok_and(|t| t.matches(url).count() == 4)
+        })?;
+        tm(&sb, &["send-keys", "-t", &id, "-l", "example.test.rs"])?;
+        sb.wait_for("file in source pane", WAIT, |s| {
+            s.capture_pane(&id)
+                .is_ok_and(|t| t.contains("example.test.rs"))
+        })?;
+        let picker = launch("extract")?;
+        sb.wait_for("file in picker", WAIT, |s| {
+            s.capture_pane(&picker)
+                .is_ok_and(|t| t.contains("example.test.rs"))
+        })?;
+        tm(&sb, &["send-keys", "-t", &picker, "C-e"])?;
+        let expected = format!("-- {}", repo.join("example.test.rs").display());
+        sb.wait_for("editor in picker terminal", WAIT, |s| {
+            s.shim_calls().iter().any(|(bin, cwd, args)| {
+                bin == "nvim" && Path::new(cwd) == repo && args == &expected
+            })
         })?;
     }
     Ok(())

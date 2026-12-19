@@ -19,6 +19,22 @@ use crate::wt::{GREEN, NC};
 use crate::*;
 use std::collections::BTreeSet;
 
+#[cfg(unix)]
+pub(crate) fn tmux_agent_shell(agent: &str) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+    if let Err(error) = Command::new(std::env::current_exe()?)
+        .args(["agent", "launch", agent])
+        .status()
+    {
+        eprintln!("workspan agent launch: {error}");
+    }
+    let shell = std::env::var_os("SHELL")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "/bin/sh".into());
+    Err(Command::new(shell).exec())
+}
+
 /// Sessions that are not repositories because they are not *work*.
 ///
 /// `_bn_edit` is storage — a holding pen for parked editor panes — and any other leading-underscore

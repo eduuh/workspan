@@ -27,8 +27,13 @@ pub(super) fn route(cfg: &Config, action: CmdShellUi, json: bool) {
         #[cfg(unix)]
         CmdShellUi::TmuxSave { periodic, quiet } => emit_tmux_save(cfg, periodic, quiet),
         #[cfg(unix)]
-        CmdShellUi::TmuxRestore { startup } => {
-            if tmux_result(tmux_tools::layout::restore(startup)) {
+        CmdShellUi::TmuxRestore { startup, fallback } => {
+            let resume = if fallback {
+                tmux_tools::layout::recovery_ready()
+            } else {
+                tmux_tools::layout::restore(startup)
+            };
+            if tmux_result(resume) {
                 crate::cmd::resume_fleet::emit_resume_fleet(
                     cfg,
                     &crate::cmd::resume_fleet::ResumeFleetOpts {
@@ -57,6 +62,14 @@ pub(super) fn route(cfg: &Config, action: CmdShellUi, json: bool) {
         CmdShellUi::TmuxClipboard { action, pane } => {
             tmux_result(tmux_tools::clipboard::run(&action, pane.as_deref()))
         }
+        #[cfg(unix)]
+        CmdShellUi::TmuxBorders => tmux_result(tmux_tools::bindings::borders()),
+        #[cfg(unix)]
+        CmdShellUi::TmuxClose { session, client } => {
+            tmux_result(tmux_tools::bindings::close(&session, &client))
+        }
+        #[cfg(unix)]
+        CmdShellUi::TmuxAgentShell { agent } => tmux_result(tmux_agent_shell(&agent)),
         CmdShellUi::TmuxPrune { force } => emit_tmux_prune(cfg, force, json),
         CmdShellUi::TmuxSnapshotFilter { path } => emit_snapshot_filter(cfg, &path),
         CmdShellUi::TmuxGit { path, refresh } => {

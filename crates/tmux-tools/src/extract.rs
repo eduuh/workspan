@@ -5,13 +5,14 @@ use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use regex::Regex;
 use std::collections::HashSet;
 use std::io::{self, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::LazyLock;
+use tmux_kit::tmux_try;
 
 static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"(?P<url>(?:https?|ftp|file)://[^\s<>"']+)"#,
-        r#"|(?P<path>(?:[.~\w-]+)?(?:/[\w.~+@%:-]+)+/?|[\w-]+\.\w+(?::\d+)*)"#,
+        r#"|(?P<path>(?:[.~\w-]+)?(?:/[\w.~+@%:-]+)+/?|[\w-]+(?:\.[\w-]+)+(?::\d+)*)"#,
         r"|(?P<id>\b(?:[A-Z][\w]*-\d+|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{7,64})\b|#\d+)",
     )).expect("valid text pattern")
 });
@@ -44,24 +45,122 @@ fn candidates<'a>(text: &'a str, filter: &str) -> Vec<&'a str> {
     items
 }
 
+#[derive(Clone, Copy)]
+enum Scope {
+    Full,
+    WindowFull,
+    Recent,
+    WindowRecent,
+}
+
+impl Scope {
+    fn next(self, multiple: bool) -> Self {
+        match self {
+            Self::Full if multiple => Self::WindowFull,
+            Self::Full | Self::WindowFull => Self::Recent,
+            Self::Recent if multiple => Self::WindowRecent,
+            Self::Recent | Self::WindowRecent => Self::Full,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Full => "history",
+            Self::WindowFull => "window history",
+            Self::Recent => "recent",
+            Self::WindowRecent => "window recent",
+        }
+    }
+
+    fn capture(self, id: &str, limit: usize) -> Result<String> {
+        let window = matches!(self, Self::WindowFull | Self::WindowRecent);
+        let full = matches!(self, Self::Full | Self::WindowFull);
+        let panes = if window {
+            tmux_try(&["list-panes", "-t", id, "-F", "#{pane_id}"])?
+        } else {
+            String::new()
+        };
+        let mut text = String::new();
+        // Candidates are read backwards, so the trigger pane goes last.
+        for pane in panes
+            .lines()
+            .filter(|p| *p != id)
+            .chain(std::iter::once(id))
+        {
+            pane::validate(pane)?;
+            if full {
+                text.push_str(&tmux_try(&["capture-pane", "-pJ", "-S", "-", "-t", pane])?);
+            } else {
+                text.push_str(&recent(pane, limit)?);
+            }
+        }
+        Ok(text)
+    }
+}
+
+fn recent(id: &str, limit: usize) -> Result<String> {
+    let view = tmux_try(&[
+        "display-message",
+        "-p",
+        "-t",
+        id,
+        "#{scroll_position}:#{pane_height}",
+    ])?;
+    let (offset, height) = view
+        .trim()
+        .split_once(':')
+        .context("pane viewport unavailable")?;
+    let offset = offset.parse::<i64>().unwrap_or(0);
+    let bottom = height.parse::<i64>()? - 1 - offset;
+    let top = -offset - i64::try_from(limit)?;
+    Ok(tmux_try(&[
+        "capture-pane",
+        "-pJ",
+        "-S",
+        &top.to_string(),
+        "-E",
+        &bottom.to_string(),
+        "-t",
+        id,
+    ])?)
+}
+
 pub fn extract(id: &str) -> Result<()> {
+    pane::validate(id)?;
     let fzf = pane::option("@extrakto_fzf_tool")?;
-    let mut full = true;
+    let limit = pane::option("@extrakto_history_limit")?
+        .parse::<usize>()
+        .ok()
+        .filter(|n| (1..=1_000_000).contains(n))
+        .unwrap_or(2000);
+    let mut scope = match pane::option("@extrakto_grab_area")?.as_str() {
+        "window full" => Scope::WindowFull,
+        "window recent" => Scope::WindowRecent,
+        "recent" => Scope::Recent,
+        _ => Scope::Full,
+    };
+    let order = pane::option("@extrakto_filter_order")?;
+    let mut filters = order
+        .split_whitespace()
+        .filter(|name| matches!(*name, "word" | "path" | "url" | "line" | "id"))
+        .collect::<Vec<_>>();
+    if filters.is_empty() {
+        filters.extend(["word", "path", "url", "line"]);
+    }
     let mut index = 0;
     let mut query = String::new();
     let mut buffer_only = false;
     let mut help = true;
     loop {
-        let filter = ["word", "path", "url", "line"][index];
-        let text = pane::capture(id, full)?;
-        let scope = if full { "history" } else { "visible" };
+        let filter = filters[index];
+        let text = scope.capture(id, limit)?;
         let destination = if buffer_only { "buffer" } else { "OSC52" };
         let header = if help {
             "Enter copy · Tab insert · ^e edit · ^o open · ^f filter · ^g scope · ^t clipboard · ^l help"
         } else {
             ""
         };
-        let mut child = Command::new(if fzf.is_empty() { "fzf" } else { &fzf })
+        let mut child = selection::popup_command(if fzf.is_empty() { "fzf" } else { &fzf })
             .env_remove("FZF_DEFAULT_OPTS")
             .env_remove("FZF_DEFAULT_OPTS_FILE")
             .args([
@@ -72,7 +171,7 @@ pub fn extract(id: &str) -> Result<()> {
                 "--header",
                 header,
                 "--prompt",
-                &format!("{filter} {scope} {destination} > "),
+                &format!("{filter} {} {destination} > ", scope.label()),
                 "--query",
                 &query,
             ])
@@ -103,15 +202,18 @@ pub fn extract(id: &str) -> Result<()> {
             .collect::<Vec<_>>()
             .join(if filter == "line" { "\n" } else { " " });
         match key {
-            "ctrl-f" => index = (index + 1) % 4,
-            "ctrl-g" => full = !full,
+            "ctrl-f" => index = (index + 1) % filters.len(),
+            "ctrl-g" => {
+                let panes = tmux_try(&["list-panes", "-t", id, "-F", "#{pane_id}"])?;
+                scope = scope.next(panes.lines().count() > 1);
+            }
             "ctrl-t" => buffer_only = !buffer_only,
             "ctrl-l" => help = !help,
             _ if value.is_empty() => return Ok(()),
             "tab" => return clipboard::insert(id, value.as_bytes()),
             "ctrl-e" | "ctrl-o" => {
                 let action = if key == "ctrl-e" { "editor" } else { "open" };
-                return selection::open(id, action, None, &value).map_err(anyhow::Error::msg);
+                return selection::open(id, action, None, &value, true).map_err(anyhow::Error::msg);
             }
             "enter" | "" => {
                 let target = if buffer_only {

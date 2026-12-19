@@ -4,6 +4,26 @@ use std::path::Path;
 use std::process::Command;
 use tmux_kit::tmux_try;
 
+// Direct popup argv bypasses interactive shell initialization. Keep PATH
+// precedence while making user-installed fzf and nvim available to the server.
+pub(crate) fn popup_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    let mut paths = std::env::var_os("PATH")
+        .map(|value| std::env::split_paths(&value).collect::<Vec<_>>())
+        .unwrap_or_default();
+    if let Some(home) = std::env::var_os("HOME") {
+        paths.push(Path::new(&home).join(".local/bin"));
+        paths.push(Path::new(&home).join(".bin"));
+    }
+    for directory in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+        paths.push(directory.into());
+    }
+    if let Ok(path) = std::env::join_paths(paths) {
+        command.env("PATH", path);
+    }
+    command
+}
+
 fn url(value: &str) -> bool {
     value.split_once(':').is_some_and(|(scheme, rest)| {
         scheme.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -74,7 +94,7 @@ pub fn run(pane: &str, action: &str, engine: Option<&str>) -> Result<(), String>
     io::stdin()
         .read_to_string(&mut selection)
         .map_err(|e| e.to_string())?;
-    open(pane, action, engine, &selection)
+    open(pane, action, engine, &selection, false)
 }
 
 pub(crate) fn open(
@@ -82,6 +102,7 @@ pub(crate) fn open(
     action: &str,
     engine: Option<&str>,
     selection: &str,
+    in_popup: bool,
 ) -> Result<(), String> {
     let info = tmux_try(&[
         "display-message",
@@ -97,7 +118,17 @@ pub(crate) fn open(
         .filter(|p| Path::new(p).is_absolute())
         .ok_or("source pane is gone")?;
     let value = target(action, selection, engine, Path::new(cwd))?;
-    if action == "editor" {
+    if action == "editor" && in_popup {
+        // tmux allows only one popup per client. Reuse the terminal fzf vacated.
+        let status = popup_command("nvim")
+            .current_dir(cwd)
+            .args(["--", &value])
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err(format!("nvim exited with {status}"));
+        }
+    } else if action == "editor" {
         tmux_try(&[
             "display-popup",
             "-E",

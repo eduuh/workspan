@@ -16,6 +16,17 @@ use tmux_kit::tmux_try;
 
 pub use restore::{replay, restore};
 
+const RECOVERY: &str = "@workspan_restore_state";
+
+pub fn recovery_ready() -> Result<bool> {
+    Ok(matches!(pane::option(RECOVERY)?.as_str(), "" | "ready"))
+}
+
+fn recovery_state(state: &str) -> Result<()> {
+    tmux_try(&["set-option", "-g", RECOVERY, state])?;
+    Ok(())
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Layout {
     sessions: BTreeMap<String, Session>,
@@ -117,23 +128,39 @@ fn server_started() -> Result<u64> {
 }
 
 fn due() -> Result<bool> {
-    let interval = pane::option("@continuum-save-interval")?
-        .parse::<u64>()
+    let status = tmux_try(&[
+        "display-message",
+        "-p",
+        "#{@continuum-save-interval}:#{@continuum-save-last-timestamp}:#{start_time}",
+    ])?;
+    let mut fields = status.trim().split(':');
+    let interval = fields
+        .next()
+        .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(15);
-    let last = pane::option("@continuum-save-last-timestamp")?
-        .parse()
-        .unwrap_or(server_started()?);
+    let last = fields
+        .next()
+        .and_then(|s| s.parse().ok())
+        .or_else(|| fields.next()?.parse().ok())
+        .context("missing tmux start time")?;
     Ok(interval > 0 && now()?.saturating_sub(last) >= interval.saturating_mul(60))
 }
 
 pub fn save(periodic: bool, quiet: bool, keep: impl Fn(&str) -> bool) -> Result<()> {
-    if periodic && !due()? {
+    // Moving a restored window can itself fire window-unlinked. Never queue that
+    // partial snapshot behind the restore lock, or save over a failed recovery.
+    let automated = periodic || quiet;
+    if (periodic && !due()?) || (automated && !recovery_ready()?) {
         return Ok(());
     }
     let store = locked_store()?;
-    if periodic && !due()? {
+    if (periodic && !due()?) || (automated && !recovery_ready()?) {
         return Ok(());
     }
+    ensure!(
+        automated || !matches!(pane::option(RECOVERY)?.as_str(), "pending" | "restoring"),
+        "tmux recovery has not finished"
+    );
     let snapshot = capture(keep)?;
     let mut staged = NamedTempFile::new_in(root()?)?;
     let mut writer = BufWriter::new(&mut staged);
@@ -148,7 +175,8 @@ pub fn save(periodic: bool, quiet: bool, keep: impl Fn(&str) -> bool) -> Result<
         "@continuum-save-last-timestamp",
         &now()?.to_string(),
     ])?;
-    if !periodic && !quiet {
+    if !automated {
+        recovery_state("ready")?;
         tmux_try(&["display-message", "Saved tmux layout"])?;
     }
     Ok(())

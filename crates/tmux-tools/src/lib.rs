@@ -5,6 +5,8 @@ pub mod git_seg;
 pub mod selection;
 
 #[cfg(unix)]
+pub mod bindings;
+#[cfg(unix)]
 pub mod clipboard;
 #[cfg(unix)]
 pub mod extract;
