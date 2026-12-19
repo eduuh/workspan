@@ -1,8 +1,13 @@
 //! `workspan machine list` / `workspan machine merge` — see [`crate::cli::machine_cmd`].
 use crate::*;
+mod diagnostics;
 pub(crate) mod handoff;
+mod join;
+mod maintenance;
 pub(crate) mod mesh;
 pub(crate) mod settings;
+mod tunnels;
+mod windows;
 use bn_core::machine_state::{
     machine_dirs, merge_machine, resolve_machine_dir, same_machine, LogMerge, MachineDir,
 };
@@ -125,27 +130,61 @@ fn report(
         println!("\n{verb} {added} line(s) from '{from}'. Re-run without --dry-run to apply.");
         return;
     }
-    println!("\nMerged {added} line(s) from '{from}' into '{}'.", cfg.machine());
+    println!(
+        "\nMerged {added} line(s) from '{from}' into '{}'.",
+        cfg.machine()
+    );
     println!(
         "'{from}' is left untouched at {} — check the result, then remove it yourself.",
         source.path.display()
     );
 }
 
-/// Status is native. Join/leave retain the installed bridge until both peers can migrate.
-pub(crate) fn run_mesh(cfg: &Config, args: &[String]) -> i32 {
-    if args.first().is_some_and(|a| a == "status") {
-        return mesh::status(cfg);
-    }
-    let Some((_, script)) = bn_core::resolver::job_script(cfg, None, "mesh") else {
-        eprintln!("workspan machine: the mesh job (config/jobs/mesh.sh) is not installed; update bn");
-        return 2;
+pub(crate) fn run_mesh(cfg: &Config, action: MachineCmd, json: bool) {
+    let result = match action {
+        MachineCmd::Join {
+            name,
+            target,
+            back,
+            no_back,
+            dry_run,
+        } => join::join(cfg, &name, &target, back.as_deref(), no_back, dry_run),
+        MachineCmd::Leave { name, dry_run } => join::leave(cfg, &name, dry_run),
+        MachineCmd::Mesh => std::process::exit(mesh::status(cfg)),
+        MachineCmd::MeshV1 => join::peer(),
+        MachineCmd::MeshWorker { task } => windows::serve(cfg, &task),
+        MachineCmd::Setup {
+            dry_run,
+            connect_only,
+            host,
+            nick,
+        } => maintenance::setup(cfg, dry_run, connect_only, host, nick),
+        MachineCmd::Maintain { once, dry_run } => maintenance::maintain(cfg, once, dry_run),
+        _ => unreachable!(),
     };
-    std::process::Command::new("sh")
-        .arg(&script)
-        .args(args)
-        .status()
-        .ok()
-        .and_then(|s| s.code())
-        .unwrap_or(1)
+    match result {
+        Ok(message) if json => println!(
+            "{}",
+            Envelope::success("machine", serde_json::json!({"message":message})).to_json()
+        ),
+        Ok(message) if !message.is_empty() => println!("{message}"),
+        Ok(_) => (),
+        Err(e) => fail_json(json, "machine", "mesh", &e.to_string()),
+    }
+}
+
+pub(crate) fn job_maintain(cfg: &Config, _: Option<&Resolved>) -> i32 {
+    match maintenance::maintain(cfg, false, false) {
+        Ok(_) => 0,
+        Err(e) => {
+            eprintln!("machine maintenance: {e}");
+            1
+        }
+    }
+}
+
+pub(crate) fn emit_tunnels(cfg: &Config, json: bool) {
+    if let Err(e) = diagnostics::emit(cfg, json) {
+        fail_json(json, "machine-tunnels", "diagnostics", &e.to_string());
+    }
 }

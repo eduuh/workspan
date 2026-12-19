@@ -2,24 +2,22 @@ use bn_core::resolver::Config;
 use bn_core::worker::transport::{RealSshRunner, SshRun, SshRunner};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::settings;
 use crate::cmd::agent::{mesh::REMOTE_PATH, safe_ssh_host};
 
-fn cache(name: &str) -> PathBuf {
+pub(super) fn cache(name: &str) -> PathBuf {
     dirs::home_dir()
         .unwrap_or_default()
         .join(".cache/bn")
         .join(name)
 }
 
-fn local_alias(cfg: &Config) -> String {
-    let home = dirs::home_dir().unwrap_or_default();
-    let tunnel = std::env::var_os("BN_TUNNEL_CONF")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config/bn/tunnel.conf"));
+pub(super) fn nickname(cfg: &Config) -> Option<String> {
+    let tunnel = settings::path("BN_TUNNEL_CONF", "tunnel.conf");
     let hostname = cfg.machine().split('.').next().unwrap_or(cfg.machine());
     let shared = cfg.work_root.join("tunnel.conf");
     let shared_key = format!("machine.{hostname}.nick");
@@ -29,7 +27,6 @@ fn local_alias(cfg: &Config) -> String {
             None,
             true,
         )
-        .filter(|nick| nick.len() <= 20 && safe_ssh_host(nick))
     };
     nickname(&tunnel, "bn.tunnelNick")
         .or_else(|| nickname(&shared, &shared_key))
@@ -39,9 +36,19 @@ fn local_alias(cfg: &Config) -> String {
                 None,
                 true,
             )
-            .filter(|nick| nick.len() <= 20 && safe_ssh_host(nick))
         })
-        .unwrap_or_else(|| hostname.to_owned())
+        .filter(|nick| settings::valid_name(nick, 20))
+}
+
+pub(super) fn local_alias(cfg: &Config) -> String {
+    nickname(cfg)
+        .unwrap_or_else(|| {
+            cfg.machine()
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .replace(|c: char| !c.is_ascii_alphanumeric(), "-")
+        })
         .to_ascii_lowercase()
 }
 
@@ -111,59 +118,73 @@ pub(crate) fn segment() -> String {
 }
 
 #[derive(Default)]
-struct Node {
-    target: String,
-    back: String,
+pub(super) struct Node {
+    pub target: String,
+    pub back: String,
+    pub alias: String,
+    pub local: Option<u16>,
+    pub remote: Option<u16>,
 }
 
-fn nodes() -> BTreeMap<String, Node> {
-    let path = std::env::var_os("BN_MESH_CONF")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            dirs::home_dir()
-                .unwrap_or_default()
-                .join(".config/bn/mesh.conf")
-        });
+pub(super) fn conf() -> PathBuf {
+    settings::path("BN_MESH_CONF", "mesh.conf")
+}
+
+pub(super) fn nodes(path: &Path) -> io::Result<BTreeMap<String, Node>> {
     let mut nodes = BTreeMap::<String, Node>::new();
-    let Ok(output) = crate::git::git_command(&["config", "--file"])
-        .arg(path)
-        .args(["--get-regexp", r"^mesh\..*\.(target|back)$"])
-        .output()
-    else {
-        return nodes;
-    };
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        let Some((key, value)) = line.split_once(' ') else {
-            continue;
-        };
+    for (key, value) in settings::values(path)? {
         let Some((name, field)) = key.strip_prefix("mesh.").and_then(|s| s.rsplit_once('.')) else {
             continue;
         };
-        if !safe_ssh_host(name) {
+        if !settings::valid_name(name, 32) {
             continue;
         }
         let node = nodes.entry(name.to_owned()).or_default();
         match field {
-            "target" => node.target = value.to_owned(),
-            "back" => node.back = value.to_owned(),
+            "target" => node.target = value,
+            "back" => node.back = value,
+            "alias" => node.alias = value,
+            "lport" => node.local = value.parse().ok().filter(|p| *p != 0),
+            "rport" => node.remote = value.parse().ok().filter(|p| *p != 0),
             _ => {}
         }
     }
     nodes.retain(|_, node| !node.target.is_empty());
-    nodes
+    Ok(nodes)
 }
 
-fn probe(name: &str, command: &str) -> Option<String> {
-    let args = [
-        "-oBatchMode=yes",
-        "-oConnectTimeout=8",
-        "-oClearAllForwardings=yes",
-        "--",
-        name,
-        command,
-    ];
-    let argv = args.map(str::to_string);
+pub(super) fn ssh_args(path: Option<&Path>) -> Vec<String> {
+    let mut args = vec![];
+    if let Some(path) = path {
+        args.extend(["-F".into(), path.to_string_lossy().into_owned()]);
+    } else if std::env::var_os("BN_SSH_DIR").is_some() {
+        args.extend([
+            "-F".into(),
+            crate::connect::ssh_dir()
+                .join("config")
+                .to_string_lossy()
+                .into_owned(),
+        ]);
+    }
+    args.extend(
+        [
+            "-T",
+            "-oBatchMode=yes",
+            "-oConnectTimeout=8",
+            "-oForwardAgent=no",
+            "-oForwardX11=no",
+            "-oControlPath=none",
+            "-oStrictHostKeyChecking=yes",
+            "-oClearAllForwardings=yes",
+        ]
+        .map(String::from),
+    );
+    args
+}
+
+pub(super) fn probe(name: &str, command: &str) -> Option<String> {
+    let mut argv = ssh_args(None);
+    argv.extend(["--", name, command].map(String::from));
     match RealSshRunner.run(&argv, None, Duration::from_secs(20)) {
         SshRun::Spawned {
             status: Some(0),
@@ -228,9 +249,21 @@ fn line(name: &str, node: &Node, me: &str, windows: &str) -> String {
 }
 
 pub(super) fn status(cfg: &Config) -> i32 {
-    let nodes = nodes();
+    let nodes = match nodes(&conf()) {
+        Ok(nodes) => nodes,
+        Err(e) => {
+            eprintln!("mesh: {e}");
+            return 1;
+        }
+    };
     let tailnet = std::fs::read_to_string(cache("tailnet.status")).unwrap_or_default();
     if nodes.is_empty() && tailnet.is_empty() {
+        let config =
+            std::fs::read_to_string(crate::connect::ssh_dir().join("config")).unwrap_or_default();
+        if !super::tunnels::managed_names(&config).is_empty() {
+            super::emit_tunnels(cfg, false);
+            return 0;
+        }
         println!("mesh: no mesh nodes yet. Put your machines on one tailnet, or join one: workspan machine join <name> <user@host[:port]>");
         return 0;
     }

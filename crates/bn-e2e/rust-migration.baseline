@@ -104,7 +104,6 @@ program config/jobs/tunnels.sh
 program config/jobs/wsl-keepalive.sh
 program config/workflow/bin/tmux-tunnels.sh
 embedded 1 crates/bn-cli/src/cmd/agent/mesh.rs
-embedded 1 crates/bn-cli/src/cmd/machine.rs
 embedded 1 crates/bn-core/src/worker/transport.rs
 
 # Remote attach, forwards, fleet and execution -> managed SSH views and ports

@@ -930,6 +930,8 @@ pub(crate) fn attn_auto_max() -> usize {
     env_i64("BN_ATTN_AUTO_MAX", 1).max(1) as usize
 }
 
+pub(crate) mod lanes;
+
 /// Sync retained state without staging historical branch artifacts.
 mod sync_state;
 pub(crate) use sync_state::*;

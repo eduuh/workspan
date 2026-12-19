@@ -36,8 +36,7 @@ pub(crate) enum MachineCmd {
     ///
     /// Writes a `workspan mesh` block into ~/.ssh/config, trusts the machine's key here, and holds a
     /// reverse forward open (tmux window bn-tunnels:mesh-<name>) so it can ssh back even when this
-    /// machine is behind NAT. Then `workspan agent msg` reaches agents on either side. Runs the `mesh`
-    /// job (config/jobs/mesh.sh).
+    /// machine is behind NAT. Two-way joins need a compatible Workspan on the peer.
     Join {
         /// The name to reach it by (`ssh <name>`), letters, digits and dashes.
         name: String,
@@ -49,13 +48,46 @@ pub(crate) enum MachineCmd {
         /// One way only: the machine never reaches back here.
         #[arg(long)]
         no_back: bool,
+        /// Validate and preview the join without SSH or changes.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Take a machine off the mesh: its ssh block here, its key, the reverse forward, and this
     /// machine's block there.
     Leave {
         /// The name it joined under.
         name: String,
+        #[arg(long)]
+        dry_run: bool,
     },
+    /// Prepare SSH over authenticated Dev Tunnels for this machine.
+    Setup {
+        /// Show settings and missing prerequisites without connecting or changing files.
+        #[arg(long)]
+        dry_run: bool,
+        /// Only connect to other hosts; persist the hosting opt-out on this machine.
+        #[arg(long, conflicts_with = "host")]
+        connect_only: bool,
+        /// Explicitly re-enable hosting after a connect-only setup.
+        #[arg(long)]
+        host: bool,
+        /// A second SSH alias (1–20 letters, digits or dashes); empty clears it.
+        #[arg(long)]
+        nick: Option<String>,
+    },
+    /// Check the mesh, restore owned transport windows and maintain cached status.
+    Maintain {
+        /// One reconciliation pass without starting the tmux watchdog.
+        #[arg(long)]
+        once: bool,
+        /// Preview enrolled transports without contacting peers or changing files.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    #[command(hide = true)]
+    MeshV1,
+    #[command(hide = true)]
+    MeshWorker { task: String },
     /// Every mesh node joined from here: whether ssh works each way, its workspan, its live agents.
     Mesh,
     /// Your Tailscale devices as mesh machines: workspan machine tailnet [--sync].

@@ -57,7 +57,7 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
                 cmd::harness_models::emit_harness_models(harness.as_deref(), json)
             }
         },
-        CmdAutomation::Tunnels => std::process::exit(cmd::cron::run_job(cfg, None, "tunnels")),
+        CmdAutomation::Tunnels => cmd::machine::emit_tunnels(cfg, json),
         CmdAutomation::Cs { action } => match action {
             crate::cli::automation_cmd::CsCmd::Connect { codespace, alias } => {
                 cs::connect(codespace.as_deref(), alias.as_deref())

@@ -62,25 +62,9 @@ pub(super) fn route(cfg: &Config, action: CmdStaff, json: bool) {
             MachineCmd::Merge { from, dry_run } => {
                 crate::cmd::machine::emit_machine_merge(cfg, &from, dry_run, json)
             }
-            MachineCmd::Join {
-                name,
-                target,
-                back,
-                no_back,
-            } => {
-                let mut args = vec!["join".to_string(), name, target];
-                if let Some(b) = back {
-                    args.extend(["--back".to_string(), b]);
-                }
-                if no_back {
-                    args.push("--no-back".to_string());
-                }
-                std::process::exit(crate::cmd::machine::run_mesh(cfg, &args))
-            }
-            MachineCmd::Leave { name } => {
-                std::process::exit(crate::cmd::machine::run_mesh(cfg, &["leave".to_string(), name]))
-            }
-            MachineCmd::Mesh => std::process::exit(crate::cmd::machine::run_mesh(cfg, &["status".to_string()])),
+            action @ (MachineCmd::Join { .. } | MachineCmd::Leave { .. } | MachineCmd::Mesh
+                | MachineCmd::Setup { .. } | MachineCmd::Maintain { .. } | MachineCmd::MeshV1
+                | MachineCmd::MeshWorker { .. }) => crate::cmd::machine::run_mesh(cfg, action, json),
             MachineCmd::Tailnet { sync } => crate::cmd::tailnet::emit_tailnet(cfg, sync, json),
             MachineCmd::Send(args) => match args.workspace.as_deref() {
                 Some(name) => crate::cmd::machine::handoff::send(cfg, name, &args, json),

@@ -130,6 +130,21 @@ pub(crate) fn run_job(cfg: &Config, ctx: Option<&Resolved>, job: &str) -> i32 {
     {
         return run_recorded_job(cfg, ctx, job, agent.scope, || run_custom_command(command));
     }
+    // Only supersede the shipped job. A repo or user override still wins
+    // over its native replacement, even while both ship during the bridge.
+    if crate::cmd::job_registry::lane_job(job).is_some() {
+        if let Some((scope, path)) = &script {
+            let shipped = resolver::shipped_root()
+                .and_then(|root| root.join("config/jobs").join(format!("{job}.sh")).canonicalize().ok());
+            if shipped.is_none() || path.canonicalize().ok() != shipped {
+                return run_recorded_job(cfg, ctx, job, *scope, || run_repo_script(cfg, ctx, path));
+            }
+        }
+        if agent.is_none() {
+            eprintln!("workspan run: skipping '{job}' without its opt-in manifest");
+            return 0;
+        }
+    }
     if let Some(code) = run_builtin_job(cfg, ctx, job, agent.as_ref(), false) {
         return code;
     }
