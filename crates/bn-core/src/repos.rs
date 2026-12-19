@@ -93,10 +93,10 @@ fn redact_credentials(url: &str) -> String {
     }
 }
 
-/// `git -C <dir> <args>` → trimmed stdout, or `None` when git failed.
+/// Inventory roots are bare; never rely on implicit repository discovery.
 fn git_in(dir: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
-        .arg("-C")
+        .arg("--git-dir")
         .arg(dir)
         .args(args)
         .output()

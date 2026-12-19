@@ -159,7 +159,11 @@ mod tests {
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
+        let mut cmd = Command::new("git");
+        if dir.extension().is_some_and(|ext| ext == "git") {
+            cmd.arg("--git-dir").arg(dir);
+        }
+        let out = cmd
             .args(args)
             .current_dir(dir)
             .env("GIT_AUTHOR_NAME", "t")
