@@ -34,6 +34,48 @@ pub(crate) enum CmdShellUi {
         action: String,
         engine: Option<String>,
     },
+    /// Save this server's layout privately, including history when requested by tmux.
+    #[cfg(unix)]
+    TmuxSave {
+        /// Respect the configured save interval, as in the status bar.
+        #[arg(long)]
+        periodic: bool,
+        /// Do not display a save notification.
+        #[arg(long)]
+        quiet: bool,
+    },
+    /// Restore missing sessions from the private layout or an existing resurrect snapshot.
+    #[cfg(unix)]
+    TmuxRestore {
+        /// Respect startup opt-outs and claim recovery once per server.
+        #[arg(long)]
+        startup: bool,
+    },
+    #[cfg(unix)]
+    #[command(hide = true)]
+    TmuxReplay { token: String },
+    /// Toggle private logging or capture the screen or history of a single pane.
+    #[cfg(unix)]
+    TmuxLog {
+        #[arg(value_parser = ["toggle", "screen", "history", "times", "record"])]
+        action: String,
+        pane: String,
+        #[arg(hide = true)]
+        stamp: Option<String>,
+    },
+    /// Fuzzy-find words, paths, URLs and lines from the source pane's history.
+    #[cfg(unix)]
+    TmuxExtract { pane: String },
+    /// Show letter hints for visible paths, URLs and IDs in the source pane.
+    #[cfg(unix)]
+    TmuxHints { pane: String },
+    /// Copy stdin to the system clipboard or paste into a pane without pressing Enter.
+    #[cfg(unix)]
+    TmuxClipboard {
+        #[arg(value_parser = ["copy", "paste"])]
+        action: String,
+        pane: Option<String>,
+    },
     /// Report tmux sessions that name no repository on this machine, and with `--force` kill them.
     /// workspan opens a session per repo and a window per worktree; anything else is left over from an
     /// older layout or made by hand. Dry run by default. Never automated — killing a session is

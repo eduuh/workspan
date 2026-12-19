@@ -54,6 +54,18 @@ pub(crate) const ROUTES: &[(&str, &str, &[&str])] = &[
     #[cfg(unix)]
     ("tmux", "runs", &["tmux-runs"]),
     ("tmux", "selection", &["tmux-selection"]),
+    #[cfg(unix)]
+    ("tmux", "save", &["tmux-save"]),
+    #[cfg(unix)]
+    ("tmux", "restore", &["tmux-restore"]),
+    #[cfg(unix)]
+    ("tmux", "log", &["tmux-log"]),
+    #[cfg(unix)]
+    ("tmux", "extract", &["tmux-extract"]),
+    #[cfg(unix)]
+    ("tmux", "hints", &["tmux-hints"]),
+    #[cfg(unix)]
+    ("tmux", "clipboard", &["tmux-clipboard"]),
     ("tmux", "git", &["tmux-git"]),
     ("tmux", "attn-count", &["tmux-attn-count"]),
     ("tmux", "done-badge", &["tmux-done-badge"]),

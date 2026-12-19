@@ -3,3 +3,14 @@
 
 pub mod git_seg;
 pub mod selection;
+
+#[cfg(unix)]
+pub mod clipboard;
+#[cfg(unix)]
+pub mod extract;
+#[cfg(unix)]
+pub mod layout;
+#[cfg(unix)]
+pub mod logging;
+#[cfg(unix)]
+mod pane;

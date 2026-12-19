@@ -1,5 +1,10 @@
 use crate::*;
 
+#[cfg(unix)]
+fn tmux_result<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
+    result.unwrap_or_else(|error| fail(&format!("tmux: {error:#}")))
+}
+
 pub(super) fn route(cfg: &Config, action: CmdShellUi, json: bool) {
     match action {
         CmdShellUi::Edit { action } => crate::edit::route(cfg, *action, json),
@@ -7,12 +12,50 @@ pub(super) fn route(cfg: &Config, action: CmdShellUi, json: bool) {
         CmdShellUi::TmuxTunnels => print!("{}", crate::cmd::machine::mesh::segment()),
         #[cfg(unix)]
         CmdShellUi::TmuxRuns { args } => std::process::exit(crate::cmd::user_cmd::tmux_runs(&args)),
-        CmdShellUi::TmuxSelection { pane, action, engine } => {
+        CmdShellUi::TmuxSelection {
+            pane,
+            action,
+            engine,
+        } => {
             if let Err(e) = tmux_tools::selection::run(&pane, &action, engine.as_deref()) {
                 let message = format!("tmux-open: {e}");
-                let _ = crate::proc::tmux_run(&["display-message", "-l", "-t", &pane, "--", &message]);
+                let _ =
+                    crate::proc::tmux_run(&["display-message", "-l", "-t", &pane, "--", &message]);
                 fail(&message);
             }
+        }
+        #[cfg(unix)]
+        CmdShellUi::TmuxSave { periodic, quiet } => emit_tmux_save(cfg, periodic, quiet),
+        #[cfg(unix)]
+        CmdShellUi::TmuxRestore { startup } => {
+            if tmux_result(tmux_tools::layout::restore(startup)) {
+                crate::cmd::resume_fleet::emit_resume_fleet(
+                    cfg,
+                    &crate::cmd::resume_fleet::ResumeFleetOpts {
+                        dry_run: false,
+                        yes: true,
+                        slots: Vec::new(),
+                        auto: true,
+                    },
+                    false,
+                );
+            }
+        }
+        #[cfg(unix)]
+        CmdShellUi::TmuxReplay { token } => tmux_result(tmux_tools::layout::replay(&token)),
+        #[cfg(unix)]
+        CmdShellUi::TmuxLog {
+            action,
+            pane,
+            stamp,
+        } => tmux_result(tmux_tools::logging::run(&pane, &action, stamp.as_deref())),
+        #[cfg(unix)]
+        CmdShellUi::TmuxExtract { pane } => tmux_result(tmux_tools::extract::extract(&pane)),
+        #[cfg(unix)]
+        CmdShellUi::TmuxHints { pane } => tmux_result(tmux_tools::extract::hints(&pane)),
+        #[cfg(unix)]
+        CmdShellUi::TmuxClipboard { action, pane } => {
+            tmux_result(tmux_tools::clipboard::run(&action, pane.as_deref()))
         }
         CmdShellUi::TmuxPrune { force } => emit_tmux_prune(cfg, force, json),
         CmdShellUi::TmuxSnapshotFilter { path } => emit_snapshot_filter(cfg, &path),

@@ -282,9 +282,28 @@ fn main() {
     // Background owners and peer protocols must not run cron catch-up,
     // print migration notices into the wire protocol, or log private arguments.
     if let Some(
-        command @ Command::Staff(CmdStaff::Machine {
-            action: MachineCmd::Ports { .. } | MachineCmd::HandoffV1,
-        }),
+        command @ (Command::Staff(CmdStaff::Machine {
+            action:
+                MachineCmd::Ports { .. }
+                | MachineCmd::HandoffV1
+                | MachineCmd::MeshV1
+                | MachineCmd::MeshWorker { .. }
+                | MachineCmd::Setup { .. }
+                | MachineCmd::Maintain { .. }
+                | MachineCmd::Join { dry_run: true, .. }
+                | MachineCmd::Leave { dry_run: true, .. }
+                | MachineCmd::Resume(_)
+                | MachineCmd::Send(_),
+        })
+        | Command::Misc(CmdMisc::Worker {
+            action:
+                WorkerCmd::ComputePeer
+                | WorkerCmd::ComputeRun { .. }
+                | WorkerCmd::Compute(_)
+                | WorkerCmd::Status { host: Some(_), .. }
+                | WorkerCmd::Log { .. }
+                | WorkerCmd::Cancel { .. },
+        })),
     ) = cli.command
     {
         route_command(&Config::load(), command, cli.json);
@@ -384,6 +403,21 @@ fn resolve_or_fail_json(cfg: &Config, json: bool, command: &str) -> Resolved {
 /// machine housekeeping in [`main`]: reconciling managed services and firing cron catch-up. Doing any of that on a status repaint is never right, and it is the path
 /// where an added subprocess would be least visible and most expensive.
 fn is_internal_callback(command: &Option<Command>) -> bool {
+    #[cfg(unix)]
+    if matches!(
+        command,
+        Some(Command::ShellUi(
+            CmdShellUi::TmuxSave { .. }
+                | CmdShellUi::TmuxRestore { .. }
+                | CmdShellUi::TmuxReplay { .. }
+                | CmdShellUi::TmuxLog { .. }
+                | CmdShellUi::TmuxExtract { .. }
+                | CmdShellUi::TmuxHints { .. }
+                | CmdShellUi::TmuxClipboard { .. }
+        ))
+    ) {
+        return true;
+    }
     matches!(
         command,
         Some(Command::Automation(

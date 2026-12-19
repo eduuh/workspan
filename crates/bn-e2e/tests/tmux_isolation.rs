@@ -229,7 +229,11 @@ fn a_window_name_prefix_cannot_capture_a_write_meant_for_another_window() -> any
     // `feat` and looks fine. It is the case where the intended window is already gone (closed,
     // renamed, not yet created, or never existed because the caller had a stale name) that the
     // pattern silently walks onto a neighbour instead of failing.
-    sb.tmux(&["new-session", "-d", "-s", "probe", "-n", "feat-two"])?;
+    let created = sb.tmux(&["new-session", "-d", "-s", "probe", "-n", "feat-two"])?;
+    anyhow::ensure!(
+        created.status.success(),
+        "could not start probe: {created:?}"
+    );
 
     // The old shape: anchors the session, leaves the window half a pattern.
     sb.tmux(&["set-window-option", "-t", "=probe:feat", "@probe", "leaked"])?;

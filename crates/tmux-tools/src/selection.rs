@@ -74,6 +74,15 @@ pub fn run(pane: &str, action: &str, engine: Option<&str>) -> Result<(), String>
     io::stdin()
         .read_to_string(&mut selection)
         .map_err(|e| e.to_string())?;
+    open(pane, action, engine, &selection)
+}
+
+pub(crate) fn open(
+    pane: &str,
+    action: &str,
+    engine: Option<&str>,
+    selection: &str,
+) -> Result<(), String> {
     let info = tmux_try(&[
         "display-message",
         "-p",
@@ -87,7 +96,7 @@ pub fn run(pane: &str, action: &str, engine: Option<&str>) -> Result<(), String>
         .strip_prefix(&format!("{pane}\t"))
         .filter(|p| Path::new(p).is_absolute())
         .ok_or("source pane is gone")?;
-    let value = target(action, &selection, engine, Path::new(cwd))?;
+    let value = target(action, selection, engine, Path::new(cwd))?;
     if action == "editor" {
         tmux_try(&[
             "display-popup",

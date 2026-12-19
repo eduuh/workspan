@@ -219,7 +219,27 @@ pub(crate) fn emit_tmux_prune(cfg: &Config, force: bool, json: bool) {
         }
     }
     if !force {
-        println!("\n{} session(s) name no repo — pass --force to remove", orphans.len());
+        println!(
+            "\n{} session(s) name no repo — pass --force to remove",
+            orphans.len()
+        );
+    }
+}
+
+fn keep_session(name: &str, repo_backed: &BTreeSet<String>) -> bool {
+    repo_backed.is_empty() || repo_backed.contains(&name.to_lowercase()) || not_work(name)
+}
+
+#[cfg(unix)]
+pub(crate) fn emit_tmux_save(cfg: &Config, periodic: bool, quiet: bool) {
+    let repos = std::cell::OnceCell::new();
+    if let Err(error) = tmux_tools::layout::save(periodic, quiet, |name| {
+        keep_session(
+            name,
+            repos.get_or_init(|| crate::tat::discovery::repo_backed_sessions(cfg)),
+        )
+    }) {
+        fail(&format!("tmux save: {error:#}"));
     }
 }
 
@@ -228,7 +248,7 @@ pub(crate) fn emit_tmux_prune(cfg: &Config, force: bool, json: bool) {
 /// Returns the new body. `repo_backed` empty is the caller's problem, not this function's — see
 /// [`emit_snapshot_filter`], which refuses to call it in that case.
 fn filter_snapshot(body: &str, repo_backed: &BTreeSet<String>) -> String {
-    let keep_session = |name: &str| repo_backed.contains(&name.to_lowercase()) || not_work(name);
+    let keep_session = |name: &str| keep_session(name, repo_backed);
     let mut out = String::with_capacity(body.len());
     for line in body.lines() {
         let mut fields: Vec<&str> = line.split('\t').collect();
@@ -284,9 +304,14 @@ pub(crate) fn emit_snapshot_filter(cfg: &Config, path: &str) {
     }
     // Write beside the target and rename, so a crash mid-write cannot leave a half-snapshot: the
     // file resurrect symlinks as `last` is either the old one or the new one.
-    let tmp = format!("{path}.bn-filter");
-    if std::fs::write(&tmp, &out).is_ok() && std::fs::rename(&tmp, path).is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    use std::io::Write;
+    let Some(parent) = std::path::Path::new(path).parent() else {
+        return;
+    };
+    if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(parent) {
+        if tmp.write_all(out.as_bytes()).is_ok() {
+            let _ = tmp.persist(path);
+        }
     }
 }
 
