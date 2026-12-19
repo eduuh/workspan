@@ -69,6 +69,7 @@ pub fn contract(root: &Path, now: i64, today: &str) -> BTreeMap<String, String> 
     set("BN_JOBS_DIR", &config.join("jobs"));
     set("BN_AGENTS_DIR", &config.join("agents"));
     set("BN_MACHINE_FILE", &config.join("machine"));
+    set("BN_SSH_DIR", &home.join(".ssh"));
     set("BN_MANAGED_REPOS_DIR", &bn_home.join("repos"));
 
     // Worktree roots. `BN_WORKTREE_DIR` is the one `workspan dispatch` resolves the bare+worktree layout

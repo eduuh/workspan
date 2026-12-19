@@ -1,0 +1,285 @@
+# Review with cargo test -p bn-e2e --test rust_migration -- --nocapture.
+# Counts are matching source lines, not script totals. Remove allowances as code retires.
+
+# Bootstrap and local builds -> native installer and Cargo
+program .bn/jobs/build-to-local.sh
+program .bn/jobs/publish-prod.sh
+program .bn/jobs/run.sh
+program build.sh
+program install.sh
+program scripts/install-api-anything.sh
+program scripts/install-graphify.sh
+program scripts/install-retire-web.sh
+program scripts/install-shell-clis.sh
+program scripts/install-stow.sh
+program scripts/install-tmux-fingers.sh
+program scripts/install-tmux.sh
+program scripts/install-toolchain.sh
+program scripts/install-transaction.sh
+program scripts/install-workspan.sh
+program scripts/rustc-wrapper
+
+# CI and release orchestration -> Rust developer tooling
+embedded 8 .github/workflows/cancel-on-merge.yml
+embedded 39 .github/workflows/ci.yml
+embedded 3 .github/workflows/cleanup.yml
+embedded 42 .github/workflows/release.yml
+program scripts/cleanup-actions-storage.sh
+program scripts/release-pr.py
+
+# Command streaming, history and setup -> native CLI and MCP handlers
+program config/cmds/run.py
+program config/cmds/run.sh
+program config/cmds/runs.py
+program config/cmds/runs.sh
+program config/cmds/setup-workspan.sh
+program config/cmds/window.sh
+embedded 1 crates/bn-cli/src/cmd/user_cmd.rs
+embedded 9 crates/bn-core/src/cmds.rs
+
+# Generated launchers and inline runtime logic -> Rust in the owning crate
+embedded 2 crates/bn-cli/src/cmd/agent/checkin.rs
+embedded 1 crates/bn-cli/src/cmd/agent/switch.rs
+embedded 10 crates/bn-cli/src/cmd/dispatch/launch_wrap.rs
+embedded 5 crates/bn-cli/src/cmd/routes/misc.rs
+embedded 3 crates/bn-cli/src/cmd/verify.rs
+embedded 1 crates/bn-cli/src/cmd/wt_action_run.rs
+embedded 1 crates/bn-cli/src/harness_dispatch.rs
+embedded 1 crates/bn-cli/src/tat/codespaces.rs
+embedded 1 crates/bn-core/src/worker/spawn.rs
+embedded 1 crates/bn-wt/src/wt/cleanup.rs
+embedded 1 crates/bn-wt/src/wt/reclaim.rs
+embedded 2 crates/bn-wt/src/wt_pool/warm.rs
+embedded 2 crates/bn-wt/src/wt_pool/warm/backfill.rs
+
+# Hooks, identity and workflow helpers -> native hook, PR and setup commands
+embedded 10 .claude/settings.json
+program config/hooks/post-create
+program config/workflow/bin/autopush-legacy.sh
+program config/workflow/bin/autopush.sh
+program config/workflow/bin/ci-runner-add.sh
+program config/workflow/bin/claude-statusline-legacy.sh
+program config/workflow/bin/claude-statusline.sh
+program config/workflow/bin/draft-pr-legacy.sh
+program config/workflow/bin/draft-pr-nudge-legacy.sh
+program config/workflow/bin/draft-pr-nudge.sh
+program config/workflow/bin/draft-pr.sh
+program config/workflow/bin/finish-legacy.sh
+program config/workflow/bin/finish.sh
+program config/workflow/bin/git-noreply
+program config/workflow/bin/git-noreply-legacy
+program config/workflow/bin/guard-git-legacy.sh
+program config/workflow/bin/guard-git.sh
+program config/workflow/bin/merge-cleanup-legacy.sh
+program config/workflow/bin/merge-cleanup.sh
+program config/workflow/bin/noreply-gate.sh
+program config/workflow/bin/orient.sh
+program config/workflow/bin/pr-packet-legacy.sh
+program config/workflow/bin/pr-packet.sh
+program config/workflow/bin/setup-entire.sh
+program config/workflow/bin/stow-check-legacy.sh
+program config/workflow/bin/stow-check.sh
+
+# Instructions and examples -> direct CLI calls after caller migration
+embedded 1 README.md
+embedded 3 config/prompts/mine-review-standards.md
+embedded 9 config/prompts/multi-device.md
+embedded 3 config/prompts/tmux-run.md
+embedded 1 config/reference/compliance-review.md
+embedded 5 config/reference/graphify.md
+
+# Mesh, setup and status -> native machine handlers and job registry
+program config/jobs/build-machine-setup.sh
+program config/jobs/lib/devtunnel-loop.sh
+program config/jobs/lib/mesh.sh
+program config/jobs/lib/tunnel.sh
+program config/jobs/mesh.sh
+program config/jobs/tunnel-attach.sh
+program config/jobs/tunnel-auto.sh
+program config/jobs/tunnel-connect.sh
+program config/jobs/tunnel-forward.sh
+program config/jobs/tunnel-host.sh
+program config/jobs/tunnel-setup.sh
+program config/jobs/tunnels.sh
+program config/jobs/wsl-keepalive.sh
+program config/workflow/bin/tmux-tunnels.sh
+embedded 1 crates/bn-cli/src/cmd/agent/mesh.rs
+embedded 1 crates/bn-cli/src/cmd/machine.rs
+embedded 1 crates/bn-core/src/worker/transport.rs
+
+# Remote attach, forwards, fleet and execution -> managed SSH views and ports
+program config/jobs/fleet.sh
+program config/jobs/machine-upgrade.sh
+program config/jobs/remote-app.sh
+program config/jobs/remote-job.sh
+embedded 6 crates/bn-cli/src/cmd/agent/remote.rs
+embedded 1 crates/bn-cli/src/cmd/agent/ssh_transport.rs
+embedded 2 crates/bn-cli/src/cmd/plan_view.rs
+embedded 4 crates/bn-cli/src/connect.rs
+embedded 8 crates/bn-cli/src/edit/remote.rs
+embedded 1 crates/bn-cli/src/wt/workspace_mesh.rs
+
+# Review only: executable metadata, plugin link, detector literals and inert parser inputs
+executable config/prompts/day-plan.md
+link config/workflow/plugins/tmux-continuum/scripts/handle_tmux_automatic_start/README.md -> ../../docs/automatic_start.md
+embedded 3 crates/bn-cli/src/cmd/hook/guard_tests.rs
+embedded 7 crates/bn-core/src/resolver/jobs.rs
+embedded 14 crates/bn-e2e/tests/rust_migration.rs
+
+# Scheduled automation and services -> native job registry and platform adapters
+program config/jobs/blog-refresh.sh
+program config/jobs/dep-prs.sh
+program config/jobs/launchd/install.sh
+program config/jobs/lib/lanes.sh
+program config/jobs/lib/m365-json.sh
+program config/jobs/lib/prompt.sh
+program config/jobs/lib/realpath.sh
+program config/jobs/m365-sweep.sh
+program config/jobs/meetings.sh
+program config/jobs/pr-babysit.sh
+program config/jobs/red-main.sh
+program config/jobs/systemd/install.sh
+program config/jobs/windows/install.ps1
+program config/jobs/worktree-sweep.sh
+program config/scripts/ado-pr-comments.sh
+program config/scripts/pull-ado.sh
+program config/scripts/register-bn-tasks.ps1
+program config/scripts/voice-check.sh
+program config/workflow/install.ps1
+
+# Terminal integration -> tmux-tools and Workspan tmux commands
+program config/workflow/bin/bn-askpass
+program config/workflow/bin/bn-clip
+program config/workflow/bin/tmux-bang.sh
+program config/workflow/bin/tmux-codespace-diff.sh
+program config/workflow/bin/tmux-git-diff.sh
+program config/workflow/bin/tmux-name-session.sh
+program config/workflow/bin/tmux-need.sh
+program config/workflow/bin/tmux-open-selection.py
+embedded 1 config/workflow/tmux-3.8.conf
+embedded 5 config/workflow/tmux.conf
+
+# Tests, fixtures and probes -> Cargo integration tests and bn-e2e sandbox
+program config/workflow/tests/guard_git_test.sh
+embedded 2 crates/bn-cli/src/cmd/cron/tests.rs
+embedded 1 crates/bn-cli/src/cmd/task_workflow.rs
+embedded 2 crates/bn-cli/src/cmd/verify/process.rs
+embedded 1 crates/bn-cli/src/tat/commands/scripts.rs
+embedded 1 crates/bn-cli/tests/forge_login.rs
+embedded 2 crates/bn-cli/tests/inspection_startup.rs
+embedded 2 crates/bn-core/src/proof/fingerprint.rs
+embedded 2 crates/bn-e2e/src/shims.rs
+embedded 1 crates/bn-e2e/tests/agent_send.rs
+embedded 1 crates/bn-e2e/tests/json_schema.rs
+embedded 2 crates/bn-e2e/tests/mesh_sh.rs
+embedded 2 crates/bn-e2e/tests/tat_picker.rs
+embedded 1 crates/bn-e2e/tests/tmux_tunnels.rs
+embedded 2 crates/bn-e2e/tests/verify_preview.rs
+embedded 1 crates/bn-wt/src/wt_pool/switch.rs
+program scripts/check-build-run.sh
+program scripts/check-cleanup-actions-storage.sh
+program scripts/check-cli-only.sh
+program scripts/check-extrakto-runtime.py
+program scripts/check-install-api-anything.sh
+program scripts/check-install-bootstrap.sh
+program scripts/check-install-graphify.sh
+program scripts/check-install-preview.sh
+program scripts/check-install-retire-web.sh
+program scripts/check-install-shell-clis.sh
+program scripts/check-install-stow.sh
+program scripts/check-install-tmux-fingers.py
+program scripts/check-install-tmux.sh
+program scripts/check-install-toolchain.sh
+program scripts/check-install-undo.sh
+program scripts/check-install-upstream-skills.sh
+program scripts/check-install-workspan.sh
+program scripts/check-prompt-sources.sh
+program scripts/check-shell-multibyte.sh
+program scripts/check-skill-commands.py
+program scripts/check-tmux-logging.py
+program scripts/check-tmux-mouse-copy.py
+program scripts/check-tmux-open-bindings.py
+program scripts/check-tmux-open-selection.py
+program scripts/check-tmux-plugins.py
+program scripts/json-golden.sh
+program scripts/test-check-skill-commands.py
+program scripts/test-codespace-cli.py
+program scripts/test-command-heartbeat.py
+program scripts/test-command-runs.py
+program scripts/test-entire-setup.py
+program scripts/test-state-retirement.py
+program scripts/test-workflow-scripts.py
+program scripts/try-nvim-mcp.sh
+program scripts/try-tat-stages.sh
+program scripts/try-tat.sh
+
+# User and harness command runners: retain external input support; migrate owned fixtures
+embedded 1 crates/bn-cli/src/cmd/build.rs
+embedded 3 crates/bn-cli/src/cmd/cron/exec.rs
+embedded 1 crates/bn-cli/src/cmd/dispatch.rs
+
+# Vendored extrakto -> tmux-tools and tmux-kit
+program config/workflow/plugins/extrakto/extrakto.py
+program config/workflow/plugins/extrakto/extrakto.tmux
+program config/workflow/plugins/extrakto/extrakto_plugin.py
+program config/workflow/plugins/extrakto/scripts/helpers.sh
+program config/workflow/plugins/extrakto/scripts/open.sh
+
+# Vendored tmux-continuum -> tmux-tools and tmux-kit
+program config/workflow/plugins/tmux-continuum/continuum.tmux
+program config/workflow/plugins/tmux-continuum/scripts/check_tmux_version.sh
+program config/workflow/plugins/tmux-continuum/scripts/continuum_restore.sh
+program config/workflow/plugins/tmux-continuum/scripts/continuum_save.sh
+program config/workflow/plugins/tmux-continuum/scripts/continuum_status.sh
+program config/workflow/plugins/tmux-continuum/scripts/handle_tmux_automatic_start.sh
+program config/workflow/plugins/tmux-continuum/scripts/handle_tmux_automatic_start/osx_alacritty_start_tmux.sh
+program config/workflow/plugins/tmux-continuum/scripts/handle_tmux_automatic_start/osx_disable.sh
+program config/workflow/plugins/tmux-continuum/scripts/handle_tmux_automatic_start/osx_enable.sh
+program config/workflow/plugins/tmux-continuum/scripts/handle_tmux_automatic_start/osx_iterm_start_tmux.sh
+program config/workflow/plugins/tmux-continuum/scripts/handle_tmux_automatic_start/osx_kitty_start_tmux.sh
+program config/workflow/plugins/tmux-continuum/scripts/handle_tmux_automatic_start/osx_terminal_start_tmux.sh
+program config/workflow/plugins/tmux-continuum/scripts/handle_tmux_automatic_start/systemd_disable.sh
+program config/workflow/plugins/tmux-continuum/scripts/handle_tmux_automatic_start/systemd_enable.sh
+program config/workflow/plugins/tmux-continuum/scripts/helpers.sh
+program config/workflow/plugins/tmux-continuum/scripts/shared.sh
+program config/workflow/plugins/tmux-continuum/scripts/variables.sh
+
+# Vendored tmux-fingers -> tmux-tools and tmux-kit
+program config/workflow/plugins/tmux-fingers/tmux-fingers.tmux
+
+# Vendored tmux-logging -> tmux-tools and tmux-kit
+program config/workflow/plugins/tmux-logging/logging.tmux
+program config/workflow/plugins/tmux-logging/scripts/check_tmux_version.sh
+program config/workflow/plugins/tmux-logging/scripts/clear_history.sh
+program config/workflow/plugins/tmux-logging/scripts/save_complete_history.sh
+program config/workflow/plugins/tmux-logging/scripts/screen_capture.sh
+program config/workflow/plugins/tmux-logging/scripts/shared.sh
+program config/workflow/plugins/tmux-logging/scripts/start_logging.sh
+program config/workflow/plugins/tmux-logging/scripts/toggle_logging.sh
+program config/workflow/plugins/tmux-logging/scripts/variables.sh
+
+# Vendored tmux-open -> tmux-tools and tmux-kit
+program config/workflow/plugins/tmux-open/open.tmux
+program config/workflow/plugins/tmux-open/scripts/helpers.sh
+
+# Vendored tmux-resurrect -> tmux-tools and tmux-kit
+embedded 2 config/workflow/plugins/tmux-resurrect/.travis.yml
+embedded 3 config/workflow/plugins/tmux-resurrect/docs/restoring_bash_history.md
+program config/workflow/plugins/tmux-resurrect/resurrect.tmux
+program config/workflow/plugins/tmux-resurrect/save_command_strategies/gdb.sh
+program config/workflow/plugins/tmux-resurrect/save_command_strategies/linux_procfs.sh
+program config/workflow/plugins/tmux-resurrect/save_command_strategies/pgrep.sh
+program config/workflow/plugins/tmux-resurrect/save_command_strategies/ps.sh
+program config/workflow/plugins/tmux-resurrect/scripts/check_tmux_version.sh
+program config/workflow/plugins/tmux-resurrect/scripts/helpers.sh
+program config/workflow/plugins/tmux-resurrect/scripts/process_restore_helpers.sh
+program config/workflow/plugins/tmux-resurrect/scripts/restore.exp
+program config/workflow/plugins/tmux-resurrect/scripts/restore.sh
+program config/workflow/plugins/tmux-resurrect/scripts/save.sh
+program config/workflow/plugins/tmux-resurrect/scripts/spinner_helpers.sh
+program config/workflow/plugins/tmux-resurrect/scripts/tmux_spinner.sh
+program config/workflow/plugins/tmux-resurrect/scripts/variables.sh
+program config/workflow/plugins/tmux-resurrect/strategies/irb_default_strategy.sh
+program config/workflow/plugins/tmux-resurrect/strategies/mosh-client_default_strategy.sh
+program config/workflow/plugins/tmux-resurrect/strategies/nvim_session.sh
+program config/workflow/plugins/tmux-resurrect/strategies/vim_session.sh
