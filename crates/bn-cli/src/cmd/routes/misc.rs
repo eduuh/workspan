@@ -4,6 +4,34 @@ mod decompose;
 
 pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
     match action {
+        #[cfg(unix)]
+        CmdMisc::InstallRelease {
+            directory,
+            root,
+            manifest_sha256,
+            revision,
+            full,
+            apply,
+        } => {
+            let result = crate::cmd::release_install::install(
+                &root,
+                &directory,
+                &manifest_sha256,
+                &revision,
+                full,
+                apply,
+            );
+            crate::cmd::release_install::report("install-release", result, json);
+        }
+        #[cfg(unix)]
+        CmdMisc::RollbackRelease {
+            root,
+            manifest_sha256,
+            apply,
+        } => {
+            let result = crate::cmd::release_install::rollback(&root, &manifest_sha256, apply);
+            crate::cmd::release_install::report("rollback-release", result, json);
+        }
         CmdMisc::VerifyRelease {
             directory,
             manifest_sha256,

@@ -2,6 +2,38 @@ use crate::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CmdMisc {
+    /// Preview an offline installation or upgrade in a dedicated Workspan home. Never imports an unmanaged home.
+    #[cfg(unix)]
+    InstallRelease {
+        directory: std::path::PathBuf,
+        /// A new directory, or a home created by this command.
+        #[arg(long)]
+        root: std::path::PathBuf,
+        /// Independently obtained digest of this platform's checksum file.
+        #[arg(long)]
+        manifest_sha256: String,
+        /// Full source commit expected from both binaries.
+        #[arg(long)]
+        revision: String,
+        /// Also install tmux-git, native bindings and the matching configuration catalog.
+        #[arg(long)]
+        full: bool,
+        /// Activate the release. Without this flag the destination is unchanged.
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Restore the previous verified release without replacing user settings.
+    #[cfg(unix)]
+    RollbackRelease {
+        #[arg(long)]
+        root: std::path::PathBuf,
+        /// Manifest digest of the active release to undo.
+        #[arg(long)]
+        manifest_sha256: String,
+        /// Activate the previous release. Defaults to preview.
+        #[arg(long)]
+        apply: bool,
+    },
     /// Check downloaded release archives offline. Optionally stage the core binaries for bridge testing.
     VerifyRelease {
         directory: std::path::PathBuf,

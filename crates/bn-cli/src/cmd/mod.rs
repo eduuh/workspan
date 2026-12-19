@@ -67,6 +67,8 @@ pub(crate) mod q_inbox;
 pub(crate) mod recall;
 pub(crate) mod references;
 pub(crate) mod release;
+#[cfg(unix)]
+pub(crate) mod release_install;
 pub(crate) mod release_stage;
 pub(crate) mod repos;
 pub(crate) mod resume_fleet;

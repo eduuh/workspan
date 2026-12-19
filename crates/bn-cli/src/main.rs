@@ -291,6 +291,14 @@ fn main() {
         route_command(&Config::load(), command, cli.json);
         return;
     }
+    #[cfg(unix)]
+    if let Some(
+        command @ Command::Misc(CmdMisc::InstallRelease { .. } | CmdMisc::RollbackRelease { .. }),
+    ) = cli.command
+    {
+        route_command(&Config::load(), command, cli.json);
+        return;
+    }
     if let Some(Command::Automation(CmdAutomation::Agent {
         action:
             Some(AgentCmd::Live {

@@ -160,6 +160,11 @@ fn collect(root: &Path) -> Result<Files> {
             return Err("invalid release artifact".into());
         }
         let mut names = assets::verify(&dir, target, digest)?;
+        for package in ["workspan-config", "tmux-tools"] {
+            if !names.contains(&format!("{package}-{target}.tar.xz")) {
+                return Err(format!("missing {package} for {target}").into());
+            }
+        }
         names.push(checksums);
         for name in names {
             let path = dir.join(&name);

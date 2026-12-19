@@ -44,6 +44,10 @@ pub(crate) const ROUTES: &[(&str, &str, &[&str])] = &[
     ("setup", "mcp", &["mcp"]),
     ("setup", "completion", &["completion"]),
     ("setup", "verify-release", &["verify-release"]),
+    #[cfg(unix)]
+    ("setup", "install-release", &["install-release"]),
+    #[cfg(unix)]
+    ("setup", "rollback-release", &["rollback-release"]),
     ("stats", "insights", &["insights"]),
     ("stats", "metrics", &["metrics"]),
     ("stats", "cost", &["cost"]),

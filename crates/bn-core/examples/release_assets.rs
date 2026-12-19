@@ -1,5 +1,5 @@
 //! CI-only Cargo example: never included in the release binary set.
-use bn_core::release::assets::{core_version, sha256, verify};
+use bn_core::release::assets::{catalog_path, core_version, sha256, verify, Catalog};
 use serde::Deserialize;
 use std::env;
 use std::fs::{self, File, OpenOptions};
@@ -45,6 +45,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .tempdir_in(&temp)?;
     let stage = tempfile::tempdir_in(&temp)?;
     let mut entries = Vec::new();
+    let catalog = catalog(&revision, &version, &target)?;
+    let name = format!("workspan-config-{target}");
+    fs::create_dir(stage.path().join(&name))?;
+    fs::write(
+        stage.path().join(&name).join("config.json"),
+        serde_json::to_vec(&catalog)?,
+    )?;
+    entries.push(archive(stage.path(), out.path(), &name)?);
     for package in metadata.packages {
         let bins: Vec<_> = package
             .targets
@@ -58,26 +66,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 format!("{}-{}", package.name, bin.name)
             };
             let name = format!("{app}-{target}");
-            let archive = format!("{name}.tar.xz");
             let dir = stage.path().join(&name);
             fs::create_dir(&dir)?;
             let src = dist.join(&bin.name);
             executable(&src)?;
             fs::copy(src, dir.join(&bin.name))?;
-            let path = out.path().join(&archive);
-            if !Command::new("tar")
-                .env_remove("TAR_OPTIONS")
-                .arg("-cJf")
-                .arg(&path)
-                .arg("-C")
-                .arg(stage.path())
-                .arg(name)
-                .status()?
-                .success()
-            {
-                return Err(format!("failed to package {archive}").into());
-            }
-            entries.push(format!("{}  ./{archive}\n", sha256(File::open(path)?)?));
+            entries.push(archive(stage.path(), out.path(), &name)?);
         }
     }
     entries.sort();
@@ -103,6 +97,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let _ = out.keep();
     Ok(())
+}
+
+fn catalog(revision: &str, version: &str, target: &str) -> io::Result<Catalog> {
+    // Read the committed blobs, not a runner's potentially modified worktree.
+    let git = |args: &[&str]| -> io::Result<String> {
+        let output = Command::new("git").args(args).output()?;
+        if !output.status.success() {
+            return Err(io::Error::other(
+                "cannot read the release configuration from Git",
+            ));
+        }
+        String::from_utf8(output.stdout).map_err(io::Error::other)
+    };
+    let mut catalog = Catalog {
+        revision: revision.into(),
+        version: version.into(),
+        target: target.into(),
+        files: Default::default(),
+    };
+    let paths = git(&[
+        "ls-tree",
+        "-r",
+        "-z",
+        "--name-only",
+        revision,
+        "--",
+        "config",
+    ])?;
+    for path in paths
+        .split_terminator('\0')
+        .filter(|path| catalog_path(path))
+    {
+        let contents = git(&["show", &format!("{revision}:{path}")])?;
+        catalog.files.insert(path.into(), contents);
+    }
+    catalog.validate(revision, version, target)?;
+    Ok(catalog)
+}
+
+fn archive(stage: &Path, out: &Path, name: &str) -> io::Result<String> {
+    let archive = format!("{name}.tar.xz");
+    let path = out.join(&archive);
+    if !Command::new("tar")
+        .env_remove("TAR_OPTIONS")
+        .arg("-cJf")
+        .arg(&path)
+        .arg("-C")
+        .arg(stage)
+        .arg(name)
+        .status()?
+        .success()
+    {
+        return Err(io::Error::other(format!("failed to package {archive}")));
+    }
+    Ok(format!("{}  ./{archive}\n", sha256(File::open(path)?)?))
 }
 
 fn executable(path: &Path) -> io::Result<()> {

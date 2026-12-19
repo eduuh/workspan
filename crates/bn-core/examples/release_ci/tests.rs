@@ -45,10 +45,10 @@ impl CommandRunner for Fixture {
             ("gh", ["api", "-X", "DELETE", path]) if path.ends_with("/5") => "remove draft",
             ("gh", ["release", "create", TAG, "--draft", "--target", SHA, ..]) => {
                 assert!(args.iter().any(|arg| arg.contains("/main/install.sh")));
-                assert_eq!(
-                    args.iter().filter(|arg| arg.ends_with(".tar.xz")).count(),
-                    2
-                );
+                for package in ["bn-cli", "bn-mcp", "tmux-tools", "workspan-config"] {
+                    let suffix = format!("/{package}-x86_64-unknown-linux-gnu.tar.xz");
+                    assert!(args.iter().any(|arg| arg.ends_with(&suffix)), "{args:?}");
+                }
                 "create draft"
             }
             ("gh", ["api", "-X", "PATCH", path, "-F", "draft=false", "-f", "make_latest=true"])
@@ -71,7 +71,8 @@ fn fixture() -> (tempfile::TempDir, Files) {
     let root = tempfile::tempdir_in(".").unwrap();
     let target = "x86_64-unknown-linux-gnu";
     let digest = assets::sha256(&b"archive"[..]).unwrap();
-    let names = ["bn-cli", "bn-mcp"].map(|app| format!("{app}-{target}.tar.xz"));
+    let names = ["bn-cli", "bn-mcp", "tmux-tools", "workspan-config"]
+        .map(|app| format!("{app}-{target}.tar.xz"));
     let manifest = names
         .iter()
         .map(|name| format!("{digest}  ./{name}\n"))

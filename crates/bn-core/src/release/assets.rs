@@ -1,10 +1,59 @@
 //! The packager and offline upgrade check must agree on exactly which bytes are trusted.
 use ring::digest::{Context, SHA256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Catalog {
+    pub revision: String,
+    pub version: String,
+    pub target: String,
+    pub files: BTreeMap<String, String>,
+}
+
+/// Only declarative files in the shipped catalog, never arbitrary archive paths.
+pub fn catalog_path(path: &str) -> bool {
+    if matches!(
+        path,
+        "config/AGENTS.md" | "config/crons.toml" | "config/workflow/tmux-native.conf"
+    ) {
+        return true;
+    }
+    let Some((dir, name)) = path.rsplit_once('/') else {
+        return false;
+    };
+    let extension = match dir {
+        "config/agents" | "config/prompts" | "config/reference" => ".md",
+        "config/workflow/themes" => ".conf",
+        _ => return false,
+    };
+    name.strip_suffix(extension).is_some_and(|stem| {
+        !stem.is_empty()
+            && stem
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+    })
+}
+
+impl Catalog {
+    pub fn validate(&self, revision: &str, version: &str, target: &str) -> io::Result<()> {
+        if self.revision != revision
+            || self.version != version
+            || self.target != target
+            || !self.files.contains_key("config/crons.toml")
+            || !self.files.contains_key("config/workflow/tmux-native.conf")
+            || !self.files.keys().any(|p| p.starts_with("config/agents/"))
+            || !self.files.keys().any(|p| p.starts_with("config/prompts/"))
+            || self.files.keys().any(|p| !catalog_path(p))
+        {
+            return Err(io::Error::other("invalid or mismatched release catalog"));
+        }
+        Ok(())
+    }
+}
 
 /// Only call on locally built binaries or private copies verified against a trusted manifest.
 pub fn core_version(dir: &Path, revision: &str, target: &str) -> io::Result<String> {
