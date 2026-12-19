@@ -23,7 +23,7 @@ program scripts/rustc-wrapper
 embedded 8 .github/workflows/cancel-on-merge.yml
 embedded 39 .github/workflows/ci.yml
 embedded 3 .github/workflows/cleanup.yml
-embedded 42 .github/workflows/release.yml
+embedded 29 .github/workflows/release.yml
 program scripts/cleanup-actions-storage.sh
 program scripts/release-pr.py
 

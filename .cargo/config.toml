@@ -1,10 +1,5 @@
-# Route every rustc invocation through scripts/rustc-wrapper, which opts into a shared sccache
-# compile cache and the mold linker *when they're installed*, and is a transparent no-op
-# otherwise — so a checkout still builds on any machine or CI runner that lacks them. Repeat and
-# parallel builds (notably `workspan wt pool warm`, which builds N identical slots) then reuse one
-# compile instead of redoing it N times.
-[build]
-rustc-wrapper = "scripts/rustc-wrapper"
+# Optional compiler caching and linker overrides belong in the build environment
+# (RUSTC_WRAPPER and target-specific Cargo settings), not a checkout bootstrap script.
 
 # Ride out transient crates.io index/download blips in CI (default retry is 3).
 # Applies to every cargo invocation, including `cargo metadata` inside the

@@ -2,6 +2,13 @@ use crate::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CmdMisc {
+    /// Check downloaded release archives for this platform, without extracting or installing.
+    VerifyRelease {
+        directory: std::path::PathBuf,
+        /// Expected SHA-256 of the platform's checksum manifest, obtained independently.
+        #[arg(long)]
+        manifest_sha256: String,
+    },
     /// Print a shell completion script: workspan completion <bash|zsh|fish|elvish|powershell>.
     /// Source it from your shell rc, e.g. `source <(workspan completion zsh)`.
     Completion {

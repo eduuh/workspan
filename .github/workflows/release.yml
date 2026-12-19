@@ -156,7 +156,7 @@ jobs:
           #   # GitHub-hosted macOS minutes bill at 10x on a private repo.
           #   runs-on: '["self-hosted","macOS","ARM64","bn-ci"]'
           #   # No dependency cache: this runner keeps its workspace between runs, so `target/`
-          #   # is already warm and sccache (scripts/rustc-wrapper) is installed on it.
+          #   # is already warm and sccache is installed on it.
           #   cache: false
           - target: x86_64-unknown-linux-gnu
             # 22.04, not latest: a binary linked against a newer glibc fails on older machines
@@ -230,67 +230,17 @@ jobs:
           # The version this binary will report. Without it the build falls back to Cargo.toml's
           # floor, and every released workspan would claim the same version.
           BN_RELEASE_VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          # `dist`, not `release`: same optimisation, thin LTO instead of fat. The release
-          # profile funnels the whole workspace through one codegen unit and one LLVM thread,
-          # which is minutes of link time per platform on every merge for a binary that starts
-          # just as fast. See [profile.dist] in Cargo.toml.
-          cargo build --locked --profile dist --workspace --bins
+        run: cargo build --locked --profile dist --workspace --bins
 
       # cargo-dist's layout, kept because install.sh and every existing release already speak it:
       # one `<app>-<target>.tar.xz` per binary package, each holding a single
       # `<app>-<target>/` directory with the binary inside.
-      - name: Package
+      - name: Check the built revision and package release binaries
         id: package
-        shell: bash
-        run: |
-          set -euo pipefail
-          target="${{ matrix.target }}"
-          out="$RUNNER_TEMP/release-assets"
-          stage="$RUNNER_TEMP/release-stage"
-          rm -rf "$out" "$stage"
-          mkdir -p "$out" "$stage"
-
-          # Discover binaries from cargo metadata rather than hardcoding a list, so a new binary
-          # target in the workspace is published without anyone remembering to edit this file.
-          bins=$(cargo metadata --no-deps --format-version 1 |
-            jq -r '.packages[] as $package
-                   | $package.targets[]
-                   | select(.kind | index("bin"))
-                   | [$package.name, .name] | @tsv')
-          [ -n "$bins" ] || { echo "::error::the workspace has no binary targets" >&2; exit 1; }
-
-          while IFS=$'\t' read -r package binname; do
-            # A package with several binaries would collide on `<package>-<target>`; qualify
-            # those with the binary name and leave the common single-binary case alone.
-            count=$(printf '%s\n' "$bins" | awk -F'\t' -v p="$package" '$1 == p { n++ } END { print n + 0 }')
-            if [ "$count" -eq 1 ]; then app="$package"; else app="$package-$binname"; fi
-            bin="target/dist/$binname"
-            [ -x "$bin" ] || { echo "::error::$bin missing after the build" >&2; exit 1; }
-            mkdir -p "$stage/$app-$target"
-            cp "$bin" "$stage/$app-$target/$binname"
-            tar -cJf "$out/$app-$target.tar.xz" -C "$stage" "$app-$target"
-          done <<<"$bins"
-
-          # One checksum file per target, so the two platforms' files never collide when every
-          # leg's artifacts are merged into one directory for the release.
-          ( cd "$out" && shasum -a 256 ./*.tar.xz > "checksums-$target.txt" && ls -l )
-          echo "dir=$out" >> "$GITHUB_OUTPUT"
-
-      # Smoke test: prove the thing we are about to publish actually runs, and reports the
-      # version we told it to. A binary that cannot exec on its own build host will not exec on
-      # anyone else's, and this is the last point where that costs nothing to find out.
-      - name: Verify the built binary
-        shell: bash
-        run: |
-          set -euo pipefail
-          got=$(./target/dist/workspan --version)
-          echo "$got"
-          case "$got" in
-            *"${{ needs.version.outputs.version }}"*) ;;
-            *) echo "::error::built workspan reports '$got', expected version ${{ needs.version.outputs.version }}" >&2
-               exit 1 ;;
-          esac
+        env:
+          RELEASE_TARGET: ${{ matrix.target }}
+          BN_RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: cargo run --locked --profile dist -p bn-core --example release_assets
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7

@@ -10,6 +10,8 @@
 
 use crate::runner::CommandRunner;
 
+pub mod assets;
+
 /// Which component of the semver to bump. Default is [`Bump::Patch`], matching the issue's
 /// "default patch, configurable" contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -271,6 +271,10 @@ fn main() {
         cmd::hook::run(action);
         return;
     }
+    if let Some(command @ Command::Misc(CmdMisc::VerifyRelease { .. })) = cli.command {
+        route_command(&Config::load(), command, cli.json);
+        return;
+    }
     #[cfg(unix)]
     if let Some(Command::ShellUi(CmdShellUi::TmuxRuns { args })) = &cli.command {
         std::process::exit(cmd::user_cmd::tmux_runs(args));

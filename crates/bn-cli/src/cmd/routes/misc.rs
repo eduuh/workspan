@@ -4,6 +4,16 @@ mod decompose;
 
 pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
     match action {
+        CmdMisc::VerifyRelease { directory, manifest_sha256 } => {
+            let target = env!("BN_BUILD_TARGET");
+            let files = bn_core::release::assets::verify(&directory, target, &manifest_sha256)
+                .unwrap_or_else(|e| fail_json(json, "verify-release", "integrity", &e.to_string()));
+            if json {
+                json_ok("verify-release", serde_json::json!({"target": target, "archives": files}));
+            } else {
+                println!("Verified {} release archives for {target}", files.len());
+            }
+        }
         CmdMisc::Build {
             json: build_json,
             name,
