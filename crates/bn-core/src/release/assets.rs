@@ -4,6 +4,50 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// Only call on locally built binaries or private copies verified against a trusted manifest.
+pub fn core_version(dir: &Path, revision: &str, target: &str) -> io::Result<String> {
+    let inspect = |bin: &str| {
+        let output = Command::new(dir.join(bin))
+            .env_clear()
+            .env("HOME", dir)
+            .arg("--build-id")
+            .stdin(Stdio::null())
+            .output()?;
+        if !output.status.success() {
+            return Err(io::Error::other(format!("{bin} has no release build ID")));
+        }
+        let id = std::str::from_utf8(&output.stdout).map_err(io::Error::other)?;
+        check_id(id.trim_end(), bin, revision, target)
+    };
+    let version = inspect("workspan")?;
+    if inspect("workspan-mcp")? != version {
+        return Err(io::Error::other(
+            "workspan and workspan-mcp versions differ",
+        ));
+    }
+    Ok(version)
+}
+
+fn check_id(id: &str, bin: &str, revision: &str, target: &str) -> io::Result<String> {
+    let mut fields = id.split(' ');
+    let name = fields.next();
+    let version = fields.next().unwrap_or_default();
+    if name != Some(bin)
+        || super::SemVer::parse(version).is_none_or(|v| v.to_tag() != format!("v{version}"))
+        || revision.len() != 40
+        || !revision.bytes().all(|b| b.is_ascii_hexdigit())
+        || fields.next() != Some(revision)
+        || fields.next() != Some(target)
+        || fields.next().is_some()
+    {
+        return Err(io::Error::other(format!(
+            "{bin} failed its release identity check"
+        )));
+    }
+    Ok(version.to_owned())
+}
 
 pub fn sha256(mut reader: impl Read) -> io::Result<String> {
     let mut context = Context::new(&SHA256);
@@ -64,6 +108,19 @@ pub fn verify(dir: &Path, target: &str, expected: &str) -> io::Result<Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_revision_match_or_swapped_binary_cannot_pass_staging() {
+        let revision = "a2058617c5f286ff1295ebae3e65035ba08dfd57";
+        let id = format!("workspan 0.6.3 {revision} linux");
+        assert_eq!(
+            check_id(&id, "workspan", revision, "linux").unwrap(),
+            "0.6.3"
+        );
+        let other = "a2058617c5f20000000000000000000000000000";
+        assert!(check_id(&id, "workspan", other, "linux").is_err());
+        assert!(check_id(&id, "workspan-mcp", revision, "linux").is_err());
+    }
 
     #[test]
     fn an_archive_and_its_checksum_cannot_be_replaced_together() {

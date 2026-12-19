@@ -1,5 +1,5 @@
 //! CI-only Cargo example: never included in the release binary set.
-use bn_core::release::assets::{sha256, verify};
+use bn_core::release::assets::{core_version, sha256, verify};
 use serde::Deserialize;
 use std::env;
 use std::fs::{self, File, OpenOptions};
@@ -36,18 +36,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let metadata: Metadata = serde_json::from_slice(&metadata.stdout)?;
     let dist = metadata.target_directory.join("dist");
-    let output = Command::new(dist.join("workspan"))
-        .arg("--version")
-        .output()?;
-    let actual = String::from_utf8(output.stdout)?;
-    if !output.status.success()
-        || !actual.starts_with(&format!(
-            "workspan {version} (git {},",
-            revision.get(..12).ok_or("missing revision")?
-        ))
-        || !actual.trim_end().ends_with(&format!(", {target})"))
-    {
-        return Err(format!("binary version, target or source mismatch: {actual}").into());
+    let actual = core_version(&dist, &revision, &target)?;
+    if actual != version {
+        return Err(format!("expected release {version}, got {actual}").into());
     }
     let out = tempfile::Builder::new()
         .prefix("release-assets-")
@@ -75,6 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             fs::copy(src, dir.join(&bin.name))?;
             let path = out.path().join(&archive);
             if !Command::new("tar")
+                .env_remove("TAR_OPTIONS")
                 .arg("-cJf")
                 .arg(&path)
                 .arg("-C")

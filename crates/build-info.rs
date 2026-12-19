@@ -4,19 +4,22 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn main() {
-    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../build-info.rs");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
     println!("cargo:rerun-if-env-changed=BN_RELEASE_VERSION");
     track_git_head();
 
-    println!("cargo:rustc-env=BN_VERSION={}", release_version());
-    println!("cargo:rustc-env=BN_GIT_SHA={}", git_short_sha());
+    let version = release_version();
+    let revision = git_output(&["rev-parse", "HEAD"])
+        .or_else(|| env::var("GITHUB_SHA").ok().filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| "unknown".into());
+    let target = env::var("TARGET").unwrap_or_else(|_| "unknown".into());
+    println!("cargo:rustc-env=BN_BUILD_ID={version} {revision} {target}");
+    println!("cargo:rustc-env=BN_VERSION={version}");
+    println!("cargo:rustc-env=BN_GIT_SHA={:.12}", revision);
     println!("cargo:rustc-env=BN_BUILD_DATE={}", build_date());
-    println!(
-        "cargo:rustc-env=BN_BUILD_TARGET={}",
-        env::var("TARGET").unwrap_or_else(|_| "unknown".into())
-    );
+    println!("cargo:rustc-env=BN_BUILD_TARGET={target}");
 }
 
 /// The version the binary reports. The git tag is the source of truth for a release, not a
@@ -31,15 +34,6 @@ fn release_version() -> String {
         .filter(|version| !version.is_empty())
         .or_else(|| env::var("CARGO_PKG_VERSION").ok())
         .unwrap_or_else(|| "0.0.0".into())
-}
-
-fn git_short_sha() -> String {
-    env::var("GITHUB_SHA")
-        .ok()
-        .filter(|sha| !sha.is_empty())
-        .map(|sha| sha.chars().take(12).collect())
-        .or_else(|| git_output(&["rev-parse", "--short=12", "HEAD"]))
-        .unwrap_or_else(|| "unknown".into())
 }
 
 fn build_date() -> String {

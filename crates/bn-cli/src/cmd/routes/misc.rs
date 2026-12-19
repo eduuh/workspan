@@ -4,14 +4,30 @@ mod decompose;
 
 pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
     match action {
-        CmdMisc::VerifyRelease { directory, manifest_sha256 } => {
+        CmdMisc::VerifyRelease {
+            directory,
+            manifest_sha256,
+            stage,
+            revision,
+        } => {
             let target = env!("BN_BUILD_TARGET");
-            let files = bn_core::release::assets::verify(&directory, target, &manifest_sha256)
-                .unwrap_or_else(|e| fail_json(json, "verify-release", "integrity", &e.to_string()));
+            let files = match (&stage, revision.as_deref()) {
+                (Some(dest), Some(sha)) => {
+                    crate::cmd::release_stage::stage(&directory, &manifest_sha256, sha, dest)
+                }
+                _ => bn_core::release::assets::verify(&directory, target, &manifest_sha256),
+            }
+            .unwrap_or_else(|e| fail_json(json, "verify-release", "integrity", &e.to_string()));
             if json {
-                json_ok("verify-release", serde_json::json!({"target": target, "archives": files}));
+                json_ok(
+                    "verify-release",
+                    serde_json::json!({"target": target, "archives": files, "stage": stage}),
+                );
             } else {
                 println!("Verified {} release archives for {target}", files.len());
+                if let Some(dest) = stage {
+                    println!("Staged core binaries in {}", dest.display());
+                }
             }
         }
         CmdMisc::Build {

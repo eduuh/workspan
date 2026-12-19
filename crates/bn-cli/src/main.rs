@@ -239,6 +239,10 @@ fn ensure_utf8_ctype() {
 
 fn main() {
     reset_sigpipe();
+    if std::env::args_os().skip(1).eq(["--build-id"]) {
+        println!("{} {}", env!("CARGO_BIN_NAME"), env!("BN_BUILD_ID"));
+        return;
+    }
     bn_wt::wt::set_resume_lookup(cmd::sessions::worktree_resume);
     ensure_utf8_ctype();
     let args = match regroup::plan(std::env::args_os().collect()) {

@@ -17,7 +17,7 @@ name: Release
 #      else; a cargo build is for developing workspan, never for running it.
 #
 # Versioning: the git TAG is the source of truth, never a commit. This workflow computes the next
-# version and passes it to the build as `BN_RELEASE_VERSION` (see crates/bn-cli/build.rs), so CI
+# version and passes it to the build as `BN_RELEASE_VERSION` (see crates/build-info.rs), so CI
 # never pushes a version-bump commit back to main. A bump commit would re-trigger this workflow,
 # which would bump again, forever. Cargo.toml's workspace version is the *floor*: raise it in an
 # ordinary PR to cut a minor or major, and patches flow from the tags on their own.
