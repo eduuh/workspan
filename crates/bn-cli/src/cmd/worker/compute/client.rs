@@ -42,7 +42,7 @@ impl Client<'_> {
         })
     }
 
-    fn call(&self, request: &Request) -> Result<Reply> {
+    pub(super) fn call(&self, request: &Request) -> Result<Reply> {
         let data = serde_json::to_vec(request)?;
         if data.len() > REQUEST_LIMIT {
             return Err(Error::other("oversized compute-v1 request"));

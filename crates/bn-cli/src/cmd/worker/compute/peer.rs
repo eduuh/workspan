@@ -23,6 +23,10 @@ fn handle(cfg: &Config, request: Request) -> io::Result<Reply> {
     let path = std::path::absolute(worker::registry_path())?;
     let mut reg = Registry::open(&path).map_err(Error::other)?;
     let job = match request {
+        #[cfg(unix)]
+        Request::App(operation) => {
+            return app::handle(cfg, &path, &mut reg, operation).map(Reply::App)
+        }
         Request::Inspect(root) => {
             let checkout = Checkout::remote(&root)?;
             let status = worker::status::build(&reg, &root, Some(cfg)).map_err(Error::other)?;

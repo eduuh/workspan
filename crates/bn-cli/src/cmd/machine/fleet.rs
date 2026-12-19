@@ -29,7 +29,7 @@ struct Build {
     exit_code: i32,
 }
 
-fn valid_repo(repo: &str) -> bool {
+pub(crate) fn valid_repo(repo: &str) -> bool {
     !matches!(repo, "" | "." | "..")
         && repo
             .bytes()

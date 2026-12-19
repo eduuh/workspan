@@ -75,7 +75,6 @@ program config/workflow/bin/stow-check.sh
 # Instructions and examples -> direct CLI calls after caller migration
 embedded 1 README.md
 embedded 3 config/prompts/mine-review-standards.md
-embedded 9 config/prompts/multi-device.md
 embedded 3 config/prompts/tmux-run.md
 embedded 1 config/reference/compliance-review.md
 embedded 5 config/reference/graphify.md

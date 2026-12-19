@@ -99,7 +99,7 @@ fn remote_entries(name: &str) -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
-fn ssh_args(cfg: &Config, host: &str, command: &[&str]) -> Result<Vec<String>> {
+pub(crate) fn ssh_args(cfg: &Config, host: &str, command: &[&str]) -> Result<Vec<String>> {
     if !safe_ssh_host(host)
         || !bn_core::hosts::load_interactive(&crate::connect::ssh_dir(), &cfg.hosts)
             .iter()

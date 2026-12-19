@@ -54,6 +54,15 @@ pub(super) fn route(cfg: &Config, action: CmdStaff, json: bool) {
             crate::cmd::user_cmd::emit_cmd(cfg, name, args, new, &scope, which, json)
         }),
         CmdStaff::Machine { action } => match action {
+            #[cfg(unix)]
+            MachineCmd::App { action } => crate::cmd::worker::compute::app::emit(cfg, action, json),
+            #[cfg(not(unix))]
+            MachineCmd::App { .. } => fail_json(
+                json,
+                "machine-app",
+                "unsupported",
+                "Remote apps require Unix or WSL.",
+            ),
             MachineCmd::Fleet { repo } => crate::cmd::machine::fleet::show(cfg, repo, json),
             MachineCmd::Upgrade {
                 host,

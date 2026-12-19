@@ -7,6 +7,11 @@ use crate::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum MachineCmd {
+    /// Run a repository's start job on a peer and forward only its declared loopback ports.
+    App {
+        #[command(subcommand)]
+        action: AppCmd,
+    },
     /// Ask each managed machine once for version, pool, last build and active windows.
     Fleet {
         /// Repository to check, or BN_FLEET_REPO.
@@ -209,6 +214,25 @@ pub(crate) struct SendArgs {
     /// Explicitly confirm replacing an existing regular file.
     #[arg(long, requires = "workspace")]
     pub overwrite: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum AppCmd {
+    /// Start once or reconnect to the existing app. A lost connection never resubmits the job.
+    Start {
+        host: String,
+        repo: String,
+        /// Fixed IPv4 callback ports, comma-separated. They are never silently remapped.
+        #[arg(long, value_delimiter = ',', required = true)]
+        ports: Vec<u16>,
+        /// How long to wait for the app. Zero returns immediately if the app is starting.
+        #[arg(long, default_value_t = 900)]
+        wait_seconds: u64,
+    },
+    /// Inspect the current request, port readiness and local forwards without starting anything.
+    Status { host: String, repo: String },
+    /// Cancel the current app generation and release its clean slot and local port consumers.
+    Stop { host: String, repo: String },
 }
 
 #[derive(Subcommand, Debug)]

@@ -158,6 +158,15 @@ pub(super) fn one(host: &str, request: Request) -> Result<Row> {
         .ok_or_else(|| error("not_active", host))
 }
 
+pub(super) fn current(host: &str) -> Reply {
+    let path = socket(host)?;
+    let _guard = lock(&path.with_extension("lock"), true)?;
+    match connect(&path)? {
+        Some(stream) => exchange(stream, Request::List),
+        None => Ok(Vec::new()),
+    }
+}
+
 // Never queue a passive preview behind a reconnect or a slow control operation.
 pub(super) fn cached(host: &str) -> Result<Vec<Row>> {
     let socket = socket(host)?;

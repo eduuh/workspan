@@ -5,7 +5,7 @@
 use crate::*;
 use bn_core::worker::{self, registry, spawn};
 
-mod compute;
+pub(crate) mod compute;
 
 /// Dispatch a `workspan worker <sub>` command. Returns the process exit code.
 pub(crate) fn emit_worker(cfg: &Config, action: WorkerCmd, json: bool) -> i32 {

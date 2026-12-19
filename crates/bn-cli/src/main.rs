@@ -324,6 +324,7 @@ fn main() {
         command @ (Command::Staff(CmdStaff::Machine {
             action:
                 MachineCmd::Ports { .. }
+                | MachineCmd::App { .. }
                 | MachineCmd::Fleet { .. }
                 | MachineCmd::Upgrade { .. }
                 | MachineCmd::HandoffV1

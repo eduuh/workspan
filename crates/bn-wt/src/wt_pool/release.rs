@@ -102,6 +102,41 @@ pub fn release_dispatch_slot(
             force: false,
             rescue: false,
             gone_session,
+            app_holder: None,
+        },
+    )
+}
+
+const APP_BRANCH: &str = "remote-app";
+
+/// The SSH request exits before the worker starts. Pin the app's lease across that gap.
+pub fn lease_for_app(cfg: &Config, repo: &str, holder: &str) -> Option<PathBuf> {
+    let ctx = resolve_dispatch_pool(cfg, repo)?;
+    let leased = acquire_slot(
+        &ctx,
+        APP_BRANCH,
+        None,
+        Some(holder.to_owned()),
+        SlotRole::Worker,
+        false,
+    )?;
+    if !leased.fresh {
+        return None;
+    }
+    lease_store::pin(&ctx.pool_dir, &leased.slot);
+    Some(leased.slot)
+}
+
+/// A late stop must not release a new occupant of the same slot, even on the same branch.
+pub fn release_app_slot(cfg: &Config, worktree: &Path, holder: &str) -> SlotRelease {
+    release_slot_core(
+        cfg,
+        worktree,
+        ReleasePolicy {
+            force: false,
+            rescue: false,
+            gone_session: None,
+            app_holder: Some(holder),
         },
     )
 }
@@ -120,6 +155,7 @@ struct ReleasePolicy<'a> {
     /// A session the caller has just killed, discounted when deciding whether anyone still occupies
     /// the slot. `None` means "trust the occupancy probe as-is".
     gone_session: Option<&'a str>,
+    app_holder: Option<&'a str>,
 }
 
 /// Hand a pool slot back: the one implementation, under the pool lock.
@@ -153,6 +189,19 @@ fn release_slot_core(cfg: &Config, worktree: &Path, policy: ReleasePolicy) -> Sl
         return SlotRelease::NotLeased { repo, slot: n };
     }
     let owner = owner.unwrap_or(n);
+    if let Some(holder) = policy.app_holder {
+        if owner != n
+            || !lease.as_ref().is_some_and(|l| {
+                l.holder == holder && l.branch == APP_BRANCH && l.comparison_slot.is_none()
+            })
+        {
+            return SlotRelease::Failed {
+                repo,
+                slot: n,
+                error: "app lease changed".into(),
+            };
+        }
+    }
     let mut group = vec![owner];
     if let Some(comparison) = lease.as_ref().and_then(|lease| lease.comparison_slot) {
         group.push(comparison);
@@ -329,6 +378,7 @@ pub fn release_slot(cfg: &Config, slot: &Path, force: bool) -> SlotRelease {
             force,
             rescue: false,
             gone_session: None,
+            app_holder: None,
         },
     )
 }
@@ -345,6 +395,7 @@ pub fn release_merged_slot(cfg: &Config, slot: &Path) -> SlotRelease {
             force: false,
             rescue: true,
             gone_session: None,
+            app_holder: None,
         },
     )
 }
@@ -379,6 +430,7 @@ pub fn return_slot(cfg: &Config, slot: &Path, force: bool) -> bool {
             force,
             rescue: false,
             gone_session: None,
+            app_holder: None,
         },
     ) {
         SlotRelease::Returned { repo, slot: n, .. } => {

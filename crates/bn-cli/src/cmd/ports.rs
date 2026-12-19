@@ -418,6 +418,63 @@ pub(super) fn plan_view(cfg: &Config, host: &str, port: u16) -> std::result::Res
     outcome.and(release.map(|_| ())).map_err(|e| e.message)
 }
 
+pub(crate) fn app_mappings(host: &str, consumer: &str) -> io::Result<Vec<u16>> {
+    let rows = store::cached(host).map_err(|e| io::Error::other(e.message))?;
+    Ok(rows
+        .into_iter()
+        .filter(|r| r.state == "active" && r.consumers.contains(consumer))
+        .map(|r| r.spec.local)
+        .collect())
+}
+
+pub(crate) fn attach_app(host: &str, ports: &[u16], consumer: &str) -> io::Result<()> {
+    let mut added = Vec::new();
+    let owned = store::current(host).map_err(|e| io::Error::other(e.message))?;
+    for &port in ports {
+        let spec = Spec {
+            host: host.into(),
+            local: port,
+            remote: port,
+            fixed: true,
+            ipv6: false,
+            reverse: false,
+        };
+        match store::one(host, Request::Add(spec, consumer.into())) {
+            Ok(row) => {
+                if !owned
+                    .iter()
+                    .any(|r| r.id == row.id && r.consumers.contains(consumer))
+                {
+                    added.push(row.id);
+                }
+            }
+            Err(e) => {
+                for id in added {
+                    let _ = store::one(host, Request::Remove(id, consumer.into()));
+                }
+                return Err(io::Error::other(format!(
+                    "fixed port {port}: {}; the remote app remains running",
+                    e.message
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn detach_app(host: &str, consumer: &str) -> io::Result<()> {
+    let rows = store::current(host).map_err(|e| io::Error::other(e.message))?;
+    for row in rows.into_iter().filter(|r| r.consumers.contains(consumer)) {
+        match store::one(host, Request::Remove(row.id, consumer.into())) {
+            Err(e) if !matches!(e.code.as_str(), "not_active" | "not_owned") => {
+                return Err(io::Error::other(e.message))
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn run(cfg: &Config, action: Option<PortsCmd>, json: bool) {
     let action = action.unwrap_or(PortsCmd::List);
     let internal = matches!(action, PortsCmd::Owner { .. } | PortsCmd::Relay { .. });

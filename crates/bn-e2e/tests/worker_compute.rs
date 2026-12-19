@@ -13,6 +13,69 @@ use std::time::Duration;
 const ID: &str = "build-42";
 const WAIT: Duration = Duration::from_secs(10);
 
+#[test]
+#[ignore = "subprocess payload for the remote app fixture"]
+fn app_listener_fixture() {
+    let Some(port) = std::env::var_os("WORKSPAN_E2E_APP_LISTENER") else {
+        return;
+    };
+    let _listener =
+        std::net::TcpListener::bind(("127.0.0.1", port.to_str().unwrap().parse::<u16>().unwrap()))
+            .unwrap();
+    std::thread::sleep(Duration::from_secs(35));
+}
+
+#[test]
+#[ignore = "e2e: needs a built workspan binary and isolated tmux"]
+fn app_start_is_idempotent_and_stop_only_returns_its_own_slot() -> Result<()> {
+    if !proof::tmux_available() {
+        return Ok(());
+    }
+    let sb = Sandbox::new()?;
+    let _lock = env_lock();
+    let _db = EnvGuard::set("BN_WORKER_DB", sb.path("state/app.db"));
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+    let port = listener.local_addr()?.port();
+    let _port = EnvGuard::set("WORKSPAN_E2E_APP_LISTENER", port.to_string());
+    let jobs = sb.path("notes/jobs/demo");
+    std::fs::create_dir_all(&jobs)?;
+    let argv =
+        json!({"argv": [std::env::current_exe()?, "--ignored", "--exact", "app_listener_fixture"]});
+    std::fs::write(jobs.join("start.json"), serde_json::to_vec(&argv)?)?;
+    sb.seed_bare_repo("demo")?;
+    let call = |op: Value| -> Result<Value> {
+        let run = sb.bn_stdin(["worker", "compute-v1"], &json!({"App":op}).to_string())?;
+        let response: std::result::Result<Value, String> =
+            serde_json::from_str(&run.expect_success()?.stdout).with_context(|| run.output())?;
+        Ok(response.map_err(anyhow::Error::msg)?["App"].clone())
+    };
+    let start = || call(json!({"Start":{"repo":"demo","ports":[port],"request_id":"app-demo"}}));
+    let status = || call(json!({"Status":{"repo":"demo"}}));
+    let stop = |generation: &str| call(json!({"Stop":{"repo":"demo","generation":generation}}));
+    ensure!(start().is_err_and(|e| e.to_string().contains("unavailable")));
+    ensure!(status()?.is_null());
+    drop(listener);
+    let first = start()?;
+    let generation = first["generation"].as_str().context("missing generation")?;
+    let duplicate = start()?;
+    ensure!(
+        duplicate["request_id"] == first["request_id"] && duplicate["generation"] == generation
+    );
+    ensure!(stop("stale").is_err_and(|e| e.to_string().contains("generation changed")));
+    let ready = sb.wait_for("owned loopback listener", WAIT, |_| {
+        status().is_ok_and(|s| s["ready"] == json!([port]))
+    });
+    let last = status()?;
+    let stopped = stop(generation)?;
+    ready.with_context(|| format!("last app status: {last}"))?;
+    ensure!(stopped.is_null() && status()?.is_null());
+    ensure!(start().is_err_and(|e| e.to_string().contains("previously submitted")));
+    ensure!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok());
+    let leases = sb.path("projects/worktree/demo/_pool/leases.json");
+    ensure!(!std::fs::read_to_string(leases)?.contains("remote-app"));
+    sb.assert_host_untouched()
+}
+
 fn peer(sb: &Sandbox, request: &Value) -> Result<Value> {
     let run = sb.bn_stdin(["worker", "compute-v1"], &request.to_string())?;
     let reply: std::result::Result<Value, String> =

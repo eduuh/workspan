@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, Error, Result};
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
+pub(crate) mod app;
 mod client;
 mod peer;
 #[cfg(unix)]
@@ -18,6 +20,8 @@ const LOG_CHUNK: usize = 64 * 1024;
 
 #[derive(Serialize, Deserialize)]
 enum Request {
+    #[cfg(unix)]
+    App(app::Operation),
     Inspect(PathBuf),
     Submit(Job),
     Status(String),
@@ -34,6 +38,8 @@ enum Request {
 
 #[derive(Serialize, Deserialize)]
 enum Reply {
+    #[cfg(unix)]
+    App(Option<app::Status>),
     Preview(Preview),
     Job(Receipt),
 }
