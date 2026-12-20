@@ -190,7 +190,7 @@ pub(super) fn setup(cfg: &Config, build: &Build, dry_run: bool) -> io::Result<St
         if platform == Platform::Wsl {
             steps.push("install the WSL sign-in keeper (workspan machine wsl install)".into());
         }
-        steps.push("run workspan machine setup to host the Dev Tunnel".into());
+        steps.push("run workspan machine setup, preserving the saved hosting opt-out".into());
         steps.push(format!(
             "clone {repo} into {} unless origin/{} is there (depth {}, filter {})",
             bare.display(),
@@ -230,7 +230,8 @@ pub(super) fn setup(cfg: &Config, build: &Build, dry_run: bool) -> io::Result<St
         }
     }
 
-    match run(exe, &["machine", "setup", "--host"], &[]) {
+    // A build machine may intentionally be connect-only; setup must preserve that saved opt-out.
+    match run(exe, &["machine", "setup"], &[]) {
         Ok(o) if o.status.success() => report.ok(format!("tunnels: {}", last_line(&o))),
         Ok(o) => report.needs(format!(
             "machine setup: {} (sign in: workspan machine setup --interactive)",
