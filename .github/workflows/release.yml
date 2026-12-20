@@ -63,10 +63,6 @@ jobs:
     name: version
     if: github.ref == 'refs/heads/main'
     runs-on: ${{ fromJSON(vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
-    env:
-      CI_JOB_ROOT: ${{ runner.temp }}/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-      CARGO_HOME: ${{ runner.temp }}/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/cargo
-      RUSTUP_HOME: ${{ runner.temp }}/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/rustup
     outputs:
       version: ${{ steps.next.outputs.version }}
       tag: ${{ steps.next.outputs.tag }}
@@ -85,7 +81,15 @@ jobs:
       # Keep both toolchain and proxies local to the job; rust-toolchain.toml pins Rust.
       - &download-rustup
         name: Download rustup for the release runner
-        run: install -d -m 700 "$CI_JOB_ROOT" && curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$CI_JOB_ROOT/rustup-init"
+        run: |
+          root="$RUNNER_TEMP/workspan-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          install -d -m 700 "$root"
+          {
+            printf 'CI_JOB_ROOT=%s\n' "$root"
+            printf 'CARGO_HOME=%s/cargo\n' "$root"
+            printf 'RUSTUP_HOME=%s/rustup\n' "$root"
+          } >> "$GITHUB_ENV"
+          curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$root/rustup-init"
       - &enable-rustup
         run: chmod 700 "$CI_JOB_ROOT/rustup-init"
       - &install-rustup

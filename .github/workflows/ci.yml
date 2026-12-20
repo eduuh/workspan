@@ -41,8 +41,6 @@ jobs:
     # A pull request from a fork runs on GitHub-hosted ubuntu-latest instead: the repo is public,
     # and a stranger's PR must never execute on a self-hosted machine.
     runs-on: &linux-runner ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
-    env: &job-env
-      CI_JOB_ROOT: ${{ runner.temp }}/workspan-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
     steps:
       - &checkout
         uses: actions/checkout@v4
@@ -58,7 +56,11 @@ jobs:
       # must never reinstall a pinned toolchain underneath another runner.
       - &download-rustup
         name: Download rustup for Linux x64
-        run: install -d -m 700 "$CI_JOB_ROOT" && curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$CI_JOB_ROOT/rustup-init"
+        run: |
+          root="$RUNNER_TEMP/workspan-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          install -d -m 700 "$root"
+          printf 'CI_JOB_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
+          curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$root/rustup-init"
       - &enable-rustup
         run: chmod 700 "$CI_JOB_ROOT/rustup-init"
       - &install-rustup
@@ -79,7 +81,6 @@ jobs:
   migration:
     name: Rust migration gate
     runs-on: *linux-runner
-    env: *job-env
     steps:
       - *checkout
       - *download-rustup
@@ -105,7 +106,6 @@ jobs:
     # Keep Linux explicit: a green check must not depend on which platform
     # happened to pick up the job. macOS needs a separate attributable lane.
     runs-on: *linux-runner
-    env: *job-env
     steps:
       - *checkout
       - *download-rustup
@@ -138,7 +138,6 @@ jobs:
   gates:
     name: gates · structure
     runs-on: *linux-runner
-    env: *job-env
     steps:
       - *checkout
 
@@ -227,7 +226,6 @@ jobs:
   e2e:
     name: e2e · sandbox + tmux
     runs-on: *linux-runner
-    env: *job-env
     steps:
       - *checkout
       - *download-rustup

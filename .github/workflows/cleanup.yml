@@ -33,12 +33,14 @@ jobs:
     name: prune old artifacts + caches
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ${{ fromJSON(vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
-    env:
-      CI_JOB_ROOT: ${{ runner.temp }}/workspan-maint-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
     steps:
       # Fetch just the two public files at this run's SHA without contents access.
       - name: Fetch maintenance source and toolchain pin
-        run: install -d -m 700 "$CI_JOB_ROOT" && curl --proto '=https' --tlsv1.2 -fsSL --fail-early -o "$CI_JOB_ROOT/ci_maintenance.rs" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci_maintenance.rs" -o "$CI_JOB_ROOT/rust-toolchain.toml" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/rust-toolchain.toml"
+        run: |
+          root="$RUNNER_TEMP/workspan-maint-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          install -d -m 700 "$root"
+          printf 'CI_JOB_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
+          curl --proto '=https' --tlsv1.2 -fsSL --fail-early -o "$root/ci_maintenance.rs" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci_maintenance.rs" -o "$root/rust-toolchain.toml" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/rust-toolchain.toml"
       - name: Download rustup for Linux x64
         run: curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$CI_JOB_ROOT/rustup-init"
       - run: chmod 700 "$CI_JOB_ROOT/rustup-init"
