@@ -81,17 +81,17 @@ jobs:
           ref: ${{ github.sha }}
           set-safe-directory: false
 
-      # The Linux x64 station guests may have neither Rust nor a private HOME.
+      # The Linux station guests may have neither Rust nor a private HOME.
       # Keep both toolchain and proxies local to the job; rust-toolchain.toml pins Rust.
       - &prepare-rustup-root
         name: Create a private guest-local toolchain root
         run: mkdir -m 700 "$CI_JOB_ROOT"
       - &download-rustup
         name: Download rustup for the release runner
-        run: curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$CI_JOB_ROOT/rustup-init"
+        run: curl --proto '=https' --tlsv1.2 -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init" -o "$CI_JOB_ROOT/rustup-init"
       - &download-rustup-checksum
         name: Download the rustup checksum
-        run: curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256 -o "$CI_JOB_ROOT/rustup-init.sha256"
+        run: curl --proto '=https' --tlsv1.2 -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init.sha256" -o "$CI_JOB_ROOT/rustup-init.sha256"
       - &verify-rustup
         name: Verify rustup before execution
         working-directory: ${{ env.CI_JOB_ROOT }}

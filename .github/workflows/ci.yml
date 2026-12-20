@@ -61,11 +61,11 @@ jobs:
         name: Create a private guest-local toolchain root
         run: mkdir -m 700 "$CI_JOB_ROOT"
       - &download-rustup
-        name: Download rustup for Linux x64
-        run: curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$CI_JOB_ROOT/rustup-init"
+        name: Download rustup for the Linux runner architecture
+        run: curl --proto '=https' --tlsv1.2 -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init" -o "$CI_JOB_ROOT/rustup-init"
       - &download-rustup-checksum
         name: Download the rustup checksum
-        run: curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256 -o "$CI_JOB_ROOT/rustup-init.sha256"
+        run: curl --proto '=https' --tlsv1.2 -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init.sha256" -o "$CI_JOB_ROOT/rustup-init.sha256"
       - &verify-rustup
         name: Verify rustup before execution
         working-directory: ${{ env.CI_JOB_ROOT }}
