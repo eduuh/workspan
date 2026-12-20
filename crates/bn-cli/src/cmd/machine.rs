@@ -1,5 +1,6 @@
 //! `workspan machine list` / `workspan machine merge` — see [`crate::cli::machine_cmd`].
 use crate::*;
+mod build;
 mod diagnostics;
 pub(crate) mod fleet;
 pub(crate) mod handoff;
@@ -176,6 +177,26 @@ pub(crate) fn run_mesh(cfg: &Config, action: MachineCmd, json: bool) {
             maintenance::setup(cfg, dry_run, check, interactive, connect_only, host, nick)
         }
         MachineCmd::Maintain { once, dry_run } => maintenance::maintain(cfg, once, dry_run),
+        MachineCmd::BuildSetup {
+            repo,
+            url,
+            branch,
+            work,
+            depth,
+            filter,
+            dry_run,
+        } => build::setup(
+            cfg,
+            &build::Build {
+                repo,
+                url,
+                branch,
+                work,
+                depth,
+                filter,
+            },
+            dry_run,
+        ),
         MachineCmd::Wsl { action } => wsl::run(
             cfg,
             action.unwrap_or(crate::cli::machine_cmd::WslCmd::Status),

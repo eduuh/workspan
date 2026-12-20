@@ -12,7 +12,7 @@ use std::time::Duration;
 pub(super) mod provision;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Platform {
+pub(super) enum Platform {
     Linux,
     Mac,
     Wsl,
@@ -20,7 +20,7 @@ enum Platform {
 }
 
 impl Platform {
-    fn current() -> Self {
+    pub(super) fn current() -> Self {
         match std::env::consts::OS {
             "macos" => Self::Mac,
             "linux"

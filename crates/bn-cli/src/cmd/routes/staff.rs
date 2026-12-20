@@ -98,6 +98,7 @@ pub(super) fn route(cfg: &Config, action: CmdStaff, json: bool) {
             | MachineCmd::Mesh
             | MachineCmd::Setup { .. }
             | MachineCmd::Maintain { .. }
+            | MachineCmd::BuildSetup { .. }
             | MachineCmd::MeshV1
             | MachineCmd::MeshWorker { .. }
             | MachineCmd::Wsl { .. }) => crate::cmd::machine::run_mesh(cfg, action, json),

@@ -105,6 +105,27 @@ pub(crate) enum MachineCmd {
         #[arg(long)]
         nick: Option<String>,
     },
+    /// Make this machine a scheduled pool build machine for one repo: machine config, linger,
+    /// timers, the WSL keeper, tunnel hosting and a shallow clone. Rerun to check it.
+    BuildSetup {
+        /// The repository the pool builds here.
+        repo: String,
+        /// Where to clone it from when it is not cloned yet.
+        #[arg(long)]
+        url: Option<String>,
+        #[arg(long, default_value = "main")]
+        branch: String,
+        /// Also list the repo in the shared [work] work_repos.
+        #[arg(long)]
+        work: bool,
+        #[arg(long, default_value = "1")]
+        depth: String,
+        #[arg(long, default_value = "blob:none")]
+        filter: String,
+        /// Show what would change without changing anything.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Check the mesh, restore owned transport windows and maintain cached status.
     Maintain {
         /// One reconciliation pass without starting the tmux watchdog.
