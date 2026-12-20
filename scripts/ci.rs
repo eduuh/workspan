@@ -16,8 +16,8 @@ fn main() -> Result<()> {
     if env::var("GITHUB_ACTIONS")? != "true" {
         return Err("this helper runs only in GitHub Actions".into());
     }
-    let runner_temp = absolute_path("RUNNER_TEMP")?;
-    let temp = job_root(&runner_temp)?;
+    let job_parent = absolute_path("CI_JOB_PARENT")?;
+    let temp = job_root(&job_parent)?;
     match env::args().nth(1).as_deref() {
         Some("setup") => {
             let cargo = temp.join("cargo");
@@ -54,18 +54,18 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn job_root(temp: &Path) -> Result<PathBuf> {
+fn job_root(parent: &Path) -> Result<PathBuf> {
     let root = absolute_path("CI_JOB_ROOT")?;
-    validate_job_root(temp, &root)
+    validate_job_root(parent, &root)
 }
 
-fn validate_job_root(temp: &Path, root: &Path) -> Result<PathBuf> {
+fn validate_job_root(parent: &Path, root: &Path) -> Result<PathBuf> {
     let name = root
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("invalid CI job root")?;
-    if root.parent() != Some(temp) || !name.starts_with("workspan-ci-") {
-        return Err("refusing CI job root outside runner temp".into());
+    if root.parent() != Some(parent) || !name.starts_with("workspan-ci-") {
+        return Err("refusing CI job root outside job temp".into());
     }
     ensure_directory(root)?;
     let metadata = root.symlink_metadata()?;

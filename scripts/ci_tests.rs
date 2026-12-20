@@ -112,7 +112,7 @@ fn cache_reuse_and_eviction_never_follow_a_redirected_cache() {
 }
 
 #[test]
-fn job_roots_are_private_direct_children_of_runner_temp() {
+fn job_roots_are_private_direct_children_of_job_temp() {
     let fixture = Fixture::new("job-root");
     let root = fixture.0.join("workspan-ci-7-test");
     let actual = validate_job_root(&fixture.0, &root).unwrap();

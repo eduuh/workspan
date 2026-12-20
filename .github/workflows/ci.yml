@@ -57,10 +57,14 @@ jobs:
       - &download-rustup
         name: Download rustup for Linux x64
         run: |
-          root="$RUNNER_TEMP/workspan-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-          install -d -m 700 "$root"
-          printf 'CI_JOB_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
+          root="$(mktemp -d "/tmp/workspan-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-XXXXXX")"
+          {
+            printf 'CI_JOB_PARENT=/tmp\n'
+            printf 'CI_JOB_ROOT=%s\n' "$root"
+          } >> "$GITHUB_ENV"
           curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$root/rustup-init"
+          curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256 -o "$root/rustup-init.sha256"
+          (cd "$root" && sha256sum -c rustup-init.sha256)
       - &enable-rustup
         run: chmod 700 "$CI_JOB_ROOT/rustup-init"
       - &install-rustup

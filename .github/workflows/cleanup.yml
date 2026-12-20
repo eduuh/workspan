@@ -37,12 +37,14 @@ jobs:
       # Fetch just the two public files at this run's SHA without contents access.
       - name: Fetch maintenance source and toolchain pin
         run: |
-          root="$RUNNER_TEMP/workspan-maint-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
-          install -d -m 700 "$root"
+          root="$(mktemp -d "/tmp/workspan-maint-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-XXXXXX")"
           printf 'CI_JOB_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
           curl --proto '=https' --tlsv1.2 -fsSL --fail-early -o "$root/ci_maintenance.rs" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci_maintenance.rs" -o "$root/rust-toolchain.toml" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/rust-toolchain.toml"
       - name: Download rustup for Linux x64
-        run: curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$CI_JOB_ROOT/rustup-init"
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$CI_JOB_ROOT/rustup-init"
+          curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256 -o "$CI_JOB_ROOT/rustup-init.sha256"
+          (cd "$CI_JOB_ROOT" && sha256sum -c rustup-init.sha256)
       - run: chmod 700 "$CI_JOB_ROOT/rustup-init"
       - name: Install job-local Rust proxies
         run: env CARGO_HOME="$CI_JOB_ROOT/cargo" RUSTUP_HOME="$CI_JOB_ROOT/rustup" "$CI_JOB_ROOT/rustup-init" -y --default-toolchain none --no-modify-path
