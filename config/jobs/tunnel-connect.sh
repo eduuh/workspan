@@ -24,7 +24,7 @@
 #      BN_TUNNEL_KEY (use this key instead of choosing one), BN_TUNNEL_GITHUB_USER,
 #      BN_TUNNEL_FORWARD_AGENT=1 to add `ForwardAgent yes` (opt-in; see below),
 #      BN_TUNNEL_PORTS=3000,3001 to forward those remote ports to the same local ports on every
-#      ssh to a host (LocalForward). For forwards without a session, see tunnel-forward.sh.
+#      ssh to a host (LocalForward). For forwards without a session, use workspan machine ports forward.
 #      BN_TUNNEL_PERSIST (default 10m): how long the shared connection stays open after its last
 #      ssh ends; see step 3.
 set -eu
