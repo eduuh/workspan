@@ -106,7 +106,7 @@ pub(crate) enum MachineCmd {
         nick: Option<String>,
     },
     /// Make this machine a scheduled pool build machine for one repo: machine config, linger,
-    /// timers, the WSL keeper, tunnel hosting and a shallow clone. Rerun to check it.
+    /// timers, the WSL keeper, tunnel setup and a shallow clone. Rerun to check it.
     BuildSetup {
         /// The repository the pool builds here.
         repo: String,
