@@ -5,7 +5,7 @@
 #
 # Per machine: fast-forward its main worktree (it pulls; a machine without GitHub credentials is
 # pushed origin/main over ssh instead, so it never hangs on a login prompt), then `./build.sh` and
-# `workspan run tunnel-setup` as a remote-job.sh job, so a dropped tunnel does not kill the build.
+# `workspan machine setup` as a remote-job.sh job, so a dropped tunnel does not kill the build.
 # All machines build at once; one wait, then each machine's workspan hash against origin/main.
 set -u
 
@@ -27,7 +27,7 @@ for h in $hosts; do
   dir=$(remote "$h" "$FIND" 2>/dev/null)
   if [ -z "$dir" ]; then echo "$h: unreachable or no main worktree — skipped"; continue; fi
   if [ -z "$GO" ]; then
-    echo "$h: would fast-forward $dir to $want, then ./build.sh && workspan run tunnel-setup"
+    echo "$h: would fast-forward $dir to $want, then ./build.sh && workspan machine setup"
     continue
   fi
   if ! remote "$h" "cd $dir && GIT_TERMINAL_PROMPT=0 git pull -q --ff-only" 2>/dev/null; then
@@ -36,7 +36,7 @@ for h in $hosts; do
       remote "$h" "cd $dir && git merge -q --ff-only origin/main" ||
       { echo "$h: could not fast-forward $dir — skipped"; continue; }
   fi
-  sh "$here/remote-job.sh" "$h" start upgrade "cd $dir && ./build.sh && workspan run tunnel-setup" &&
+  sh "$here/remote-job.sh" "$h" start upgrade "cd $dir && ./build.sh && workspan machine setup" &&
     echo "$h: building"
 done
 [ -n "$GO" ] || { echo "dry run — rerun with --go to upgrade"; exit 0; }

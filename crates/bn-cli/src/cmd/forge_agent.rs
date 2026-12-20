@@ -737,7 +737,7 @@ fn connect_mesh(ep: &Endpoint, verbose: bool) -> i32 {
     }
     let hosts = tunnel_hosts();
     if hosts.is_empty() {
-        eprintln!("forge-agent: no mesh machines (workspan machine join / tunnel-setup)");
+        eprintln!("forge-agent: no mesh machines (workspan machine join / workspan machine setup)");
         return 1;
     }
     let remote = format!(

@@ -243,7 +243,11 @@ pub(crate) enum WatchdogCmd {
     },
     /// Evaluate one watchdog if it is due — the target of an exact-time timer. Idempotent: a slot
     /// the tick already took is not fired twice.
-    Fire { id: String },
+    Fire {
+        id: String,
+        #[arg(long, hide = true)]
+        delay_seconds: Option<u64>,
+    },
 }
 
 /// The acting seat for a command that registers on someone's behalf.

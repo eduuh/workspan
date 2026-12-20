@@ -1,5 +1,6 @@
 [package]
 name = "bn-cli"
+build = "../build-info.rs"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -18,6 +19,7 @@ bn-core.workspace = true
 bn-wt.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
+toml_edit.workspace = true
 dirs.workspace = true
 netstat2.workspace = true
 tempfile = "3"

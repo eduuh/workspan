@@ -19,6 +19,52 @@ use crate::wt::{GREEN, NC};
 use crate::*;
 use std::collections::BTreeSet;
 
+#[cfg(unix)]
+pub(crate) fn name_tmux_session(id: &str) -> Result<(), String> {
+    tmux_tools::bindings::name_session(id, IDLE_COMMANDS, repo_session_name)
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(unix)]
+fn repo_session_name(path: &str) -> std::io::Result<String> {
+    let git = std::process::Command::new("git")
+        .args([
+            "-C",
+            path,
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ])
+        .output()?;
+    let common = String::from_utf8_lossy(&git.stdout);
+    let common = common.trim_end_matches('\n');
+    let repo = std::path::Path::new(common.strip_suffix("/.git").unwrap_or(common))
+        .file_name()
+        .and_then(|v| v.to_str())
+        .filter(|_| git.status.success())
+        .unwrap_or("home");
+    Ok(repo
+        .strip_suffix(".git")
+        .unwrap_or(repo)
+        .replace(['.', ':'], "-"))
+}
+
+#[cfg(unix)]
+pub(crate) fn tmux_agent_shell(agent: &str) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+    if let Err(error) = Command::new(std::env::current_exe()?)
+        .args(["agent", "launch", agent])
+        .status()
+    {
+        eprintln!("workspan agent launch: {error}");
+    }
+    let shell = std::env::var_os("SHELL")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "/bin/sh".into());
+    Err(Command::new(shell).exec())
+}
+
 /// Sessions that are not repositories because they are not *work*.
 ///
 /// `_bn_edit` is storage — a holding pen for parked editor panes — and any other leading-underscore
@@ -219,7 +265,27 @@ pub(crate) fn emit_tmux_prune(cfg: &Config, force: bool, json: bool) {
         }
     }
     if !force {
-        println!("\n{} session(s) name no repo — pass --force to remove", orphans.len());
+        println!(
+            "\n{} session(s) name no repo — pass --force to remove",
+            orphans.len()
+        );
+    }
+}
+
+fn keep_session(name: &str, repo_backed: &BTreeSet<String>) -> bool {
+    repo_backed.is_empty() || repo_backed.contains(&name.to_lowercase()) || not_work(name)
+}
+
+#[cfg(unix)]
+pub(crate) fn emit_tmux_save(cfg: &Config, periodic: bool, quiet: bool) {
+    let repos = std::cell::OnceCell::new();
+    if let Err(error) = tmux_tools::layout::save(periodic, quiet, |name| {
+        keep_session(
+            name,
+            repos.get_or_init(|| crate::tat::discovery::repo_backed_sessions(cfg)),
+        )
+    }) {
+        fail(&format!("tmux save: {error:#}"));
     }
 }
 
@@ -228,7 +294,7 @@ pub(crate) fn emit_tmux_prune(cfg: &Config, force: bool, json: bool) {
 /// Returns the new body. `repo_backed` empty is the caller's problem, not this function's — see
 /// [`emit_snapshot_filter`], which refuses to call it in that case.
 fn filter_snapshot(body: &str, repo_backed: &BTreeSet<String>) -> String {
-    let keep_session = |name: &str| repo_backed.contains(&name.to_lowercase()) || not_work(name);
+    let keep_session = |name: &str| keep_session(name, repo_backed);
     let mut out = String::with_capacity(body.len());
     for line in body.lines() {
         let mut fields: Vec<&str> = line.split('\t').collect();
@@ -284,9 +350,14 @@ pub(crate) fn emit_snapshot_filter(cfg: &Config, path: &str) {
     }
     // Write beside the target and rename, so a crash mid-write cannot leave a half-snapshot: the
     // file resurrect symlinks as `last` is either the old one or the new one.
-    let tmp = format!("{path}.bn-filter");
-    if std::fs::write(&tmp, &out).is_ok() && std::fs::rename(&tmp, path).is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    use std::io::Write;
+    let Some(parent) = std::path::Path::new(path).parent() else {
+        return;
+    };
+    if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(parent) {
+        if tmp.write_all(out.as_bytes()).is_ok() {
+            let _ = tmp.persist(path);
+        }
     }
 }
 

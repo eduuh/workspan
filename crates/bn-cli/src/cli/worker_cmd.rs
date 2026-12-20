@@ -4,10 +4,48 @@ use crate::*;
 /// The `workspan worker` subcommands (#719 — the attempt-registry slice of epic #707 M1).
 #[derive(Subcommand, Debug)]
 pub(crate) enum WorkerCmd {
-    /// Report this worker's capabilities/labels, a capacity snapshot (RAM/swap/load/disk), its
-    /// derived READY/PRESSURE admission status, and the durable attempt registry. `--json` (the
-    /// global flag) emits the versioned machine payload; the plain form prints a human summary.
-    Status,
+    /// Report a remote compute request by HOST and REQUEST_ID, or show this worker's
+    /// capabilities, capacity, admission status and durable attempts when both are omitted.
+    Status {
+        /// Registered SSH worker. Omit both arguments for the local capacity report.
+        #[arg(requires = "request_id")]
+        host: Option<String>,
+        /// Compute request to retrieve, including its generation and final exit status.
+        #[arg(requires = "host")]
+        request_id: Option<String>,
+    },
+    /// Compare the local revision with a remote checkout and show worker capacity.
+    /// No command runs unless --submit, --revision, --request-id and -- COMMAND are supplied.
+    Compute(ComputeArgs),
+    /// Read remote compute output from a byte offset. Following never starts or cancels a job.
+    /// With --json, read one chunk and its next_offset, or a stream of chunks with --follow.
+    Log {
+        host: String,
+        request_id: String,
+        #[arg(long, default_value_t = 0)]
+        offset: u64,
+        /// Pin the generation when resuming a previous read.
+        #[arg(long)]
+        generation: Option<String>,
+        /// Stay connected through transient drops and return the job's exit code.
+        #[arg(long)]
+        follow: bool,
+    },
+    /// Cancel only the generation shown by `worker status HOST REQUEST_ID`.
+    Cancel {
+        host: String,
+        request_id: String,
+        #[arg(long)]
+        generation: String,
+    },
+    #[command(hide = true, name = "compute-v1")]
+    ComputePeer,
+    #[command(hide = true)]
+    ComputeRun {
+        request_id: String,
+        generation: String,
+        registry: std::path::PathBuf,
+    },
     /// Close a running attempt: RUNNING → SUCCEEDED (default) or FAILED (`--fail`). Called by the
     /// spawn wrapper (`tmux ... 'agent-cmd ; workspan worker finish <request_id>'`). Records the exit
     /// code so the outcome is retrievable by id. Resolves the request's most recent RUNNING
@@ -94,4 +132,28 @@ pub(crate) enum WorkerCmd {
     /// self-heal step of `start`. Run after a reboot to release attempts whose tmux session/pid is
     /// gone. Prints the cleared attempt ids.
     Reconcile,
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct ComputeArgs {
+    /// Registered SSH worker.
+    pub host: String,
+    /// Absolute path to an existing Git checkout on the worker.
+    #[arg(long)]
+    pub checkout: std::path::PathBuf,
+    /// Run the command once, only if both checkouts are clean at the exact revision.
+    #[arg(long, requires_all = ["request_id", "revision", "command"])]
+    pub submit: bool,
+    /// Stable id chosen before submission, unique on this worker.
+    #[arg(long, requires = "submit")]
+    pub request_id: Option<String>,
+    /// Full commit ID shown by the preview.
+    #[arg(long, requires = "submit")]
+    pub revision: Option<String>,
+    /// Memory estimate reserved by worker admission, in MiB.
+    #[arg(long, default_value_t = 2048, value_parser = clap::value_parser!(u64).range(1..))]
+    pub memory_mb: u64,
+    /// Executable and arguments (no implicit shell).
+    #[arg(last = true, requires = "submit")]
+    pub command: Vec<String>,
 }

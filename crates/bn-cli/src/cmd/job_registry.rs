@@ -40,6 +40,7 @@ pub(crate) fn native_job(job: &str) -> Option<NativeJob> {
         "refresh-all" => Some(job_refresh_all),
         "self-update" => Some(crate::cmd::self_update::job_self_update),
         "tmux-reconcile" => Some(crate::cmd::tmux_reconcile::job_tmux_reconcile),
+        "machine-maintain" => Some(crate::cmd::machine::job_maintain),
         "tmux-keylog" => Some(crate::cmd::tmux_keys::job_tmux_keylog),
         "keep-warm" => Some(crate::cmd::keep_warm::job_keep_warm),
         "forge-agent" => Some(crate::cmd::forge_agent::job_forge_agent),
@@ -64,6 +65,23 @@ pub(crate) fn native_job(job: &str) -> Option<NativeJob> {
         "tick-5m" => Some(job_tick_5m),
         "tick-10m" => Some(job_tick_10m),
         "tick-15m" => Some(job_tick_15m),
+        _ => lane_job(job),
+    }
+}
+
+/// Scheduled agent manifests supply the opt-in and repository gates; these are their job bodies.
+pub(crate) fn lane_job(job: &str) -> Option<NativeJob> {
+    use crate::cmd::jobs::{lanes, m365};
+
+    match job {
+        "meetings" => Some(m365::job_meetings),
+        "m365-sweep" => Some(m365::job_sweep),
+        "pr-queue" => Some(|_, _| fetch_review_queue()),
+        "blog-refresh" => Some(|_, _| lanes::run("blog-refresh", lanes::blog_refresh)),
+        "worktree-sweep" => Some(|_, _| lanes::run("worktree-sweep", lanes::worktree_sweep)),
+        "dep-prs" => Some(|_, _| lanes::run("dep-prs", lanes::dep_prs)),
+        "red-main" => Some(|_, _| lanes::run("red-main", lanes::red_main)),
+        "pr-babysit" => Some(|_, _| lanes::run("pr-babysit", lanes::pr_babysit)),
         _ => None,
     }
 }
@@ -122,7 +140,10 @@ mod tests {
     #[test]
     fn every_tick_child_is_a_native_job() {
         for job in TICK_5M.iter().chain(TICK_10M).chain(TICK_15M) {
-            assert!(native_job(job).is_some(), "tick child `{job}` has no native job");
+            assert!(
+                native_job(job).is_some(),
+                "tick child `{job}` has no native job"
+            );
         }
     }
 }

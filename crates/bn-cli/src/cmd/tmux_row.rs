@@ -51,7 +51,11 @@ pub(crate) fn agents_segment(lines: &str, now: i64) -> String {
         // A label holding `#` would be read as markup; tmux's escape for a literal `#` is `##`.
         let label = label.replace('#', "##");
         let t = dur(since, now);
-        let t = if t.is_empty() { t } else { format!(" #[fg={DIM}]{t}") };
+        let t = if t.is_empty() {
+            t
+        } else {
+            format!(" #[fg={DIM}]{t}")
+        };
         items.push(format!(
             "#[range=user|j{id}]#[fg={colour}]● {tag} #[default]{session}:{index} {label}{t}#[norange]"
         ));
@@ -131,15 +135,10 @@ pub(crate) fn mesh_segment(lines: &str) -> String {
     items.join(&format!("#[fg={DIM}]  ·  "))
 }
 
-fn mesh_cache() -> std::path::PathBuf {
-    bn_core::resolver::state_dir().join("tmux-row-mesh")
-}
-
-/// `--refresh-mesh`: ask the mesh (ssh, so slow) and rewrite the cache the row reads.
+/// `--refresh-mesh`: explicitly refresh the same directory used by placement and the picker.
 pub(crate) fn refresh_mesh() {
-    let cache = mesh_cache();
-    let _ = std::fs::write(&cache, mesh_lines(&crate::agent_live::mesh_agents(false).0));
-    let _ = std::fs::remove_file(cache.with_extension("lock"));
+    let hosts = crate::cmd::agent::mesh::tunnel_hosts();
+    crate::cmd::agent::mesh::directory::sync(&hosts);
 }
 
 /// `goals 2/5` — done over total — or empty when the day has no goals.
@@ -166,17 +165,10 @@ pub(crate) fn emit_tmux_row(cfg: &Config) {
     let fmt = "#{window_id}\t#{session_name}\t#{window_index}\t#{?@window_label,#{@window_label},#{?@bn_branch,#{@bn_branch},#{window_name}}}\t#{@bn_agent}\t#{@bn_agent_since}";
     let windows = crate::proc::tmux_raw(&["list-windows", "-a", "-F", fmt]).unwrap_or_default();
     let mut parts = vec![agents_segment(&windows, now)];
-    // Other machines' agents come from a cache a detached refresh keeps under a minute old, so
-    // the row never waits on ssh. A machine with no mesh hosts writes an empty cache once a minute.
-    let cache = mesh_cache();
-    parts.push(mesh_segment(
-        &std::fs::read_to_string(&cache).unwrap_or_default(),
-    ));
-    crate::cmd::tmux_pr::refresh_if_stale(
-        &cache,
-        &["tmux-row", "--refresh-mesh"],
-        std::path::Path::new("/"),
-    );
+    if let Some(directory) = crate::cmd::agent::mesh::directory::cached() {
+        let rows = crate::agent_live::mesh_rows(directory);
+        parts.push(mesh_segment(&mesh_lines(&rows)));
+    }
     if let Ok(day) = bn_core::daily::read(&cfg.daily_file(&today())) {
         parts.push(goals_segment(&day));
     }
@@ -199,7 +191,10 @@ mod tests {
                     @9\tops\t1\tdeploy\tblocked\t\n\
                     @5\twork\t5\tshell\t\t\n";
         let s = agents_segment(rows, 1000);
-        assert!(s.contains("needs you #[default]work:3 feat-x #[fg=#565f89]2m"), "{s}");
+        assert!(
+            s.contains("needs you #[default]work:3 feat-x #[fg=#565f89]2m"),
+            "{s}"
+        );
         assert!(s.contains("blocked #[default]ops:1 deploy"), "{s}");
         assert!(s.ends_with("● 1 working"), "{s}");
         assert!(!s.contains("shell"), "{s}");

@@ -12,11 +12,11 @@ on:
   workflow_dispatch:
     inputs:
       artifact_age_days:
-        description: "Delete workflow-run artifacts older than this many days"
+        description: "Delete workflow-run artifacts older than this many days (positive integer)"
         default: "7"
         required: false
       cache_age_days:
-        description: "Delete caches older than this many days"
+        description: "Delete caches older than this many days (positive integer)"
         default: "7"
         required: false
 
@@ -31,13 +31,33 @@ permissions:
 jobs:
   cleanup:
     name: prune old artifacts + caches
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ${{ fromJSON(vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
+    env:
+      CI_JOB_ROOT: /tmp/workspan-maint-${{ github.run_id }}-${{ github.run_attempt }}-cleanup
     steps:
-      - uses: actions/checkout@v4
+      # Fetch just the two public files at this run's SHA without contents access.
+      - name: Create a private guest-local toolchain root
+        run: mkdir -m 700 "$CI_JOB_ROOT"
+      - name: Fetch maintenance source and toolchain pin
+        run: curl --proto '=https' --tlsv1.2 -fsSL --fail-early -o "$CI_JOB_ROOT/ci_maintenance.rs" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci_maintenance.rs" -o "$CI_JOB_ROOT/rust-toolchain.toml" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/rust-toolchain.toml"
+      - name: Download rustup for the Linux runner architecture
+        run: curl --proto '=https' --tlsv1.2 -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init" -o "$CI_JOB_ROOT/rustup-init"
+      - name: Download the rustup checksum
+        run: curl --proto '=https' --tlsv1.2 -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init.sha256" -o "$CI_JOB_ROOT/rustup-init.sha256"
+      - name: Verify rustup before execution
+        working-directory: ${{ env.CI_JOB_ROOT }}
+        run: sha256sum -c rustup-init.sha256
+      - run: chmod 700 "$CI_JOB_ROOT/rustup-init"
+      - name: Install job-local Rust proxies
+        run: env CARGO_HOME="$CI_JOB_ROOT/cargo" RUSTUP_HOME="$CI_JOB_ROOT/rustup" "$CI_JOB_ROOT/rustup-init" -y --default-toolchain none --no-modify-path
+      - name: Compile Actions maintenance
+        working-directory: ${{ env.CI_JOB_ROOT }}
+        run: env CARGO_HOME="$CI_JOB_ROOT/cargo" RUSTUP_HOME="$CI_JOB_ROOT/rustup" "$CI_JOB_ROOT/cargo/bin/rustc" --edition 2021 -D warnings "$CI_JOB_ROOT/ci_maintenance.rs" -o "$CI_JOB_ROOT/maintenance"
       - name: Delete old artifacts and caches
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          ARTIFACT_AGE_DAYS: ${{ github.event.inputs.artifact_age_days || '7' }}
-          CACHE_AGE_DAYS: ${{ github.event.inputs.cache_age_days || '7' }}
-        run: scripts/cleanup-actions-storage.sh
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ARTIFACT_AGE_DAYS: ${{ github.event.inputs.artifact_age_days }}
+          CACHE_AGE_DAYS: ${{ github.event.inputs.cache_age_days }}
+        run: '"$CI_JOB_ROOT/maintenance" cleanup'

@@ -32,7 +32,7 @@ pub use dirs::{
     shared_config_path, shipped_config, shipped_root, state_dir, worktree_dir, TagSource,
 };
 pub use jobs::{
-    agent_dirs, job_dirs, job_script, list_jobs, mcp_extras, mcp_user_servers, parse_script_header,
-    script_header, script_tier_dirs, JobConfig, JobRef, JobScope, ScriptHeader,
-    SCRIPT_HEADER_LINES,
+    agent_dirs, job_dirs, job_files, job_script, list_jobs, mcp_extras, mcp_user_servers,
+    parse_script_header, script_header, script_tier_dirs, JobConfig, JobRef, JobScope,
+    ScriptHeader, SCRIPT_HEADER_LINES,
 };

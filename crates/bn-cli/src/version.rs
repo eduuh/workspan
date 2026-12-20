@@ -1,7 +1,6 @@
 use bn_core::render::Envelope;
 
-// `BN_VERSION` comes from build.rs: the release workflow's computed `vX.Y.Z` when it built
-// this binary, else Cargo.toml's workspace version for a local build. See build.rs.
+// The shared build script uses the release workflow's version or the local workspace version.
 pub(crate) const VERSION: &str = concat!(
     env!("BN_VERSION"),
     " (git ",

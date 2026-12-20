@@ -11,18 +11,24 @@ pub(crate) mod machine_scope;
 pub(crate) use machine_scope::emit_cron_running;
 use machine_scope::{desired_crons, keepalive_status};
 
-fn run_builtin_job(
-    cfg: &Config,
-    ctx: Option<&Resolved>,
-    job: &str,
-    agent: Option<&bn_core::agents::AgentDef>,
-    staff_json: bool,
-) -> Option<i32> {
-    // The staff pipeline that used to run `kind: staff` agents here went with the roster. An
-    // agent that does something deterministic says so in its `run:` line, which is handled before
-    // this is reached; everything else is an ordinary native job.
-    let _ = (agent, staff_json);
+fn run_builtin_job(cfg: &Config, ctx: Option<&Resolved>, job: &str) -> Option<i32> {
     native_job(job).map(|f| run_native_job(cfg, ctx, job, f))
+}
+
+fn shipped_file(path: &std::path::Path, relative: &str) -> bool {
+    let Some(shipped) = resolver::shipped_root()
+        .and_then(|root| root.join("config").join(relative).canonicalize().ok())
+    else {
+        return false;
+    };
+    path.canonicalize().is_ok_and(|actual| actual == shipped)
+}
+
+fn native_queue_command(agent: &bn_core::agents::AgentDef, command: &str) -> bool {
+    agent.name == "pr-queue"
+        && agent.scope == resolver::JobScope::Global
+        && command == "workspan review queue --fetch"
+        && shipped_file(&agent.path, "agents/pr-queue.md")
 }
 
 fn cron_event_target(
@@ -101,7 +107,7 @@ pub(crate) fn run_job(cfg: &Config, ctx: Option<&Resolved>, job: &str) -> i32 {
     // The scheduler must be able to record its own catalog-load failure. Resolving it through the
     // catalog first would return before the common wrapper could write the failing scheduler row.
     if job == "agent-scheduler" {
-        return run_builtin_job(cfg, ctx, job, None, false).unwrap_or(2);
+        return run_builtin_job(cfg, ctx, job).unwrap_or(2);
     }
 
     let catalog = match bn_core::agents::discover(cfg, ctx) {
@@ -128,9 +134,30 @@ pub(crate) fn run_job(cfg: &Config, ctx: Option<&Resolved>, job: &str) -> i32 {
         .as_ref()
         .and_then(|agent| agent.run.as_deref().map(|command| (agent, command)))
     {
+        // The bridge manifest still carries its old run line. Never reinterpret user commands.
+        if native_queue_command(agent, command) {
+            return run_builtin_job(cfg, ctx, job).unwrap_or(2);
+        }
         return run_recorded_job(cfg, ctx, job, agent.scope, || run_custom_command(command));
     }
-    if let Some(code) = run_builtin_job(cfg, ctx, job, agent.as_ref(), false) {
+    // Only supersede the shipped job. A repo or user override still wins
+    // over its native replacement, even while both ship during the bridge.
+    if crate::cmd::job_registry::lane_job(job).is_some() {
+        if let Some((scope, path)) = &script {
+            if *scope != resolver::JobScope::Global
+                || !shipped_file(path, &format!("jobs/{job}.sh"))
+            {
+                return run_recorded_job(cfg, ctx, job, *scope, || {
+                    run_job_file(cfg, ctx, *scope, path)
+                });
+            }
+        }
+        if agent.is_none() {
+            eprintln!("workspan run: skipping '{job}' without its agent manifest");
+            return 0;
+        }
+    }
+    if let Some(code) = run_builtin_job(cfg, ctx, job) {
         return code;
     }
     let Some((scope, script)) = script else {
@@ -143,7 +170,9 @@ pub(crate) fn run_job(cfg: &Config, ctx: Option<&Resolved>, job: &str) -> i32 {
         }
         return 2;
     };
-    run_recorded_job(cfg, ctx, job, scope, || run_repo_script(cfg, ctx, &script))
+    run_recorded_job(cfg, ctx, job, scope, || {
+        run_job_file(cfg, ctx, scope, &script)
+    })
 }
 
 /// Single-quote a string for safe embedding inside a shell command.
@@ -160,7 +189,7 @@ pub(crate) use retire::{emit_cron_retire, emit_cron_unregister};
 #[path = "cron/exec.rs"]
 mod exec;
 pub(crate) use exec::job_path;
-use exec::{run_custom_command, run_repo_script};
+use exec::{run_custom_command, run_job_file};
 
 #[path = "cron/scheduler.rs"]
 mod scheduler;
@@ -174,8 +203,8 @@ pub(crate) use drift::{cron_drift, cron_drift_against, print_cron_disabled_notic
 use drift::{print_cron_health, push_cron_disabled_warning};
 #[path = "cron/reconcile.rs"]
 mod reconcile;
-pub(crate) use reconcile::{job_cron_reconcile, maybe_reconcile_timers};
 use reconcile::registered_bn_path;
+pub(crate) use reconcile::{job_cron_reconcile, maybe_reconcile_timers};
 
 pub(crate) fn emit_cron_dashboard(cfg: &Config, ctx: Option<&Resolved>, as_json: bool) {
     if machine_scope::emit_disabled_dashboard(cfg, as_json) {
@@ -297,10 +326,10 @@ pub(crate) fn emit_cron_dashboard(cfg: &Config, ctx: Option<&Resolved>, as_json:
                 };
                 let agents: &[bn_core::crons::AgentScheduleView] =
                     if scheduler_enabled && name == "agent-scheduler" {
-                    &agent_views
-                } else {
-                    &[]
-                };
+                        &agent_views
+                    } else {
+                        &[]
+                    };
                 // systemd timer wins over a Windows task if somehow both schedule a job.
                 let (scheduler, next_run) = match (t, w) {
                     (Some(t), _) => (Some("systemd"), t.next_epoch),
@@ -360,7 +389,10 @@ pub(crate) fn emit_cron_dashboard(cfg: &Config, ctx: Option<&Resolved>, as_json:
         .chain(if launchd_on {
             launchd_registered.iter().cloned().collect::<Vec<_>>()
         } else if launchd::have_launchctl() {
-            launchd::registered().into_iter().map(|agent| agent.job).collect()
+            launchd::registered()
+                .into_iter()
+                .map(|agent| agent.job)
+                .collect()
         } else {
             Vec::new()
         })

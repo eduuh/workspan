@@ -12,8 +12,7 @@ use std::path::PathBuf;
 /// Older than this, the directory is not trusted: two watchdog passes and some slack.
 pub(crate) const FRESH_SECS: i64 = 150;
 
-/// Separates the two answers in one machine's reply.
-const SEP: &str = "--bn-worker--";
+pub(crate) const SNAPSHOT_ENV: &str = "BN_MESH_SNAPSHOT_V1";
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Entry {
@@ -22,8 +21,7 @@ pub(crate) struct Entry {
     pub reachable: bool,
     /// Its live agents (`workspan agent live --json` rows with a window).
     pub agents: Vec<serde_json::Value>,
-    /// Its `workspan worker status --json` data: capacity and labels. `None` from a machine whose
-    /// workspan has no such command.
+    /// Placement data only. Older peers return live agents without capacity.
     pub worker: Option<serde_json::Value>,
 }
 
@@ -44,14 +42,23 @@ fn now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// What one machine runs: its live agents, then its worker status, in one ssh.
-fn remote_command() -> String {
-    format!(
-        "{REMOTE_PATH} workspan agent live --json && {{ echo {SEP}; workspan worker status --json 2>/dev/null || true; }}"
-    )
+/// Older peers ignore the environment hint and still return their live agents.
+pub(crate) fn remote_command() -> String {
+    format!("{REMOTE_PATH} env {SNAPSHOT_ENV}=1 workspan agent live --json")
 }
 
-/// One machine's reply, split and parsed; `None` when the live half is not an envelope. Pure.
+pub(crate) fn snapshot_requested() -> bool {
+    std::env::var(SNAPSHOT_ENV).as_deref() == Ok("1")
+}
+
+pub(crate) fn snapshot(cfg: &crate::Config) -> serde_json::Value {
+    use bn_core::worker::{advertise, capacity};
+    serde_json::json!({
+        "node": {"labels": advertise::advertised_labels(cfg, &cfg.worktree_dir)},
+        "capacity": capacity::sample(&cfg.worktree_dir),
+    })
+}
+
 fn parse_reply(host: &str, reply: Option<&str>) -> Entry {
     let unreachable = Entry {
         host: host.to_string(),
@@ -62,26 +69,23 @@ fn parse_reply(host: &str, reply: Option<&str>) -> Entry {
     let Some(reply) = reply else {
         return unreachable;
     };
-    let (live, worker) = match reply.split_once(&format!("\n{SEP}\n")) {
-        Some((l, w)) => (l, Some(w)),
-        None => (reply, None),
-    };
-    let Ok(live) = serde_json::from_str::<serde_json::Value>(live) else {
+    let Ok(mut live) = serde_json::from_str::<serde_json::Value>(reply) else {
         return unreachable;
     };
-    let agents = live["data"]["agents"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter(|r| r["has_window"].as_bool() == Some(true))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
-    let worker = worker
-        .and_then(|w| serde_json::from_str::<serde_json::Value>(w.trim()).ok())
-        .map(|v| v["data"].clone())
-        .filter(|d| !d.is_null());
+    if live["ok"] != true || live["v"] != 1 {
+        return unreachable;
+    }
+    let Some(data) = live
+        .get_mut("data")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return unreachable;
+    };
+    let Some(serde_json::Value::Array(mut agents)) = data.remove("agents") else {
+        return unreachable;
+    };
+    agents.retain(|r| r["has_window"] == true);
+    let worker = data.remove("worker").filter(serde_json::Value::is_object);
     Entry {
         host: host.to_string(),
         reachable: true,
@@ -128,19 +132,29 @@ pub(crate) fn sync(hosts: &[String]) -> Directory {
 
 fn save(dir: &Directory) {
     let path = path();
-    let tmp = path.with_extension("json.tmp");
-    let Ok(body) = serde_json::to_string(dir) else {
+    let Some(parent) = path.parent() else {
         return;
     };
-    if std::fs::write(&tmp, body).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let Ok(mut tmp) = tempfile::NamedTempFile::new_in(parent) else {
+        return;
+    };
+    if serde_json::to_writer(&mut tmp, dir).is_ok() {
+        let _ = tmp.persist(&path);
     }
 }
 
 /// The saved directory, when it is fresh and lists exactly `hosts`.
 pub(crate) fn load_fresh(hosts: &[String]) -> Option<Directory> {
+    cached().filter(|dir| dir.covers(hosts))
+}
+
+/// Passive single-host views may use one entry even when the mesh has changed.
+pub(crate) fn cached() -> Option<Directory> {
     let dir: Directory = serde_json::from_str(&std::fs::read_to_string(path()).ok()?).ok()?;
-    (dir.age_secs() >= 0 && dir.age_secs() < FRESH_SECS && dir.covers(hosts)).then_some(dir)
+    (0..FRESH_SECS).contains(&dir.age_secs()).then_some(dir)
 }
 
 /// The fresh directory for `hosts`, or a new ask when there is none (or `fresh` is set).
@@ -161,8 +175,9 @@ mod tests {
 
     #[test]
     fn a_reply_carries_live_agents_and_worker_status() {
-        let reply = format!("{LIVE}\n{SEP}\n{{\"v\":1,\"ok\":true,\"data\":{{\"node\":{{\"labels\":[\"os:linux\"]}}}}}}\n");
-        let e = parse_reply("station", Some(&reply));
+        let mut reply: serde_json::Value = serde_json::from_str(LIVE).unwrap();
+        reply["data"]["worker"] = serde_json::json!({"node":{"labels":["os:linux"]}});
+        let e = parse_reply("station", Some(&reply.to_string()));
         assert!(e.reachable);
         assert_eq!(e.agents.len(), 1, "only agents with a window");
         assert_eq!(e.worker.unwrap()["node"]["labels"][0], "os:linux");
@@ -170,17 +185,16 @@ mod tests {
 
     #[test]
     fn an_older_machine_without_worker_status_still_lists_its_agents() {
-        let e = parse_reply("old", Some(&format!("{LIVE}\n{SEP}\n")));
+        let e = parse_reply("old", Some(LIVE));
         assert!(e.reachable && e.worker.is_none());
         assert_eq!(e.agents.len(), 1);
-        let e = parse_reply("older", Some(LIVE));
-        assert!(e.reachable && e.agents.len() == 1);
     }
 
     #[test]
     fn no_reply_or_garbage_is_unreachable() {
         assert!(!parse_reply("x", None).reachable);
         assert!(!parse_reply("x", Some("sh: workspan: not found")).reachable);
+        assert!(!parse_reply("x", Some(r#"{"v":1,"ok":false,"data":null}"#)).reachable);
     }
 
     #[test]

@@ -50,6 +50,10 @@ pub fn contract(root: &Path, now: i64, today: &str) -> BTreeMap<String, String> 
 
     // The backstop. Everything below is a redirect that a bug could miss; this is the net.
     set("HOME", &home);
+    // A pristine HOME starts zsh-newuser-install, which clears replayed history
+    // and takes over interactive panes before the test can use them.
+    #[cfg(unix)]
+    set("SHELL", Path::new("/bin/sh"));
     set("XDG_CONFIG_HOME", &home.join(".config"));
     set("XDG_DATA_HOME", &home.join(".local/share"));
     set("XDG_CACHE_HOME", &home.join(".cache"));

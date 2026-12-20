@@ -18,19 +18,6 @@ mod report;
 mod retry;
 use report::{Outcome, WarmReport};
 
-/// Template written when a repo has no `build.sh` yet — the user fills in the install/build.
-const BUILD_TEMPLATE: &str = "#!/bin/sh
-# `workspan build` runs this (cwd = the repo checkout) to install deps / build. `workspan wt pool warm` runs
-# `workspan build` in every pool slot, so the slot stays warm across get/return — and a slot is built
-# exactly the way you build by hand. Keep it idempotent: it re-runs on every `wt pool warm`.
-set -eu
-
-# Fill in your repo's install/build, e.g.:
-#   yarn install --frozen-lockfile
-#   cargo build
-true
-";
-
 /// Whether we're running inside a tmux client.
 fn in_tmux() -> bool {
     std::env::var("TMUX")
@@ -51,10 +38,9 @@ fn warm_in_window(ctx: &PoolCtx, new: bool, slot: Option<u32>) -> bool {
     let new_flag = if new { " --new" } else { "" };
     let slot_flag = slot.map(|n| format!(" --slot {n}")).unwrap_or_default();
     let runner = format!(
-        "{} wt pool warm --repo {}{new_flag}{slot_flag} --here; echo; echo '── warm {} done — press enter to close ──'; read",
+        "{} wt pool warm --repo {}{new_flag}{slot_flag} --here --hold",
         wt::shq(&self_exe),
         wt::shq(&ctx.repo),
-        ctx.repo
     );
     let cwd = wt::respawn_fallback(&ctx.worktree_dir, &session);
     if !wt::open_worktree_window_cmd_named_quiet(
@@ -151,47 +137,15 @@ fn warm_pool(cfg: &Config, ctx: &PoolCtx, here: bool, new: bool, slot: Option<u3
         slots: Vec::new(),
     };
 
-    // Does this repo have a `build.sh`? Only to decide whether there's anything to build (and to
-    // scaffold a template if absent) — the build itself is `workspan build`, which resolves the script
-    // the same way, so the pool can never drift from the command a human runs by hand.
+    // Never create a no-op build job: it would also make `verify` pass without running a build.
     let rctx = bn_core::resolver::Resolved {
         repo: ctx.repo.to_lowercase(),
         branch: "main".to_string(),
     };
-    let build = match bn_core::resolver::job_script(cfg, Some(&rctx), "build") {
-        Some((_, path)) => Some(path),
-        None => {
-            // Machine-independent `JobScope::Repo` tier — `<notes_dir_for(repo)>/jobs/<repo>/` —
-            // so a freshly scaffolded build.sh is immediately shared with every machine that
-            // syncs the notes repo, instead of landing in a per-machine copy nobody else sees.
-            let dir = cfg.notes_dir_for(&rctx.repo).join("jobs").join(&rctx.repo);
-            let _ = std::fs::create_dir_all(&dir);
-            let path = dir.join("build.sh");
-            // Atomic scaffold: write a temp sibling, mark it executable, then rename into place —
-            // an atomic swap on the same fs, so a concurrent reader (e.g. `workspan verify`/`workspan build`
-            // resolving this script) never sees a half-written build.sh, only the old file or the
-            // complete new one.
-            let tmp = dir.join(format!("build.sh.{}.tmp", std::process::id()));
-            let mut ok = std::fs::write(&tmp, BUILD_TEMPLATE).is_ok();
-            if ok {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
-                }
-                ok = std::fs::rename(&tmp, &path).is_ok();
-            }
-            if ok {
-                eprintln!("{YELLOW}Scaffolded build script: {}{NC}", path.display());
-                eprintln!(
-                    "{YELLOW}Fill in the install/build command, then re-run `wt pool warm` to install deps.{NC}"
-                );
-            } else {
-                let _ = std::fs::remove_file(&tmp);
-            }
-            None // template is a no-op this pass — just create the checkouts
-        }
-    };
+    let build = bn_core::resolver::job_script(cfg, Some(&rctx), "build");
+    if build.is_none() {
+        eprintln!("{YELLOW}No build job for {}; checking out only. Preview a recipe with `workspan cmd setup-workspan --dry-run`.{NC}", ctx.repo);
+    }
 
     // Never warm a slot that's in use or holds local work: a leased slot belongs to a running
     // agent, and a dirty slot has uncommitted changes — running build.sh in either is disruptive

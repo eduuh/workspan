@@ -421,6 +421,21 @@ class TmuxTests(RunTestCase):
         home = self.root / "home"
         (home / ".config/bn").mkdir(parents=True)
         (home / ".config/bn/repo").symlink_to(ROOT, target_is_directory=True)
+        launcher = home / ".config/bn/workspan"
+        launcher.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = tmux ] && [ \"$2\" = runs ]; then\n"
+            "  shift 2\n"
+            f"  exec /bin/sh {shlex.quote(str(INSPECTOR))} \"$@\"\n"
+            "elif [ \"$1\" = tmux ] && [ \"$2\" = popup ] && "
+            "[ \"$3\" = workspan ] && [ \"$4\" = tmux ] && [ \"$5\" = runs ]; then\n"
+            "  shift 5\n"
+            "  PATH=\"$PATH:$HOME/.local/bin:$HOME/.bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin\"\n"
+            f"  exec /bin/sh {shlex.quote(str(INSPECTOR))} \"$@\"\n"
+            "fi\n"
+            "exit 64\n"
+        )
+        launcher.chmod(0o700)
         self.env.update(HOME=str(home), TERM="xterm-256color")
         self.env.pop("TMUX", None)
         self.env.pop("TMUX_PANE", None)
@@ -548,7 +563,7 @@ class TmuxTests(RunTestCase):
         self.wait_for(b"Command runs:")
         os.write(self.master, b"\x1b")
 
-    def test_popup_initializes_tool_paths_through_configured_shell(self):
+    def test_popup_initializes_standard_user_tool_paths_without_shell_side_effects(self):
         local_bin = Path(self.env["HOME"]) / ".local/bin"
         local_bin.mkdir(parents=True)
         fzf = shutil.which("fzf")
@@ -574,9 +589,7 @@ class TmuxTests(RunTestCase):
         self.screen = b""
         os.write(self.master, b"\x02B")
         self.wait_for(b"No command runs in this worktree.")
-        self.assertEqual(
-            (Path(self.env["HOME"]) / "shell-started").read_text(), "initialized",
-        )
+        self.assertFalse((Path(self.env["HOME"]) / "shell-started").exists())
         os.write(self.master, b"\r")
 
 

@@ -40,105 +40,101 @@ jobs:
     # Self-hosted jobs use disposable station guests; Contabo is retired.
     # A pull request from a fork runs on GitHub-hosted ubuntu-latest instead: the repo is public,
     # and a stranger's PR must never execute on a self-hosted machine.
-    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
+    runs-on: &linux-runner ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
+    env:
+      CI_JOB_PARENT: /tmp
+      CI_JOB_ROOT: /tmp/workspan-ci-${{ github.run_id }}-${{ github.run_attempt }}-fmt
     steps:
-      - uses: actions/checkout@v4
+      - &checkout
+        uses: actions/checkout@v4
         env:
-          HOME: ${{ runner.temp }}/checkout-home-${{ github.job }}
-          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig-${{ github.job }}
+          HOME: ${{ runner.temp }}/checkout-home-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
         with:
           set-safe-directory: false
+          persist-credentials: false
+          fetch-depth: 2
 
-      # rust-toolchain.toml pins the version + components; `rustup show` installs it.
-      - name: Install Rust toolchain
-        run: |
-          # The Fedora self-hosted runners share one $HOME. A shared
-          # CARGO_HOME/RUSTUP_HOME lets concurrent jobs on different runners
-          # reinstall rustup and the pinned toolchain into the same tree at
-          # once, deleting rustc out from under a sibling build ("could not
-          # execute process .../rustc (never executed): No such file or
-          # directory"). Isolate the toolchain state per runner.
-          state="$HOME/ci-rust/$RUNNER_NAME"
-          mkdir -p "$state/cargo/bin" "$state/rustup"
-          echo "CARGO_HOME=$state/cargo" >> "$GITHUB_ENV"
-          echo "RUSTUP_HOME=$state/rustup" >> "$GITHUB_ENV"
-          export CARGO_HOME="$state/cargo" RUSTUP_HOME="$state/rustup"
-          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
-          export PATH="$CARGO_HOME/bin:$PATH"
-          if ! command -v rustup >/dev/null 2>&1; then
-            for proxy in "$CARGO_HOME/bin"/*; do
-              if [ -L "$proxy" ] && [ ! -e "$proxy" ]; then
-                rm -f "$proxy"
-              fi
-            done
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
-              sh -s -- -y --default-toolchain none --no-modify-path
-          fi
-          rustup show
+      # Fresh proxies per job avoid dangling links. Runners can share HOME but
+      # must never reinstall a pinned toolchain underneath another runner.
+      - &prepare-rustup-root
+        name: Create a private guest-local toolchain root
+        run: mkdir -m 700 "$CI_JOB_ROOT"
+      - &download-rustup
+        name: Download rustup for the Linux runner architecture
+        run: curl --proto '=https' --tlsv1.2 -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init" -o "$CI_JOB_ROOT/rustup-init"
+      - &download-rustup-checksum
+        name: Download the rustup checksum
+        run: curl --proto '=https' --tlsv1.2 -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init.sha256" -o "$CI_JOB_ROOT/rustup-init.sha256"
+      - &verify-rustup
+        name: Verify rustup before execution
+        working-directory: ${{ env.CI_JOB_ROOT }}
+        run: sha256sum -c rustup-init.sha256
+      - &enable-rustup
+        run: chmod 700 "$CI_JOB_ROOT/rustup-init"
+      - &install-rustup
+        name: Install job-local Rust proxies
+        run: env CARGO_HOME="$CI_JOB_ROOT/cargo" RUSTUP_HOME="$CI_JOB_ROOT/rustup" "$CI_JOB_ROOT/rustup-init" -y --default-toolchain none --no-modify-path
+      - &compile-helper
+        name: Build standalone runner helper with the pinned toolchain
+        run: env CARGO_HOME="$CI_JOB_ROOT/cargo" RUSTUP_HOME="$CI_JOB_ROOT/rustup" "$CI_JOB_ROOT/cargo/bin/rustc" --edition 2021 -D warnings scripts/ci.rs -o "$CI_JOB_ROOT/workspan-ci"
+      - &setup
+        name: Isolate Cargo and rustup
+        run: '"$CI_JOB_ROOT/workspan-ci" setup'
 
       - name: Format
         run: cargo fmt --all --check
+      - name: Format standalone CI helper
+        run: rustfmt --edition 2021 --check scripts/ci.rs
+
+  migration:
+    name: Rust migration gate
+    runs-on: *linux-runner
+    env:
+      CI_JOB_PARENT: /tmp
+      CI_JOB_ROOT: /tmp/workspan-ci-${{ github.run_id }}-${{ github.run_attempt }}-migration
+    steps:
+      - *checkout
+      - *prepare-rustup-root
+      - *download-rustup
+      - *download-rustup-checksum
+      - *verify-rustup
+      - *enable-rustup
+      - *install-rustup
+      - *compile-helper
+      - *setup
+      - &cache
+        name: Keep the per-runner build cache across checkouts
+        run: '"$CI_JOB_ROOT/workspan-ci" cache'
+      - name: Reject new non-Rust programs and stale allowances
+        env:
+          WORKSPAN_MIGRATION_BASE: ${{ github.event.pull_request.base.sha }}
+        run: cargo test --locked -p bn-e2e --test rust_migration
+      - name: Compile runner isolation tests
+        run: rustc --edition 2021 -D warnings --test scripts/ci.rs -o "$CI_JOB_ROOT/workspan-ci-tests"
+      - name: Test cache and sandbox cleanup offline
+        run: '"$CI_JOB_ROOT/workspan-ci-tests"'
 
   # The real merge gate. No `needs: fmt`, so it always runs regardless of formatting.
   test:
     name: clippy · test
     # Keep Linux explicit: a green check must not depend on which platform
     # happened to pick up the job. macOS needs a separate attributable lane.
-    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
+    runs-on: *linux-runner
+    env:
+      CI_JOB_PARENT: /tmp
+      CI_JOB_ROOT: /tmp/workspan-ci-${{ github.run_id }}-${{ github.run_attempt }}-test
     steps:
-      - uses: actions/checkout@v4
-        env:
-          HOME: ${{ runner.temp }}/checkout-home-${{ github.job }}
-          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig-${{ github.job }}
-        with:
-          set-safe-directory: false
-
-      # rust-toolchain.toml pins the version + components; `rustup show` installs it.
-      - name: Install Rust toolchain
-        run: |
-          # The Fedora self-hosted runners share one $HOME. A shared
-          # CARGO_HOME/RUSTUP_HOME lets concurrent jobs on different runners
-          # reinstall rustup and the pinned toolchain into the same tree at
-          # once, deleting rustc out from under a sibling build ("could not
-          # execute process .../rustc (never executed): No such file or
-          # directory"). Isolate the toolchain state per runner.
-          state="$HOME/ci-rust/$RUNNER_NAME"
-          mkdir -p "$state/cargo/bin" "$state/rustup"
-          echo "CARGO_HOME=$state/cargo" >> "$GITHUB_ENV"
-          echo "RUSTUP_HOME=$state/rustup" >> "$GITHUB_ENV"
-          export CARGO_HOME="$state/cargo" RUSTUP_HOME="$state/rustup"
-          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
-          export PATH="$CARGO_HOME/bin:$PATH"
-          if ! command -v rustup >/dev/null 2>&1; then
-            for proxy in "$CARGO_HOME/bin"/*; do
-              if [ -L "$proxy" ] && [ ! -e "$proxy" ]; then
-                rm -f "$proxy"
-              fi
-            done
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
-              sh -s -- -y --default-toolchain none --no-modify-path
-          fi
-          rustup show
-
-      # Keep this runner's build output between runs. checkout's default `git clean -ffdx` wipes
-      # target/, so every run compiled the workspace and all its dependencies from scratch: about
-      # 11 minutes of a 12-minute lane. The output now lives beside the per-runner toolchain and
-      # target/ links to it, so the checkout stays clean and target/debug/workspan still resolves.
-      # One runner runs one job at a time, so the directory is never shared by two builds at once.
-      # Over 50 GB, or with under 15 GB free on the runner's disk, it starts again from empty, so
-      # stale artifacts cannot grow without bound and a small runner keeps room for the build.
-      - name: Keep the build cache
-        run: |
-          cache="$HOME/ci-rust/$RUNNER_NAME/target"
-          free=$(df -Pm "$HOME" | awk 'NR == 2 { print $4 }')
-          if [ -d "$cache" ] && { [ "$(du -sm "$cache" | cut -f1)" -gt 50000 ] || [ "$free" -lt 15000 ]; }; then
-            echo "build cache over 50 GB, or ${free} MB free on the disk; starting again from empty"
-            rm -rf "$cache"
-          fi
-          mkdir -p "$cache"
-          rm -rf target
-          ln -s "$cache" target
-          echo "build cache: $cache ($(du -sh "$cache" | cut -f1))"
+      - *checkout
+      - *prepare-rustup-root
+      - *download-rustup
+      - *download-rustup-checksum
+      - *verify-rustup
+      - *enable-rustup
+      - *install-rustup
+      - *compile-helper
+      - *setup
+      - *cache
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -148,34 +144,32 @@ jobs:
 
       # Skills are read at run time, so a renamed subcommand or flag breaks them silently. Check
       # every `workspan ...` they cite against the binary this commit builds, and render each one.
+      - name: Build CLI for skill validation
+        run: cargo build -p bn-cli
+      - name: Codespace CLI
+        run: python3 scripts/test-codespace-cli.py
+      - name: Test skill command validation
+        run: python3 scripts/test-check-skill-commands.py
       - name: Skill commands and rendering
-        run: |
-          cargo build -p bn-cli
-          python3 scripts/test-codespace-cli.py
-          python3 scripts/test-check-skill-commands.py
-          python3 scripts/check-skill-commands.py
+        run: python3 scripts/check-skill-commands.py
 
   # Repo-wide structural gates that need no installed Rust toolchain — seconds, not minutes. Kept
   # separate from `test` so a structural failure never hides behind a clippy failure, and vice
   # versa.
   gates:
     name: gates · structure
-    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
+    runs-on: *linux-runner
     steps:
-      - uses: actions/checkout@v4
-        env:
-          HOME: ${{ runner.temp }}/checkout-home-${{ github.job }}
-          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig-${{ github.job }}
-        with:
-          set-safe-directory: false
+      - *checkout
 
       - name: Prompt-source ownership
         run: sh scripts/check-prompt-sources.sh
 
       - name: Command heartbeat regression
-        run: |
-          python3 scripts/test-command-heartbeat.py
-          python3 scripts/test-command-runs.py
+        run: python3 scripts/test-command-heartbeat.py
+
+      - name: Command run history regression
+        run: python3 scripts/test-command-runs.py
 
       - name: Installer toolchain discovery
         run: bash scripts/check-install-toolchain.sh
@@ -252,75 +246,32 @@ jobs:
   # look like a clippy failure.
   e2e:
     name: e2e · sandbox + tmux
-    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
+    runs-on: *linux-runner
+    env:
+      CI_JOB_PARENT: /tmp
+      CI_JOB_ROOT: /tmp/workspan-ci-${{ github.run_id }}-${{ github.run_attempt }}-e2e
     steps:
-      - uses: actions/checkout@v4
-        env:
-          HOME: ${{ runner.temp }}/checkout-home-${{ github.job }}
-          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig-${{ github.job }}
-        with:
-          set-safe-directory: false
+      - *checkout
+      - *prepare-rustup-root
+      - *download-rustup
+      - *download-rustup-checksum
+      - *verify-rustup
+      - *enable-rustup
+      - *install-rustup
+      - *compile-helper
+      - *setup
+      - *cache
 
       - name: Isolate E2E temporary files
-        run: |
-          root=$(mktemp -d "${RUNNER_TEMP:?}/workspan-e2e.XXXXXXXX")
-          echo "BN_E2E_TMPDIR=$root" >> "$GITHUB_ENV"
-          echo "TMPDIR=$root" >> "$GITHUB_ENV"
-
-      # Same per-runner toolchain isolation as `test`: the Fedora boxes share $HOME, and a shared
-      # CARGO_HOME/RUSTUP_HOME lets concurrent jobs delete rustc out from under each other.
-      - name: Install Rust toolchain
-        run: |
-          state="$HOME/ci-rust/$RUNNER_NAME"
-          mkdir -p "$state/cargo/bin" "$state/rustup"
-          echo "CARGO_HOME=$state/cargo" >> "$GITHUB_ENV"
-          echo "RUSTUP_HOME=$state/rustup" >> "$GITHUB_ENV"
-          export CARGO_HOME="$state/cargo" RUSTUP_HOME="$state/rustup"
-          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
-          export PATH="$CARGO_HOME/bin:$PATH"
-          if ! command -v rustup >/dev/null 2>&1; then
-            for proxy in "$CARGO_HOME/bin"/*; do
-              if [ -L "$proxy" ] && [ ! -e "$proxy" ]; then
-                rm -f "$proxy"
-              fi
-            done
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
-              sh -s -- -y --default-toolchain none --no-modify-path
-          fi
-          rustup show
-
-      # Keep this runner's build output between runs. checkout's default `git clean -ffdx` wipes
-      # target/, so every run compiled the workspace and all its dependencies from scratch: about
-      # 11 minutes of a 12-minute lane. The output now lives beside the per-runner toolchain and
-      # target/ links to it, so the checkout stays clean and target/debug/workspan still resolves.
-      # One runner runs one job at a time, so the directory is never shared by two builds at once.
-      # Over 50 GB, or with under 15 GB free on the runner's disk, it starts again from empty, so
-      # stale artifacts cannot grow without bound and a small runner keeps room for the build.
-      - name: Keep the build cache
-        run: |
-          cache="$HOME/ci-rust/$RUNNER_NAME/target"
-          free=$(df -Pm "$HOME" | awk 'NR == 2 { print $4 }')
-          if [ -d "$cache" ] && { [ "$(du -sm "$cache" | cut -f1)" -gt 50000 ] || [ "$free" -lt 15000 ]; }; then
-            echo "build cache over 50 GB, or ${free} MB free on the disk; starting again from empty"
-            rm -rf "$cache"
-          fi
-          mkdir -p "$cache"
-          rm -rf target
-          ln -s "$cache" target
-          echo "build cache: $cache ($(du -sh "$cache" | cut -f1))"
+        id: isolate
+        run: '"$CI_JOB_ROOT/workspan-ci" isolate'
 
       # The suite SKIPS individual cases when tmux is absent, which is right for a developer
       # laptop and wrong for a gate: a lane that silently skips its whole reason for existing
       # still reports green. Fail here instead, so "no tmux on the runner" is a visible infra
       # problem rather than an invisible loss of coverage.
       - name: Require tmux
-        run: |
-          command -v tmux >/dev/null 2>&1 || {
-            echo "tmux is not installed on $RUNNER_NAME — the e2e lane cannot cover its own" >&2
-            echo "subject matter. Install tmux on this runner rather than skipping the lane." >&2
-            exit 1
-          }
-          echo "runner=$RUNNER_NAME os=$(uname -s) $(tmux -V)"
+        run: tmux -V
 
       # The harness resolves target/debug/workspan (or $BN_E2E_BIN). A stale binary against fresh
       # config/prompts/*.md fails in confusing ways — the prompts are read at runtime while the
@@ -337,30 +288,5 @@ jobs:
       # Cancelled tests skip Drop. Only sweep this job's recorded private temp root: /tmp
       # is shared with developer sessions and other runner users.
       - name: Sweep leaked sandboxes
-        if: always()
-        run: |
-          root=${BN_E2E_TMPDIR:-}
-          [ -n "$root" ] || exit 0
-          case "${root##*/}" in
-            workspan-e2e.*) ;;
-            *) echo "refusing unrecognized E2E temp root" >&2; exit 1 ;;
-          esac
-          if [ "${root%/*}" != "${RUNNER_TEMP:?}" ] || [ -L "$root" ] || [ ! -d "$root" ]; then
-            echo "refusing E2E temp root outside this job" >&2
-            exit 1
-          fi
-          # `env -u TMUX -u TMUX_PANE` is not optional. $TMUX carries the socket path and tmux
-          # honours it over TMUX_TMPDIR, so a bare `TMUX_TMPDIR=… tmux kill-server` from a shell
-          # inside a tmux session kills the HOST server instead of the sandbox's. That is the
-          # precise failure this whole harness is built to prevent; the cleanup must not reintroduce
-          # it. See crates/bn-e2e/src/proof.rs.
-          for dir in "$root"/bn-e2e-*; do
-            if [ -L "$dir" ]; then
-              echo "refusing linked sandbox $dir" >&2
-              exit 1
-            fi
-            [ -d "$dir" ] || continue
-            env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$dir/tmux" tmux kill-server 2>/dev/null || true
-            rm -rf -- "$dir"
-            echo "swept $dir"
-          done
+        if: always() && steps.isolate.outcome == 'success'
+        run: '"$CI_JOB_ROOT/workspan-ci" sweep'

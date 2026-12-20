@@ -78,6 +78,8 @@ pub(super) fn preview(roots: &Roots, project: &str) {
     }
     if let Some(host) = project.strip_prefix("mesh:") {
         println!("{}\n", title(&format!("━━━ {host} (mesh) ━━━")));
+        super::mesh::preview(host);
+        println!("Ctrl-O: ports and live status.");
         println!("Enter: SSH into the machine's persistent tmux session.");
         println!("Remote tmux handles the keys; F12 returns to the local session.");
         return;

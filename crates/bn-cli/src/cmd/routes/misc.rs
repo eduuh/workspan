@@ -4,6 +4,79 @@ mod decompose;
 
 pub(super) fn route(cfg: &Config, action: CmdMisc, json: bool) {
     match action {
+        #[cfg(unix)]
+        CmdMisc::RehearseRelease {
+            directory,
+            legacy_home,
+            receipt,
+            scratch,
+            manifest_sha256,
+            revision,
+        } => {
+            let result = crate::cmd::release_install::rehearse(
+                &legacy_home,
+                &receipt,
+                &scratch,
+                &directory,
+                &manifest_sha256,
+                &revision,
+            );
+            crate::cmd::release_install::report("rehearse-release", result, json);
+        }
+        #[cfg(unix)]
+        CmdMisc::InstallRelease {
+            directory,
+            root,
+            manifest_sha256,
+            revision,
+            full,
+            apply,
+        } => {
+            let result = crate::cmd::release_install::install(
+                &root,
+                &directory,
+                &manifest_sha256,
+                &revision,
+                full,
+                apply,
+            );
+            crate::cmd::release_install::report("install-release", result, json);
+        }
+        #[cfg(unix)]
+        CmdMisc::RollbackRelease {
+            root,
+            manifest_sha256,
+            apply,
+        } => {
+            let result = crate::cmd::release_install::rollback(&root, &manifest_sha256, apply);
+            crate::cmd::release_install::report("rollback-release", result, json);
+        }
+        CmdMisc::VerifyRelease {
+            directory,
+            manifest_sha256,
+            stage,
+            revision,
+        } => {
+            let target = env!("BN_BUILD_TARGET");
+            let files = match (&stage, revision.as_deref()) {
+                (Some(dest), Some(sha)) => {
+                    crate::cmd::release_stage::stage(&directory, &manifest_sha256, sha, dest)
+                }
+                _ => bn_core::release::assets::verify(&directory, target, &manifest_sha256),
+            }
+            .unwrap_or_else(|e| fail_json(json, "verify-release", "integrity", &e.to_string()));
+            if json {
+                json_ok(
+                    "verify-release",
+                    serde_json::json!({"target": target, "archives": files, "stage": stage}),
+                );
+            } else {
+                println!("Verified {} release archives for {target}", files.len());
+                if let Some(dest) = stage {
+                    println!("Staged core binaries in {}", dest.display());
+                }
+            }
+        }
         CmdMisc::Build {
             json: build_json,
             name,

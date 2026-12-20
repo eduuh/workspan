@@ -1,11 +1,12 @@
 //! `workspan build` + target-context resolution helpers.
 use crate::*;
+use bn_core::cmds::build::{resolve, Target};
+use std::io;
+use std::path::Path;
 
-/// `workspan build [name] [--repo R --branch B] [-- <args…>]` — resolve the worktree's `<name>.sh`
-/// (default `build`) via the same branch → repo → global `job_script` lookup the cron uses, then
-/// run it in the current directory. Any trailing argv is forwarded to the script unchanged. This
-/// is the one build entry point: `wt pool warm` warms each slot by invoking this command, so the
-/// pool can never drift from what `workspan build` does.
+/// `workspan build [name] [--repo R --branch B] [-- <args…>]` resolves `<name>.sh` or `<name>.json`
+/// in branch → project → repo → global order. Scripts retain the caller's cwd. Project
+/// recipes run at the worktree root, even when invoked from a nested directory.
 ///
 /// An explicit `--repo`/`--branch` pair replaces cwd resolution, which is what lets the pool warm
 /// build a slot at all — a pool slot is a *detached* checkout, so `git branch --show-current` is
@@ -22,7 +23,12 @@ pub(crate) fn run_build_cmd(
     let ctx = match resolver::resolve_target(cfg, &cwd, repo, branch) {
         Ok(ctx) => ctx,
         Err(resolver::ContextError::PartialTarget) => {
-            return build_failure(json, "bad_target", "workspan build: --branch needs --repo", 2);
+            return build_failure(
+                json,
+                "bad_target",
+                "workspan build: --branch needs --repo",
+                2,
+            );
         }
         Err(resolver::ContextError::NotInGitRepo) => {
             return build_failure(
@@ -34,58 +40,69 @@ pub(crate) fn run_build_cmd(
         }
     };
     let job = name.as_deref().unwrap_or("build");
-    let Some((_scope, script)) = resolver::job_script(cfg, Some(&ctx), job) else {
-        let repo_dir = cfg.notes_dir_for(&ctx.repo).join("jobs").join(&ctx.repo);
-        return build_failure(
+    let result = match resolve(cfg, &ctx, job, &cwd) {
+        Ok(Some(Target::Script(script))) => launch(
+            std::process::Command::new("/bin/sh").arg(script).args(argv),
+            &cwd,
             json,
-            "missing_job",
-            &format!(
-                "workspan build: no '{job}' script for {} — create {}/{job}.sh (synced to every \
-                 machine through the notes repo), or, to commit it with the project's own git \
-                 history, {}/.bn/jobs/{job}.sh",
-                ctx.repo,
-                repo_dir.display(),
-                cwd.display()
-            ),
-            2,
-        );
-    };
-    // The cron runner's PATH, so tools the script shells out to (yarn, gh, `workspan` itself) resolve
-    // under a non-login shell.
-    let mut cmd = std::process::Command::new("/bin/sh");
-    cmd.arg(&script)
-        .args(argv)
-        .current_dir(&cwd)
-        .env("PATH", crate::cmd::cron::job_path());
-    if !json {
-        return match cmd.status() {
-            Ok(status) => status.code().unwrap_or(1),
-            Err(e) => build_failure(
-                false,
-                "io",
-                &format!("workspan build: failed to run {}: {e}", script.display()),
-                127,
-            ),
-        };
-    }
-    match cmd.output() {
-        Ok(output) => {
-            relay_build_output_to_stderr(&output.stdout, &output.stderr);
-            let code = output.status.code().unwrap_or(1);
-            println!(
-                "{}",
-                Envelope::success("build", serde_json::json!({ "job": job, "code": code }))
-                    .to_json()
+        ),
+        Ok(Some(Target::Declarative { recipe, cwd })) => recipe.execute(&cwd, argv, &mut |args| {
+            launch(
+                std::process::Command::new(&args[0]).args(&args[1..]),
+                &cwd,
+                json,
+            )
+        }),
+        Ok(None) => {
+            let repo_dir = cfg.notes_dir_for(&ctx.repo).join("jobs").join(&ctx.repo);
+            return build_failure(
+                json,
+                "missing_job",
+                &format!(
+                    "workspan build: no '{job}' script or recipe for {} — create {}/{job}.sh (synced to every \
+                     machine through the notes repo), or commit .bn/jobs/{job}.json in the project",
+                    ctx.repo,
+                    repo_dir.display(),
+                ),
+                2,
             );
+        }
+        Err(error) => Err(error),
+    };
+    match result {
+        Ok(code) => {
+            if json {
+                println!(
+                    "{}",
+                    Envelope::success("build", serde_json::json!({ "job": job, "code": code }))
+                        .to_json()
+                );
+            }
             code
         }
-        Err(e) => build_failure(
-            true,
-            "io",
-            &format!("workspan build: failed to run {}: {e}", script.display()),
-            127,
-        ),
+        Err(e) => {
+            let (reason, code) = match e.kind() {
+                io::ErrorKind::InvalidInput => ("bad_job", 2),
+                io::ErrorKind::NotFound => ("io", 127),
+                io::ErrorKind::PermissionDenied => ("io", 126),
+                _ => ("io", 1),
+            };
+            build_failure(json, reason, &format!("workspan build: {job}: {e}"), code)
+        }
     }
+}
+
+fn launch(cmd: &mut std::process::Command, cwd: &Path, json: bool) -> io::Result<i32> {
+    cmd.current_dir(cwd)
+        .env("PATH", crate::cmd::cron::job_path());
+    let status = if json {
+        let output = cmd.output()?;
+        relay_build_output_to_stderr(&output.stdout, &output.stderr);
+        output.status
+    } else {
+        cmd.status()?
+    };
+    Ok(status.code().unwrap_or(1))
 }
 
 fn build_failure(json: bool, code: &str, msg: &str, exit: i32) -> i32 {
@@ -114,9 +131,7 @@ pub(crate) fn target_ctx(
 ) -> Option<Resolved> {
     match target_ctx_result(cfg, repo, branch) {
         Ok(ctx) => Some(ctx),
-        Err(resolver::ContextError::PartialTarget) => {
-            fail("workspan: --branch needs --repo")
-        }
+        Err(resolver::ContextError::PartialTarget) => fail("workspan: --branch needs --repo"),
         Err(resolver::ContextError::NotInGitRepo) => None,
     }
 }

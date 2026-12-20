@@ -17,7 +17,7 @@ name: Release
 #      else; a cargo build is for developing workspan, never for running it.
 #
 # Versioning: the git TAG is the source of truth, never a commit. This workflow computes the next
-# version and passes it to the build as `BN_RELEASE_VERSION` (see crates/bn-cli/build.rs), so CI
+# version and passes it to the build as `BN_RELEASE_VERSION` (see crates/build-info.rs), so CI
 # never pushes a version-bump commit back to main. A bump commit would re-trigger this workflow,
 # which would bump again, forever. Cargo.toml's workspace version is the *floor*: raise it in an
 # ordinary PR to cut a minor or major, and patches flow from the tags on their own.
@@ -35,7 +35,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 # Releases are strictly serial. Two runs racing would compute the same next version from the same
 # latest tag and then fight over creating it. Never cancel a run in progress: a cancelled publish
@@ -46,6 +46,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  GH_REPO: ${{ github.repository }}
 
 jobs:
   # --- gate ---------------------------------------------------------------------------------
@@ -53,85 +54,64 @@ jobs:
   # the same fmt / clippy / test / web / gates / e2e jobs a pull request faces.
   ci:
     name: gate
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/ci.yml
 
   # --- version ------------------------------------------------------------------------------
   # Decide what this release is called, and whether there is anything to release at all.
   version:
     name: version
+    if: github.ref == 'refs/heads/main'
     runs-on: ${{ fromJSON(vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
+    env:
+      CI_JOB_ROOT: /tmp/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-version
+      CARGO_HOME: /tmp/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-version/cargo
+      RUSTUP_HOME: /tmp/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-version/rustup
     outputs:
       version: ${{ steps.next.outputs.version }}
       tag: ${{ steps.next.outputs.tag }}
       release: ${{ steps.next.outputs.release }}
     steps:
-      - uses: actions/checkout@v4
+      - &checkout
+        uses: actions/checkout@v4
         env:
-          HOME: ${{ runner.temp }}/checkout-home-${{ github.job }}
-          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig-${{ github.job }}
+          HOME: ${{ runner.temp }}/checkout-home-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
         with:
-          # Tags are the version store, so a shallow clone would compute v0.0.1 every time.
-          fetch-depth: 0
-          fetch-tags: true
+          ref: ${{ github.sha }}
           set-safe-directory: false
+
+      # The Linux station guests may have neither Rust nor a private HOME.
+      # Keep both toolchain and proxies local to the job; rust-toolchain.toml pins Rust.
+      - &prepare-rustup-root
+        name: Create a private guest-local toolchain root
+        run: mkdir -m 700 "$CI_JOB_ROOT"
+      - &download-rustup
+        name: Download rustup for the release runner
+        run: curl --proto '=https' --tlsv1.2 -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init" -o "$CI_JOB_ROOT/rustup-init"
+      - &download-rustup-checksum
+        name: Download the rustup checksum
+        run: curl --proto '=https' --tlsv1.2 -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init.sha256" -o "$CI_JOB_ROOT/rustup-init.sha256"
+      - &verify-rustup
+        name: Verify rustup before execution
+        working-directory: ${{ env.CI_JOB_ROOT }}
+        run: sha256sum -c rustup-init.sha256
+      - &enable-rustup
+        run: chmod 700 "$CI_JOB_ROOT/rustup-init"
+      - &install-rustup
+        name: Install job-local Rust proxies
+        run: '"$CI_JOB_ROOT/rustup-init" -y --default-toolchain none --no-modify-path'
+      - name: Test release orchestration with offline fixtures
+        run: '"$CARGO_HOME/bin/cargo" test --locked -p bn-core --example release_ci'
+      - &build-helper
+        name: Build CI release helper
+        run: '"$CARGO_HOME/bin/cargo" build --locked -p bn-core --example release_ci --target-dir target'
 
       - name: Compute the next version
         id: next
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-
-          # The floor: Cargo.toml's workspace version. Raising it in a PR is how a minor/major
-          # is cut; it is never lowered by this job and never written back.
-          floor=$(awk '/^\[workspace\.package\]/ { in_section = 1; next }
-                       /^\[/ { in_section = 0 }
-                       in_section && /^version *=/ { gsub(/[" ]/, "", $3); print $3; exit }' Cargo.toml)
-          if [ -z "$floor" ]; then
-            echo "::error::cannot read the workspace version from Cargo.toml" >&2
-            exit 1
-          fi
-
-          # The newest release we have already cut. `--sort=-v:refname` orders numerically, so
-          # v0.10.0 correctly beats v0.9.0 (a lexical sort would not).
-          latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1)
-          latest=${latest#v}
-          [ -n "$latest" ] || latest="0.0.0"
-
-          # An already-tagged commit must not cut a second version for identical source. But a tag
-          # is only "released" when its GitHub Release is published: a tag left behind without one
-          # (an older publish that pushed the tag and then failed to upload) is re-released under
-          # the same version, so re-running is how a stranded tag gets its release.
-          if existing=$(git tag --points-at HEAD -l 'v[0-9]*.[0-9]*.[0-9]*' | head -n1) &&
-             [ -n "$existing" ]; then
-            echo "version=${existing#v}" >> "$GITHUB_OUTPUT"
-            echo "tag=$existing" >> "$GITHUB_OUTPUT"
-            if [ "$(gh release view "$existing" --json isDraft -q .isDraft 2>/dev/null)" = "false" ]; then
-              echo "$GITHUB_SHA is already released as $existing — nothing to do"
-              echo "release=false" >> "$GITHUB_OUTPUT"
-            else
-              echo "::warning::$existing is tagged but has no published release — releasing it now"
-              echo "release=true" >> "$GITHUB_OUTPUT"
-            fi
-            exit 0
-          fi
-
-          # next = max(floor, latest + one patch). The floor wins only when it is genuinely
-          # ahead, so an un-bumped Cargo.toml simply means "keep taking patches".
-          IFS=. read -r lmaj lmin lpat <<<"$latest"
-          bumped="$lmaj.$lmin.$((lpat + 1))"
-          newest=$(printf '%s\n%s\n' "$floor" "$bumped" | sort -V | tail -n1)
-          if [ "$newest" = "$floor" ] && [ "$floor" != "$bumped" ]; then
-            next="$floor"
-          else
-            next="$bumped"
-          fi
-
-          echo "floor=$floor latest=v$latest -> releasing v$next"
-          echo "release=true" >> "$GITHUB_OUTPUT"
-          echo "version=$next" >> "$GITHUB_OUTPUT"
-          echo "tag=v$next" >> "$GITHUB_OUTPUT"
+        run: target/debug/examples/release_ci version
 
   # --- build --------------------------------------------------------------------------------
   # One leg per platform workspan is installed on. `fail-fast: false` so a broken platform reports its
@@ -149,14 +129,14 @@ jobs:
           # aarch64-apple-darwin is PAUSED: no self-hosted macOS runner is registered, and a matrix
           # leg with no runner queues forever — `publish` needs every leg, so it blocked the Linux
           # release too and nothing had published since the leg was added. Macs install via
-          # ./build.sh until a runner exists. To restore, re-register the Mac runner (labels:
-          # self-hosted, macOS, ARM64, bn-ci) and uncomment:
+          # ./build.sh until a runner exists. To restore, re-register the Mac runner with
+          # rustup, add the target to workspace.metadata.dist.targets, and uncomment:
           #
           # - target: aarch64-apple-darwin
           #   # GitHub-hosted macOS minutes bill at 10x on a private repo.
           #   runs-on: '["self-hosted","macOS","ARM64","bn-ci"]'
           #   # No dependency cache: this runner keeps its workspace between runs, so `target/`
-          #   # is already warm and sccache (scripts/rustc-wrapper) is installed on it.
+          #   # is already warm and sccache is installed on it.
           #   cache: false
           - target: x86_64-unknown-linux-gnu
             # 22.04, not latest: a binary linked against a newer glibc fails on older machines
@@ -170,40 +150,11 @@ jobs:
             cache: true
     runs-on: ${{ fromJSON(matrix.runs-on) }}
     steps:
-      - uses: actions/checkout@v4
-        env:
-          HOME: ${{ runner.temp }}/checkout-home-${{ github.job }}
-          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig-${{ github.job }}
-        with:
-          set-safe-directory: false
+      - *checkout
 
-      # rust-toolchain.toml pins the version + components; `rustup show` installs it.
-      # Toolchain state is per-runner: self-hosted runners can share $HOME, and a shared
-      # CARGO_HOME lets two concurrent jobs reinstall the toolchain into the same tree at once,
-      # deleting rustc out from under a sibling build.
+      # The hosted Ubuntu build image already has rustup and a private HOME.
       - name: Install Rust toolchain
-        shell: bash
-        run: |
-          state="$HOME/ci-rust/$RUNNER_NAME"
-          mkdir -p "$state/cargo/bin" "$state/rustup"
-          echo "CARGO_HOME=$state/cargo" >> "$GITHUB_ENV"
-          echo "RUSTUP_HOME=$state/rustup" >> "$GITHUB_ENV"
-          export CARGO_HOME="$state/cargo" RUSTUP_HOME="$state/rustup"
-          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
-          export PATH="$CARGO_HOME/bin:$PATH"
-          if ! command -v rustup >/dev/null 2>&1; then
-            # A rustup install whose own binary went missing leaves every shim behind as a
-            # dangling symlink, so `command -v cargo` succeeds against a broken file. Clear them
-            # before reinstalling rather than layering a new rustup over the wreckage.
-            for proxy in "$CARGO_HOME/bin"/*; do
-              if [ -L "$proxy" ] && [ ! -e "$proxy" ]; then
-                rm -f "$proxy"
-              fi
-            done
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
-              sh -s -- -y --default-toolchain none --no-modify-path
-          fi
-          rustup show
+        run: rustup show
 
       # Restore the compiled dependency graph. Keyed on Cargo.lock, so a lockfile change is the
       # only thing that forces a full rebuild; `restore-keys` still gives a partial hit when it
@@ -225,77 +176,26 @@ jobs:
             release-${{ matrix.target }}-
 
       - name: Build release binaries
-        shell: bash
         env:
           # The version this binary will report. Without it the build falls back to Cargo.toml's
           # floor, and every released workspan would claim the same version.
           BN_RELEASE_VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          # `dist`, not `release`: same optimisation, thin LTO instead of fat. The release
-          # profile funnels the whole workspace through one codegen unit and one LLVM thread,
-          # which is minutes of link time per platform on every merge for a binary that starts
-          # just as fast. See [profile.dist] in Cargo.toml.
-          cargo build --locked --profile dist --workspace --bins
+        run: cargo build --locked --profile dist --workspace --bins
 
       # cargo-dist's layout, kept because install.sh and every existing release already speak it:
       # one `<app>-<target>.tar.xz` per binary package, each holding a single
       # `<app>-<target>/` directory with the binary inside.
-      - name: Package
+      - name: Check the built revision and package release binaries
         id: package
-        shell: bash
-        run: |
-          set -euo pipefail
-          target="${{ matrix.target }}"
-          out="$RUNNER_TEMP/release-assets"
-          stage="$RUNNER_TEMP/release-stage"
-          rm -rf "$out" "$stage"
-          mkdir -p "$out" "$stage"
-
-          # Discover binaries from cargo metadata rather than hardcoding a list, so a new binary
-          # target in the workspace is published without anyone remembering to edit this file.
-          bins=$(cargo metadata --no-deps --format-version 1 |
-            jq -r '.packages[] as $package
-                   | $package.targets[]
-                   | select(.kind | index("bin"))
-                   | [$package.name, .name] | @tsv')
-          [ -n "$bins" ] || { echo "::error::the workspace has no binary targets" >&2; exit 1; }
-
-          while IFS=$'\t' read -r package binname; do
-            # A package with several binaries would collide on `<package>-<target>`; qualify
-            # those with the binary name and leave the common single-binary case alone.
-            count=$(printf '%s\n' "$bins" | awk -F'\t' -v p="$package" '$1 == p { n++ } END { print n + 0 }')
-            if [ "$count" -eq 1 ]; then app="$package"; else app="$package-$binname"; fi
-            bin="target/dist/$binname"
-            [ -x "$bin" ] || { echo "::error::$bin missing after the build" >&2; exit 1; }
-            mkdir -p "$stage/$app-$target"
-            cp "$bin" "$stage/$app-$target/$binname"
-            tar -cJf "$out/$app-$target.tar.xz" -C "$stage" "$app-$target"
-          done <<<"$bins"
-
-          # One checksum file per target, so the two platforms' files never collide when every
-          # leg's artifacts are merged into one directory for the release.
-          ( cd "$out" && shasum -a 256 ./*.tar.xz > "checksums-$target.txt" && ls -l )
-          echo "dir=$out" >> "$GITHUB_OUTPUT"
-
-      # Smoke test: prove the thing we are about to publish actually runs, and reports the
-      # version we told it to. A binary that cannot exec on its own build host will not exec on
-      # anyone else's, and this is the last point where that costs nothing to find out.
-      - name: Verify the built binary
-        shell: bash
-        run: |
-          set -euo pipefail
-          got=$(./target/dist/workspan --version)
-          echo "$got"
-          case "$got" in
-            *"${{ needs.version.outputs.version }}"*) ;;
-            *) echo "::error::built workspan reports '$got', expected version ${{ needs.version.outputs.version }}" >&2
-               exit 1 ;;
-          esac
+        env:
+          RELEASE_TARGET: ${{ matrix.target }}
+          BN_RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: cargo run --locked --profile dist -p bn-core --example release_assets
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: release-${{ matrix.target }}
+          name: release-${{ matrix.target }}-${{ steps.package.outputs.checksums_sha256 }}
           path: ${{ steps.package.outputs.dir }}
           if-no-files-found: error
           retention-days: 7
@@ -311,101 +211,36 @@ jobs:
   # same version and tries again; the final step proves the published release is complete.
   publish:
     name: publish
+    permissions:
+      contents: write
     needs:
       - version
       - build
     if: needs.version.outputs.release == 'true'
     runs-on: ${{ fromJSON(vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
     env:
-      GH_TOKEN: ${{ github.token }}
-      TAG: ${{ needs.version.outputs.tag }}
+      CI_JOB_ROOT: /tmp/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-publish
+      CARGO_HOME: /tmp/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-publish/cargo
+      RUSTUP_HOME: /tmp/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-publish/rustup
     steps:
-      - uses: actions/checkout@v4
-        env:
-          HOME: ${{ runner.temp }}/checkout-home-${{ github.job }}
-          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig-${{ github.job }}
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-          set-safe-directory: false
+      - *checkout
+      - *prepare-rustup-root
+      - *download-rustup
+      - *download-rustup-checksum
+      - *verify-rustup
+      - *enable-rustup
+      - *install-rustup
+      - *build-helper
 
       - name: Collect every platform's assets
         uses: actions/download-artifact@v8
         with:
           pattern: release-*
           path: assets
-          merge-multiple: true
+          merge-multiple: false
 
-      - name: Publish
-        shell: bash
-        run: |
-          set -euo pipefail
-          ls -l assets
-
-          # Built line by line rather than from a heredoc: a heredoc indented to sit inside this
-          # YAML block scalar keeps that indentation in its output, and four leading spaces turn
-          # every line of the release notes into a Markdown code block.
-          notes="$RUNNER_TEMP/notes.md"
-          {
-            printf 'Built from `main` @ `%s` after the full CI gate passed on that commit.\n\n' \
-              "$(git rev-parse --short "$GITHUB_SHA")"
-            printf 'Every asset below was built in this one run. A release exists only when every\n'
-            printf 'platform succeeds, so each machine installs the same commit.\n\n'
-            # Listed from what was actually uploaded, never hardcoded: a release that quietly
-            # lost a platform must not still claim to ship it.
-            for asset in assets/*.tar.xz; do
-              printf -- '- `%s`\n' "$(basename "$asset")"
-            done
-            printf '\nInstall or update:\n\n'
-            printf '    curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | bash\n\n' \
-              "$GITHUB_REPOSITORY"
-            printf 'Machines never compile workspan — `install.sh` downloads these assets from `releases/latest`.\n'
-          } > "$notes"
-
-          # Already published (a re-run that raced a finished one): nothing to redo.
-          if [ "$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null)" = "false" ]; then
-            echo "$TAG is already published"
-            exit 0
-          fi
-          # A draft left by a failed earlier attempt holds stale or partial assets; start clean.
-          # `--cleanup-tag` is not passed: a stranded tag being re-released must survive this.
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release delete "$TAG" --yes
-          fi
-
-          # Draft first, with every asset: a draft creates no tag, so nothing is visible yet and
-          # an upload that fails here strands nothing. `--target` pins the exact commit CI passed
-          # on; it is ignored when the tag already exists, which is the re-release case.
-          gh release create "$TAG" \
-            --draft \
-            --target "$GITHUB_SHA" \
-            --title "$TAG" \
-            --notes-file "$notes" \
-            assets/*
-
-          # Publishing is the one step that creates the tag. `--latest` is stated, not inferred:
-          # gh's default picks by date and semver, which silently hands the badge elsewhere the
-          # moment an old tag is re-cut.
-          gh release edit "$TAG" --draft=false --latest
-
-          echo "published $TAG"
-          echo "https://github.com/${{ github.repository }}/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
-
-      # Trust nothing: re-read the release from GitHub and prove it is published, tagged at the
-      # commit CI passed, and carries every asset this run built.
-      - name: Verify the release
-        shell: bash
-        run: |
-          set -euo pipefail
-          git fetch --quiet --force origin "refs/tags/$TAG:refs/tags/$TAG"
-          tagged=$(git rev-list -n1 "$TAG")
-          [ "$tagged" = "$GITHUB_SHA" ] ||
-            { echo "::error::$TAG points at $tagged, expected $GITHUB_SHA" >&2; exit 1; }
-          [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" = "false" ] ||
-            { echo "::error::$TAG is still a draft" >&2; exit 1; }
-          want=$(find assets -maxdepth 1 -type f -exec basename {} \; | sort)
-          have=$(gh release view "$TAG" --json assets -q '.assets[].name' | sort)
-          missing=$(comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$have"))
-          [ -z "$missing" ] ||
-            { echo "::error::$TAG is missing assets: $missing" >&2; exit 1; }
-          echo "$TAG verified: published at $GITHUB_SHA with $(printf '%s\n' "$want" | wc -l | tr -d ' ') assets"
+      - name: Validate artifacts, publish the draft and verify the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: target/debug/examples/release_ci publish

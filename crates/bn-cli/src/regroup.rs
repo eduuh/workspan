@@ -43,12 +43,47 @@ pub(crate) const ROUTES: &[(&str, &str, &[&str])] = &[
     ("setup", "shell-init", &["shell-init"]),
     ("setup", "mcp", &["mcp"]),
     ("setup", "completion", &["completion"]),
+    ("setup", "verify-release", &["verify-release"]),
+    #[cfg(unix)]
+    ("setup", "rehearse-release", &["rehearse-release"]),
+    #[cfg(unix)]
+    ("setup", "install-release", &["install-release"]),
+    #[cfg(unix)]
+    ("setup", "rollback-release", &["rollback-release"]),
     ("stats", "insights", &["insights"]),
     ("stats", "metrics", &["metrics"]),
     ("stats", "cost", &["cost"]),
     ("stats", "learnings", &["learnings"]),
     ("stats", "event", &["event"]),
     ("tmux", "status", &["tmux-status"]),
+    ("tmux", "tunnels", &["tmux-tunnels"]),
+    #[cfg(unix)]
+    ("tmux", "runs", &["tmux-runs"]),
+    ("tmux", "selection", &["tmux-selection"]),
+    #[cfg(unix)]
+    ("tmux", "save", &["tmux-save"]),
+    #[cfg(unix)]
+    ("tmux", "restore", &["tmux-restore"]),
+    #[cfg(unix)]
+    ("tmux", "log", &["tmux-log"]),
+    #[cfg(unix)]
+    ("tmux", "extract", &["tmux-extract"]),
+    #[cfg(unix)]
+    ("tmux", "hints", &["tmux-hints"]),
+    #[cfg(unix)]
+    ("tmux", "clipboard", &["tmux-clipboard"]),
+    #[cfg(unix)]
+    ("tmux", "popup", &["tmux-popup"]),
+    #[cfg(unix)]
+    ("tmux", "name-session", &["tmux-name-session"]),
+    #[cfg(unix)]
+    ("tmux", "diff", &["tmux-diff"]),
+    #[cfg(unix)]
+    ("tmux", "borders", &["tmux-borders"]),
+    #[cfg(unix)]
+    ("tmux", "close", &["tmux-close"]),
+    #[cfg(unix)]
+    ("tmux", "agent-shell", &["tmux-agent-shell"]),
     ("tmux", "git", &["tmux-git"]),
     ("tmux", "attn-count", &["tmux-attn-count"]),
     ("tmux", "done-badge", &["tmux-done-badge"]),

@@ -11,27 +11,38 @@ fn tunnel_session_migration_keeps_the_existing_pane() {
         return;
     }
     let home = tempfile::tempdir().unwrap();
-    let out = Command::new("sh")
-        .arg("-c")
-        .arg(
-            r#"tmux() { command tmux -f /dev/null -S "$HOME/tmux.sock" "$@"; }
-               trap 'tmux kill-server 2>/dev/null || true' EXIT
-               . "$1/lib/tunnel.sh"
-               tmux new-session -d -s bn-tunnels -n fixture 'sleep 30' || exit 1
-               before=$(tmux list-panes -t '=bn-tunnels' -F '#{pane_id}:#{pane_pid}')
-               session=$(bn_tunnel_session) || exit 1
-               [ "$session" = workspan-tunnels ] || exit 1
-               [ "$(tmux list-panes -t '=workspan-tunnels' -F '#{pane_id}:#{pane_pid}')" = "$before" ] || exit 1
-               tmux has-session -t '=bn-tunnels' 2>/dev/null && exit 1
-               [ "$(bn_tunnel_session)" = workspan-tunnels ]"#,
-        )
-        .arg("tunnel-test")
-        .arg(JOBS)
-        .env("HOME", home.path())
-        .env_remove("TMUX")
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
+    let env = bn_e2e::env::contract(home.path(), 0, "2026-01-15");
+    fs::create_dir_all(home.path().join("tmux")).unwrap();
+    fs::create_dir_all(home.path().join("home")).unwrap();
+    let tmux = |args: &[&str]| bn_e2e::proof::sandbox_tmux(&env, args).unwrap();
+    let start = tmux(&[
+        "new-session",
+        "-d",
+        "-s",
+        "bn-tunnels",
+        "-n",
+        "fixture",
+        "sleep",
+        "30",
+    ]);
+    assert!(start.status.success(), "{start:?}");
+    let panes = |session: &str| {
+        let result = tmux(&["list-panes", "-t", session, "-F", "#{pane_id}:#{pane_pid}"]);
+        assert!(result.status.success(), "{result:?}");
+        result.stdout
+    };
+    let before = panes("=bn-tunnels");
+    for _ in 0..2 {
+        assert_eq!(
+            mesh_sh(home.path(), "bn_tunnel_session").trim(),
+            "workspan-tunnels"
+        );
+        assert_eq!(panes("=workspan-tunnels"), before);
+        assert!(!tmux(&["has-session", "-t", "=bn-tunnels"]).status.success());
+    }
+    assert!(tmux(&["kill-session", "-t", "=workspan-tunnels"])
+        .status
+        .success());
 }
 
 /// Run `script` with lib/mesh.sh sourced and `$HOME` at `home`; its stdout.
@@ -42,6 +53,9 @@ fn mesh_sh(home: &std::path::Path, script: &str) -> String {
         // `$0` decides where lib/mesh.sh finds lib/tunnel.sh, as it does for a real job.
         .arg(format!("{JOBS}/mesh.sh"))
         .env("HOME", home)
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .env("TMUX_TMPDIR", home.join("tmux"))
         .env("BN_MESH_CONF", home.join("mesh.conf"))
         .output()
         .unwrap();

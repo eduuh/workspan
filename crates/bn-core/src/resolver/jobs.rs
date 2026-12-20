@@ -101,7 +101,7 @@ impl JobScope {
     }
 }
 
-/// One discovered job script.
+/// One discovered job script or JSON recipe.
 #[derive(Debug, Clone, Serialize)]
 pub struct JobRef {
     pub name: String,
@@ -242,39 +242,72 @@ pub fn agent_dirs(cfg: &Config, ctx: Option<&Resolved>) -> Vec<(JobScope, PathBu
     dirs
 }
 
-/// Resolve a job name to `<dir>/<job>.sh`, trying each tier in order. First match wins, so a
-/// branch job shadows a repo or global one of the same name. `None` if no tier has it.
+/// Resolve a job file in tier order. Scripts win over JSON only in the same tier.
+/// The returned path is for discovery, not necessarily an input to `sh`.
 pub fn job_script(cfg: &Config, ctx: Option<&Resolved>, job: &str) -> Option<(JobScope, PathBuf)> {
-    for (scope, dir) in job_dirs(cfg, ctx) {
-        let path = dir.join(format!("{job}.sh"));
-        if path.is_file() {
-            return Some((scope, path));
-        }
+    if Path::new(job).file_name().and_then(|s| s.to_str()) != Some(job) {
+        return None;
     }
-    None
+    job_dirs(cfg, ctx)
+        .into_iter()
+        .find_map(|(scope, dir)| job_in(&dir, job).map(|path| (scope, path)))
 }
 
-/// Every `*.sh` job across all tiers for `ctx`, tagged with its scope. Sorted by scope
+fn job_in(dir: &Path, job: &str) -> Option<PathBuf> {
+    let script = dir.join(format!("{job}.sh"));
+    if script.is_file() {
+        return Some(script);
+    }
+    let recipe = dir.join(format!("{job}.json"));
+    // Invalid recipes must fail visibly rather than silently running a lower tier.
+    match recipe.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => None,
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            None
+        }
+        _ => Some(recipe),
+    }
+}
+
+/// One winner per name in a single directory, for both dashboard and picker rows.
+pub fn job_files(dir: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names = std::collections::BTreeSet::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if matches!(
+            path.extension().and_then(|ext| ext.to_str()),
+            Some("sh" | "json")
+        ) {
+            if let Some(name) = path.file_stem().and_then(|s| s.to_str()) {
+                names.insert(name.to_owned());
+            }
+        }
+    }
+    names
+        .into_iter()
+        .filter_map(|name| job_in(dir, &name).map(|path| (name, path)))
+        .collect()
+}
+
+/// Every file-backed job across all tiers for `ctx`, tagged with its scope. Sorted by scope
 /// (branch first) then name. Names can repeat across tiers — the higher tier shadows on run.
 pub fn list_jobs(cfg: &Config, ctx: Option<&Resolved>) -> Vec<JobRef> {
     let mut out = Vec::new();
     for (scope, dir) in job_dirs(cfg, ctx) {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter_map(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .strip_suffix(".sh")
-                    .map(str::to_string)
-            })
-            .collect();
-        names.sort();
-        for name in names {
-            let path = dir.join(format!("{name}.sh")).display().to_string();
-            out.push(JobRef { name, scope, path });
+        for (name, path) in job_files(&dir) {
+            out.push(JobRef {
+                name,
+                scope,
+                path: path.display().to_string(),
+            });
         }
     }
     out

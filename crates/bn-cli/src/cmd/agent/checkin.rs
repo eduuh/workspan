@@ -26,15 +26,20 @@ pub(crate) fn schedule_bn_after(mins: i64, args: &[&str]) -> bool {
             .map(|o| o.status.success())
             .unwrap_or(false);
     }
-    let secs = (mins * 60).to_string();
-    std::process::Command::new("sh")
-        .args(["-c", "sleep \"$1\"; shift; exec \"$@\"", "bn-timer", &secs, &workspan])
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .is_ok()
+    let Some(seconds) = mins.checked_mul(60) else {
+        return false;
+    };
+    let ["watchdog", "fire", id] = args else {
+        return false;
+    };
+    bn_core::bn_subprocess::spawn_detached(&[
+        "watchdog",
+        "fire",
+        id,
+        "--delay-seconds",
+        &seconds.to_string(),
+    ])
+    .is_ok()
 }
 
 /// `workspan agent checkin <mins> "<note>"` — in `<mins>` minutes, deliver `<note>` to this worktree's

@@ -27,12 +27,13 @@ fn render(status: Option<&str>, age: Option<i64>) -> String {
                 .unwrap();
         }
     }
-    let output = Command::new("sh")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../config/workflow/bin/tmux-tunnels.sh"
-        ))
+    let output = Command::new(env!("CARGO_BIN_EXE_workspan"))
+        .args(["tmux", "tunnels"])
         .env("HOME", home.path())
+        .env("BN_SSH_DIR", home.path().join(".ssh"))
+        .env_remove("BN_TMUX_THEME")
+        .env_remove("BN_CONFIG")
+        .env_remove("BN_HOME")
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");

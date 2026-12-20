@@ -8,8 +8,10 @@ use std::process::Command;
 mod tests;
 
 pub fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    // Reads use the inventory's bare clone; tracking also targets a real checkout.
+    let bare = dir.extension().is_some_and(|ext| ext == "git") && dir.join("HEAD").is_file();
     let out = Command::new("git")
-        .arg("-C")
+        .arg(if bare { "--git-dir" } else { "-C" })
         .arg(dir)
         .args(args)
         .output()

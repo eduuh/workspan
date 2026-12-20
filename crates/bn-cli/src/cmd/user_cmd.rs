@@ -4,9 +4,43 @@ use crate::*;
 use bn_core::cmds;
 use bn_core::resolver::JobScope;
 
+mod args;
+#[cfg(unix)]
+mod run;
+#[cfg(unix)]
+mod runs;
+#[cfg(unix)]
+mod setup;
+#[cfg(unix)]
+mod window;
+
+/// The tmux status line and runs picker must never dispatch a worktree's `runs.sh`.
+pub(crate) fn tmux_runs(args: &[String]) -> i32 {
+    #[cfg(unix)]
+    {
+        let ctx = if args
+            .iter()
+            .any(|arg| arg == "--pick" || arg == "--rerun" || arg.starts_with("--rerun="))
+        {
+            std::env::current_dir()
+                .ok()
+                .and_then(|cwd| resolver::resolve(&Config::load(), &cwd).ok())
+        } else {
+            None
+        };
+        runs::parse(args, ctx.as_ref(), false)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = args;
+        eprintln!("workspan: command runs require a POSIX platform");
+        2
+    }
+}
+
 pub(crate) fn emit_inspected_timeline(read: bn_core::cmds::TimelineRead, json: bool) -> i32 {
-    match read.command(json).status() {
-        Ok(status) => status.code().unwrap_or(1),
+    match read.emit(json, std::io::stdout().lock(), std::io::stderr().lock()) {
+        Ok(code) => code,
         Err(error) => crate::fail_json(
             json,
             "inspect",
@@ -47,10 +81,30 @@ pub(crate) fn emit_cmd(
         return 0;
     }
     if cfg!(windows) {
-        eprintln!("workspan cmd: commands are sh scripts; not supported on native Windows");
+        eprintln!("workspan cmd: commands require a POSIX platform; use WSL on Windows");
         return 2;
     }
-    match cmds::command(&cmd, &args, &cwd, ctx.as_ref()).status() {
+    execute(&cmd, &args, &cwd, ctx.as_ref(), json)
+}
+
+fn execute(
+    cmd: &cmds::CmdRef,
+    args: &[String],
+    cwd: &std::path::Path,
+    ctx: Option<&Resolved>,
+    _json: bool,
+) -> i32 {
+    #[cfg(unix)]
+    if cmd.native {
+        return match cmd.name.as_str() {
+            "run" => run::parse(args, cwd, ctx),
+            "runs" => runs::parse(args, ctx, _json),
+            "setup-workspan" => setup::parse(args, cwd, ctx),
+            "window" => window::parse(args, cwd, ctx),
+            _ => unreachable!(),
+        };
+    }
+    match cmds::command(cmd, args, cwd, ctx).status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(e) => {
             eprintln!("workspan cmd: failed to run {}: {e}", cmd.path.display());
@@ -148,35 +202,38 @@ pub(crate) fn emit_pick(cfg: &Config) -> i32 {
     if std::io::stdin().read_line(&mut line).is_err() {
         return 1;
     }
-    let args = match split_args(line.trim()) {
+    let args = match args::split(line.trim_end_matches(['\r', '\n'])) {
         Ok(args) => args,
         Err(e) => {
             eprintln!("workspan cmd: {e}");
             return hold(2);
         }
     };
-    let code = match cmds::command(cmd, &args, &cwd, ctx.as_ref()).status() {
-        Ok(status) => status.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("workspan cmd: failed to run {}: {e}", cmd.path.display());
-            127
-        }
-    };
-    hold(code)
+    hold(execute(cmd, &args, &cwd, ctx.as_ref(), false))
 }
 
-/// One fzf row per command: `name<TAB>scope<TAB>description<TAB>path`. fzf shows the first three
-/// fields and previews the fourth, so the path never has to be parsed back out of display text.
+/// The first three fields are visible; the remaining fields are a direct preview invocation.
 fn pick_rows(all: &[cmds::CmdRef]) -> Vec<String> {
     let width = all.iter().map(|c| c.name.len()).max().unwrap_or(0);
+    let bat = bn_core::mcp::command_on_path("bat", &cmds::job_path());
     all.iter()
         .map(|c| {
+            let (tool, option, content) = if c.native {
+                (
+                    "printf",
+                    "%s\\n",
+                    c.usage.as_deref().unwrap_or(&c.name).to_owned(),
+                )
+            } else if bat {
+                ("bat", "--color=always", c.path.display().to_string())
+            } else {
+                ("cat", "--", c.path.display().to_string())
+            };
             format!(
-                "{:width$}\t{:7}\t{}\t{}",
+                "{:width$}\t{:7}\t{}\t{tool}\t{option}\t{content}",
                 c.name,
                 c.scope.label(),
-                c.description,
-                c.path.display()
+                cmds::display_text(&c.description),
             )
         })
         .collect()
@@ -187,8 +244,11 @@ fn fzf_with_preview(rows: &[String]) -> Option<String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let mut child = Command::new("fzf")
+        .env("PATH", cmds::job_path())
+        .env("BAT_STYLE", "plain")
         .args([
             "--reverse",
+            "--read0",
             "--delimiter",
             "\t",
             "--with-nth",
@@ -196,7 +256,7 @@ fn fzf_with_preview(rows: &[String]) -> Option<String> {
             "--header",
             "workspan cmd · enter runs, esc cancels",
             "--preview",
-            "bat --style=plain --color=always {4} 2>/dev/null || cat {4}",
+            "{4} {5} {6..}",
             "--preview-window",
             "right,55%,wrap",
         ])
@@ -204,7 +264,7 @@ fn fzf_with_preview(rows: &[String]) -> Option<String> {
         .stdout(Stdio::piped())
         .spawn()
         .ok()?;
-    let input = rows.join("\n");
+    let input = rows.join("\0");
     if let Some(mut stdin) = child.stdin.take() {
         std::thread::spawn(move || {
             let _ = stdin.write_all(input.as_bytes());
@@ -215,45 +275,9 @@ fn fzf_with_preview(rows: &[String]) -> Option<String> {
     (out.status.success() && !row.is_empty()).then_some(row)
 }
 
-/// Split a typed argument line the way the shell would (quotes, `$HOME`), by letting `sh` do it.
-fn split_args(line: &str) -> Result<Vec<String>, String> {
-    if line.is_empty() {
-        return Ok(Vec::new());
-    }
-    let out = std::process::Command::new("/bin/sh")
-        .arg("-c")
-        .arg(format!("set -- {line}\nprintf '%s\\0' \"$@\""))
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(format!(
-            "could not parse arguments: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    Ok(text
-        .strip_suffix('\0')
-        .map(|t| t.split('\0').map(str::to_string).collect())
-        .unwrap_or_default())
-}
-
 fn hold(code: i32) -> i32 {
     print!("\n[exit {code}] press enter to close");
     let _ = std::io::Write::flush(&mut std::io::stdout());
     let _ = std::io::stdin().read_line(&mut String::new());
     code
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    #[test]
-    fn typed_args_split_like_the_shell() {
-        assert_eq!(
-            super::split_args(r#"-n "two words" "" -- echo 'a b'"#).unwrap(),
-            ["-n", "two words", "", "--", "echo", "a b"]
-        );
-        assert!(super::split_args("").unwrap().is_empty());
-        assert!(super::split_args("\"unclosed").is_err());
-    }
 }

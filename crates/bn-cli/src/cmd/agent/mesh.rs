@@ -11,9 +11,8 @@
 //! The relayed call carries `BN_MSG_NO_MESH=1`, so a target that has gone by then is refused there
 //! instead of being bounced on to a third machine or back here.
 
-use std::io::Read;
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 pub(crate) mod directory;
 pub(crate) mod place;
@@ -25,11 +24,7 @@ pub(crate) const NO_MESH_ENV: &str = "BN_MSG_NO_MESH";
 /// once; one whose relay hangs would otherwise hold up the message.
 const LIVE_DEADLINE: Duration = Duration::from_secs(12);
 
-/// A remote non-login shell does not read the profile, so every place workspan installs to, and tmux's
-/// Homebrew prefix on a Mac, go on PATH by hand. `~/.local/bin` alone missed the default install
-/// (`~/.bn/bin`, or `~/.bin` on an older machine), and the host was skipped as "not found".
-pub(crate) const REMOTE_PATH: &str =
-    "export PATH=\"$HOME/.bn/bin:$HOME/.bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\";";
+pub(crate) use bn_core::worker::transport::REMOTE_PATH;
 
 /// Where the message went, or why it could not.
 pub(crate) enum Relay {
@@ -110,55 +105,33 @@ fn ssh(host: &str, remote: &str) -> Command {
     cmd
 }
 
-/// Wait for `child` until `deadline`, then kill it. Its stdout, when it finished in time.
-fn finish_by(mut child: Child, deadline: Instant) -> Option<String> {
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let mut out = String::new();
-                child.stdout.take()?.read_to_string(&mut out).ok()?;
-                return status.success().then_some(out);
-            }
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-}
-
 /// Every host's reply to `remote` (one ssh each, all at once); `None` for a host that did not
 /// answer in time or failed.
 pub(crate) fn ask_all(hosts: &[String], remote: &str) -> Vec<(String, Option<String>)> {
-    let deadline = Instant::now() + LIVE_DEADLINE;
-    // Collected on purpose: every ssh must be spawned before the first is waited on, or the hosts
-    // would be asked one after another instead of at once.
-    #[allow(clippy::needless_collect)]
-    let children: Vec<(String, Option<Child>)> = hosts
-        .iter()
-        .map(|h| {
-            let child = ssh(h, remote)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .ok();
-            (h.clone(), child)
-        })
-        .collect();
-    children
-        .into_iter()
-        .map(|(h, child)| {
-            let out = child.and_then(|c| finish_by(c, deadline));
-            (h, out)
-        })
-        .collect()
+    std::thread::scope(|scope| {
+        // Drain every peer while it runs; waiting for exit first deadlocks on a full pipe.
+        let mut replies = Vec::with_capacity(hosts.len());
+        for host in hosts {
+            replies.push(
+                scope.spawn(move || super::ssh_transport::query(host, remote, LIVE_DEADLINE)),
+            );
+        }
+        hosts
+            .iter()
+            .cloned()
+            .zip(replies.into_iter().map(|r| r.join().unwrap_or_default()))
+            .collect()
+    })
 }
 
 /// The remote command that delivers the message there, every argument quoted.
-pub(crate) fn remote_msg_command(target: &str, text: &str, sender: &str, wire: &super::steer::wire::Wire, as_json: bool) -> String {
+pub(crate) fn remote_msg_command(
+    target: &str,
+    text: &str,
+    sender: &str,
+    wire: &super::steer::wire::Wire,
+    as_json: bool,
+) -> String {
     let q = crate::wt::shq;
     let wire: String = wire.args().iter().map(|a| format!(" {}", q(a))).collect();
     format!(
@@ -182,14 +155,24 @@ pub(crate) const NOT_FOUND: i32 = 127;
 
 /// Hand the message to `host`'s own `workspan agent msg`, in one ssh: that machine finds the pane,
 /// pastes, submits and confirms locally, with no round trip per key. Its exit code.
-pub(crate) fn send_to(host: &str, target: &str, text: &str, sender: &str, wire: &super::steer::wire::Wire, as_json: bool) -> i32 {
+pub(crate) fn send_to(
+    host: &str,
+    target: &str,
+    text: &str,
+    sender: &str,
+    wire: &super::steer::wire::Wire,
+    as_json: bool,
+) -> i32 {
     let run = |wire: &super::steer::wire::Wire| {
-        ssh(host, &remote_msg_command(target, text, sender, wire, as_json))
-            .stdin(Stdio::null())
-            .status()
-            .ok()
-            .and_then(|s| s.code())
-            .unwrap_or(1)
+        ssh(
+            host,
+            &remote_msg_command(target, text, sender, wire, as_json),
+        )
+        .stdin(Stdio::null())
+        .status()
+        .ok()
+        .and_then(|s| s.code())
+        .unwrap_or(1)
     };
     let mut code = run(wire);
     // A workspan there older than message ids refuses the flags as a usage error (exit 2) before
@@ -205,7 +188,13 @@ pub(crate) fn send_to(host: &str, target: &str, text: &str, sender: &str, wire: 
 
 /// Find the one tunnel host with `target` live and deliver the message through its own bn.
 /// `None` when relaying is off here (this call was itself relayed) or there are no tunnel hosts.
-pub(crate) fn relay(target: &str, text: &str, sender: &str, wire: &super::steer::wire::Wire, as_json: bool) -> Option<Relay> {
+pub(crate) fn relay(
+    target: &str,
+    text: &str,
+    sender: &str,
+    wire: &super::steer::wire::Wire,
+    as_json: bool,
+) -> Option<Relay> {
     if std::env::var_os(NO_MESH_ENV).is_some() {
         return None;
     }
@@ -325,14 +314,27 @@ mod tests {
 
     #[test]
     fn the_relayed_command_quotes_everything_and_stops_further_relays() {
-        let wire = super::super::steer::wire::Wire { id: Some("m1-2".into()), ask: true, reply_to: None };
+        let wire = super::super::steer::wire::Wire {
+            id: Some("m1-2".into()),
+            ask: true,
+            reply_to: None,
+        };
         let cmd = remote_msg_command("bn:feat-a", "it's done; see $PR", "bn:coord", &wire, true);
         assert!(
             cmd.contains("BN_MSG_NO_MESH=1 workspan agent msg 'bn:feat-a' --json --from 'bn:coord' '--id' 'm1-2' '--ask' -- "),
             "{cmd}"
         );
         assert!(cmd.ends_with(&crate::wt::shq("it's done; see $PR")));
-        let plain = remote_msg_command("bn:feat-a", "-starts with a dash", "bn:coord", &Default::default(), false);
-        assert!(plain.ends_with("--from 'bn:coord' -- '-starts with a dash'"), "{plain}");
+        let plain = remote_msg_command(
+            "bn:feat-a",
+            "-starts with a dash",
+            "bn:coord",
+            &Default::default(),
+            false,
+        );
+        assert!(
+            plain.ends_with("--from 'bn:coord' -- '-starts with a dash'"),
+            "{plain}"
+        );
     }
 }
