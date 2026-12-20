@@ -33,18 +33,21 @@ jobs:
     name: prune old artifacts + caches
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ${{ fromJSON(vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
+    env:
+      CI_JOB_ROOT: /tmp/workspan-maint-${{ github.run_id }}-${{ github.run_attempt }}-cleanup
     steps:
       # Fetch just the two public files at this run's SHA without contents access.
+      - name: Create a private guest-local toolchain root
+        run: mkdir -m 700 "$CI_JOB_ROOT"
       - name: Fetch maintenance source and toolchain pin
-        run: |
-          root="$(mktemp -d "/tmp/workspan-maint-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-XXXXXX")"
-          printf 'CI_JOB_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
-          curl --proto '=https' --tlsv1.2 -fsSL --fail-early -o "$root/ci_maintenance.rs" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci_maintenance.rs" -o "$root/rust-toolchain.toml" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/rust-toolchain.toml"
+        run: curl --proto '=https' --tlsv1.2 -fsSL --fail-early -o "$CI_JOB_ROOT/ci_maintenance.rs" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci_maintenance.rs" -o "$CI_JOB_ROOT/rust-toolchain.toml" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/rust-toolchain.toml"
       - name: Download rustup for Linux x64
-        run: |
-          curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$CI_JOB_ROOT/rustup-init"
-          curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256 -o "$CI_JOB_ROOT/rustup-init.sha256"
-          (cd "$CI_JOB_ROOT" && sha256sum -c rustup-init.sha256)
+        run: curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$CI_JOB_ROOT/rustup-init"
+      - name: Download the rustup checksum
+        run: curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256 -o "$CI_JOB_ROOT/rustup-init.sha256"
+      - name: Verify rustup before execution
+        working-directory: ${{ env.CI_JOB_ROOT }}
+        run: sha256sum -c rustup-init.sha256
       - run: chmod 700 "$CI_JOB_ROOT/rustup-init"
       - name: Install job-local Rust proxies
         run: env CARGO_HOME="$CI_JOB_ROOT/cargo" RUSTUP_HOME="$CI_JOB_ROOT/rustup" "$CI_JOB_ROOT/rustup-init" -y --default-toolchain none --no-modify-path

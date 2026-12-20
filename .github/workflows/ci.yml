@@ -41,6 +41,9 @@ jobs:
     # A pull request from a fork runs on GitHub-hosted ubuntu-latest instead: the repo is public,
     # and a stranger's PR must never execute on a self-hosted machine.
     runs-on: &linux-runner ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
+    env:
+      CI_JOB_PARENT: /tmp
+      CI_JOB_ROOT: /tmp/workspan-ci-${{ github.run_id }}-${{ github.run_attempt }}-fmt
     steps:
       - &checkout
         uses: actions/checkout@v4
@@ -54,17 +57,19 @@ jobs:
 
       # Fresh proxies per job avoid dangling links. Runners can share HOME but
       # must never reinstall a pinned toolchain underneath another runner.
+      - &prepare-rustup-root
+        name: Create a private guest-local toolchain root
+        run: mkdir -m 700 "$CI_JOB_ROOT"
       - &download-rustup
         name: Download rustup for Linux x64
-        run: |
-          root="$(mktemp -d "/tmp/workspan-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-XXXXXX")"
-          {
-            printf 'CI_JOB_PARENT=/tmp\n'
-            printf 'CI_JOB_ROOT=%s\n' "$root"
-          } >> "$GITHUB_ENV"
-          curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$root/rustup-init"
-          curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256 -o "$root/rustup-init.sha256"
-          (cd "$root" && sha256sum -c rustup-init.sha256)
+        run: curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$CI_JOB_ROOT/rustup-init"
+      - &download-rustup-checksum
+        name: Download the rustup checksum
+        run: curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256 -o "$CI_JOB_ROOT/rustup-init.sha256"
+      - &verify-rustup
+        name: Verify rustup before execution
+        working-directory: ${{ env.CI_JOB_ROOT }}
+        run: sha256sum -c rustup-init.sha256
       - &enable-rustup
         run: chmod 700 "$CI_JOB_ROOT/rustup-init"
       - &install-rustup
@@ -85,9 +90,15 @@ jobs:
   migration:
     name: Rust migration gate
     runs-on: *linux-runner
+    env:
+      CI_JOB_PARENT: /tmp
+      CI_JOB_ROOT: /tmp/workspan-ci-${{ github.run_id }}-${{ github.run_attempt }}-migration
     steps:
       - *checkout
+      - *prepare-rustup-root
       - *download-rustup
+      - *download-rustup-checksum
+      - *verify-rustup
       - *enable-rustup
       - *install-rustup
       - *compile-helper
@@ -110,9 +121,15 @@ jobs:
     # Keep Linux explicit: a green check must not depend on which platform
     # happened to pick up the job. macOS needs a separate attributable lane.
     runs-on: *linux-runner
+    env:
+      CI_JOB_PARENT: /tmp
+      CI_JOB_ROOT: /tmp/workspan-ci-${{ github.run_id }}-${{ github.run_attempt }}-test
     steps:
       - *checkout
+      - *prepare-rustup-root
       - *download-rustup
+      - *download-rustup-checksum
+      - *verify-rustup
       - *enable-rustup
       - *install-rustup
       - *compile-helper
@@ -230,9 +247,15 @@ jobs:
   e2e:
     name: e2e · sandbox + tmux
     runs-on: *linux-runner
+    env:
+      CI_JOB_PARENT: /tmp
+      CI_JOB_ROOT: /tmp/workspan-ci-${{ github.run_id }}-${{ github.run_attempt }}-e2e
     steps:
       - *checkout
+      - *prepare-rustup-root
       - *download-rustup
+      - *download-rustup-checksum
+      - *verify-rustup
       - *enable-rustup
       - *install-rustup
       - *compile-helper
