@@ -16,25 +16,18 @@ fn main() -> Result<()> {
     if env::var("GITHUB_ACTIONS")? != "true" {
         return Err("this helper runs only in GitHub Actions".into());
     }
-    let temp = absolute_path("RUNNER_TEMP")?;
-    if !temp.symlink_metadata()?.is_dir() {
-        return Err("refusing linked or invalid runner temp directory".into());
-    }
+    let runner_temp = absolute_path("RUNNER_TEMP")?;
+    let temp = job_root(&runner_temp)?;
     match env::args().nth(1).as_deref() {
         Some("setup") => {
-            let state = runner_state()?;
-            let cargo = state.join("cargo");
-            let rustup = state.join("rustup");
+            let cargo = temp.join("cargo");
+            let rustup = temp.join("rustup");
             ensure_directory(&cargo)?;
             ensure_directory(&rustup)?;
             let mut vars = append("GITHUB_ENV")?;
             writeln!(vars, "CARGO_HOME={}", cargo.display())?;
             writeln!(vars, "RUSTUP_HOME={}", rustup.display())?;
-            writeln!(
-                append("GITHUB_PATH")?,
-                "{}",
-                temp.join("ci-cargo/bin").display()
-            )?;
+            writeln!(append("GITHUB_PATH")?, "{}", cargo.join("bin").display())?;
         }
         Some("cache") => {
             let workspace = absolute_path("GITHUB_WORKSPACE")?;
@@ -59,6 +52,27 @@ fn main() -> Result<()> {
         _ => return Err("expected setup, cache, isolate or sweep".into()),
     }
     Ok(())
+}
+
+fn job_root(temp: &Path) -> Result<PathBuf> {
+    let root = absolute_path("CI_JOB_ROOT")?;
+    validate_job_root(temp, &root)
+}
+
+fn validate_job_root(temp: &Path, root: &Path) -> Result<PathBuf> {
+    let name = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("invalid CI job root")?;
+    if root.parent() != Some(temp) || !name.starts_with("workspan-ci-") {
+        return Err("refusing CI job root outside runner temp".into());
+    }
+    ensure_directory(root)?;
+    let metadata = root.symlink_metadata()?;
+    if !metadata.is_dir() || metadata.mode() & 0o777 != 0o700 {
+        return Err("refusing linked or non-private CI job root".into());
+    }
+    Ok(root.to_owned())
 }
 
 fn absolute_path(key: &str) -> Result<PathBuf> {

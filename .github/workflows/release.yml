@@ -63,6 +63,10 @@ jobs:
     name: version
     if: github.ref == 'refs/heads/main'
     runs-on: ${{ fromJSON(vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
+    env:
+      CI_JOB_ROOT: ${{ runner.temp }}/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      CARGO_HOME: ${{ runner.temp }}/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/cargo
+      RUSTUP_HOME: ${{ runner.temp }}/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/rustup
     outputs:
       version: ${{ steps.next.outputs.version }}
       tag: ${{ steps.next.outputs.tag }}
@@ -71,8 +75,8 @@ jobs:
       - &checkout
         uses: actions/checkout@v4
         env:
-          HOME: ${{ runner.temp }}/checkout-home-${{ github.job }}
-          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig-${{ github.job }}
+          HOME: ${{ runner.temp }}/checkout-home-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
         with:
           ref: ${{ github.sha }}
           set-safe-directory: false
@@ -81,21 +85,16 @@ jobs:
       # Keep both toolchain and proxies local to the job; rust-toolchain.toml pins Rust.
       - &download-rustup
         name: Download rustup for the release runner
-        run: curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$RUNNER_TEMP/rustup-init"
+        run: install -d -m 700 "$CI_JOB_ROOT" && curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$CI_JOB_ROOT/rustup-init"
       - &enable-rustup
-        run: chmod 700 "$RUNNER_TEMP/rustup-init"
+        run: chmod 700 "$CI_JOB_ROOT/rustup-init"
       - &install-rustup
         name: Install job-local Rust proxies
-        env: &rust-home
-          CARGO_HOME: ${{ runner.temp }}/release-cargo
-          RUSTUP_HOME: ${{ runner.temp }}/release-rustup
-        run: '"$RUNNER_TEMP/rustup-init" -y --default-toolchain none --no-modify-path'
+        run: '"$CI_JOB_ROOT/rustup-init" -y --default-toolchain none --no-modify-path'
       - name: Test release orchestration with offline fixtures
-        env: *rust-home
         run: '"$CARGO_HOME/bin/cargo" test --locked -p bn-core --example release_ci'
       - &build-helper
         name: Build CI release helper
-        env: *rust-home
         run: '"$CARGO_HOME/bin/cargo" build --locked -p bn-core --example release_ci --target-dir target'
 
       - name: Compute the next version

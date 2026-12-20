@@ -41,12 +41,14 @@ jobs:
     # A pull request from a fork runs on GitHub-hosted ubuntu-latest instead: the repo is public,
     # and a stranger's PR must never execute on a self-hosted machine.
     runs-on: &linux-runner ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
+    env: &job-env
+      CI_JOB_ROOT: ${{ runner.temp }}/workspan-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
     steps:
       - &checkout
         uses: actions/checkout@v4
         env:
-          HOME: ${{ runner.temp }}/checkout-home-${{ github.job }}
-          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig-${{ github.job }}
+          HOME: ${{ runner.temp }}/checkout-home-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/gitconfig-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
         with:
           set-safe-directory: false
           persist-credentials: false
@@ -56,18 +58,18 @@ jobs:
       # must never reinstall a pinned toolchain underneath another runner.
       - &download-rustup
         name: Download rustup for Linux x64
-        run: curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$RUNNER_TEMP/rustup-init"
+        run: install -d -m 700 "$CI_JOB_ROOT" && curl --proto '=https' --tlsv1.2 -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$CI_JOB_ROOT/rustup-init"
       - &enable-rustup
-        run: chmod 700 "$RUNNER_TEMP/rustup-init"
+        run: chmod 700 "$CI_JOB_ROOT/rustup-init"
       - &install-rustup
         name: Install job-local Rust proxies
-        run: env CARGO_HOME="$RUNNER_TEMP/ci-cargo" RUSTUP_HOME="$HOME/ci-rust/$RUNNER_NAME/rustup" "$RUNNER_TEMP/rustup-init" -y --default-toolchain none --no-modify-path
+        run: env CARGO_HOME="$CI_JOB_ROOT/cargo" RUSTUP_HOME="$CI_JOB_ROOT/rustup" "$CI_JOB_ROOT/rustup-init" -y --default-toolchain none --no-modify-path
       - &compile-helper
         name: Build standalone runner helper with the pinned toolchain
-        run: env CARGO_HOME="$RUNNER_TEMP/ci-cargo" RUSTUP_HOME="$HOME/ci-rust/$RUNNER_NAME/rustup" "$RUNNER_TEMP/ci-cargo/bin/rustc" --edition 2021 -D warnings scripts/ci.rs -o "$RUNNER_TEMP/workspan-ci"
+        run: env CARGO_HOME="$CI_JOB_ROOT/cargo" RUSTUP_HOME="$CI_JOB_ROOT/rustup" "$CI_JOB_ROOT/cargo/bin/rustc" --edition 2021 -D warnings scripts/ci.rs -o "$CI_JOB_ROOT/workspan-ci"
       - &setup
         name: Isolate Cargo and rustup
-        run: '"$RUNNER_TEMP/workspan-ci" setup'
+        run: '"$CI_JOB_ROOT/workspan-ci" setup'
 
       - name: Format
         run: cargo fmt --all --check
@@ -77,6 +79,7 @@ jobs:
   migration:
     name: Rust migration gate
     runs-on: *linux-runner
+    env: *job-env
     steps:
       - *checkout
       - *download-rustup
@@ -86,15 +89,15 @@ jobs:
       - *setup
       - &cache
         name: Keep the per-runner build cache across checkouts
-        run: '"$RUNNER_TEMP/workspan-ci" cache'
+        run: '"$CI_JOB_ROOT/workspan-ci" cache'
       - name: Reject new non-Rust programs and stale allowances
         env:
           WORKSPAN_MIGRATION_BASE: ${{ github.event.pull_request.base.sha }}
         run: cargo test --locked -p bn-e2e --test rust_migration
       - name: Compile runner isolation tests
-        run: rustc --edition 2021 -D warnings --test scripts/ci.rs -o "$RUNNER_TEMP/workspan-ci-tests"
+        run: rustc --edition 2021 -D warnings --test scripts/ci.rs -o "$CI_JOB_ROOT/workspan-ci-tests"
       - name: Test cache and sandbox cleanup offline
-        run: '"$RUNNER_TEMP/workspan-ci-tests"'
+        run: '"$CI_JOB_ROOT/workspan-ci-tests"'
 
   # The real merge gate. No `needs: fmt`, so it always runs regardless of formatting.
   test:
@@ -102,6 +105,7 @@ jobs:
     # Keep Linux explicit: a green check must not depend on which platform
     # happened to pick up the job. macOS needs a separate attributable lane.
     runs-on: *linux-runner
+    env: *job-env
     steps:
       - *checkout
       - *download-rustup
@@ -134,6 +138,7 @@ jobs:
   gates:
     name: gates · structure
     runs-on: *linux-runner
+    env: *job-env
     steps:
       - *checkout
 
@@ -222,6 +227,7 @@ jobs:
   e2e:
     name: e2e · sandbox + tmux
     runs-on: *linux-runner
+    env: *job-env
     steps:
       - *checkout
       - *download-rustup
@@ -233,7 +239,7 @@ jobs:
 
       - name: Isolate E2E temporary files
         id: isolate
-        run: '"$RUNNER_TEMP/workspan-ci" isolate'
+        run: '"$CI_JOB_ROOT/workspan-ci" isolate'
 
       # The suite SKIPS individual cases when tmux is absent, which is right for a developer
       # laptop and wrong for a gate: a lane that silently skips its whole reason for existing
@@ -258,4 +264,4 @@ jobs:
       # is shared with developer sessions and other runner users.
       - name: Sweep leaked sandboxes
         if: always() && steps.isolate.outcome == 'success'
-        run: '"$RUNNER_TEMP/workspan-ci" sweep'
+        run: '"$CI_JOB_ROOT/workspan-ci" sweep'

@@ -110,3 +110,17 @@ fn cache_reuse_and_eviction_never_follow_a_redirected_cache() {
     assert!(cache(&state, &root, |_| Ok((51_000, 10_000))).is_err());
     assert!(state.is_dir());
 }
+
+#[test]
+fn job_roots_are_private_direct_children_of_runner_temp() {
+    let fixture = Fixture::new("job-root");
+    let root = fixture.0.join("workspan-ci-7-test");
+    let actual = validate_job_root(&fixture.0, &root).unwrap();
+    assert_eq!(actual, root);
+    assert_eq!(actual.symlink_metadata().unwrap().mode() & 0o777, 0o700);
+    assert!(validate_job_root(
+        &fixture.0,
+        &fixture.0.join("other").join("workspan-ci-escape")
+    )
+    .is_err());
+}
