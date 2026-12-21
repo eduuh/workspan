@@ -86,6 +86,9 @@ jobs:
         run: cargo fmt --all --check
       - name: Format standalone CI helper
         run: rustfmt --edition 2021 --check scripts/ci.rs
+      - name: Remove the job-local toolchain root
+        if: always()
+        run: rm -rf --one-file-system -- "$CI_JOB_ROOT"
 
   migration:
     name: Rust migration gate
@@ -114,6 +117,9 @@ jobs:
         run: rustc --edition 2021 -D warnings --test scripts/ci.rs -o "$CI_JOB_ROOT/workspan-ci-tests"
       - name: Test cache and sandbox cleanup offline
         run: '"$CI_JOB_ROOT/workspan-ci-tests"'
+      - name: Remove the job-local toolchain root
+        if: always()
+        run: rm -rf --one-file-system -- "$CI_JOB_ROOT"
 
   # The real merge gate. No `needs: fmt`, so it always runs regardless of formatting.
   test:
@@ -152,6 +158,9 @@ jobs:
         run: python3 scripts/test-check-skill-commands.py
       - name: Skill commands and rendering
         run: python3 scripts/check-skill-commands.py
+      - name: Remove the job-local toolchain root
+        if: always()
+        run: rm -rf --one-file-system -- "$CI_JOB_ROOT"
 
   # Repo-wide structural gates that need no installed Rust toolchain — seconds, not minutes. Kept
   # separate from `test` so a structural failure never hides behind a clippy failure, and vice
@@ -290,3 +299,6 @@ jobs:
       - name: Sweep leaked sandboxes
         if: always() && steps.isolate.outcome == 'success'
         run: '"$CI_JOB_ROOT/workspan-ci" sweep'
+      - name: Remove the job-local toolchain root
+        if: always()
+        run: rm -rf --one-file-system -- "$CI_JOB_ROOT"

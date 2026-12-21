@@ -60,3 +60,6 @@ jobs:
           HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: '"$CI_JOB_ROOT/maintenance" cancel'
+      - name: Remove the job-local toolchain root
+        if: always()
+        run: rm -rf --one-file-system -- "$CI_JOB_ROOT"
