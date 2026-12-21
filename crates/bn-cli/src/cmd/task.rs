@@ -111,6 +111,7 @@ pub(crate) fn emit_task_list(cfg: &Config, view: TaskView, repo: Option<&str>, a
     let today = today();
 
     let items = select_tasks(&file, view, &scope, &today);
+    let live = live_agents_for(cfg, items.iter().map(|(_, t)| *t));
 
     if as_json
         && json_ok(
@@ -119,7 +120,18 @@ pub(crate) fn emit_task_list(cfg: &Config, view: TaskView, repo: Option<&str>, a
                 "view": match view { TaskView::Today => "today", TaskView::All => "all" },
                 "repo": match &scope { RepoScope::Any => None, RepoScope::Named(r) => Some(r.clone()) },
                 "today": today,
-                "tasks": items.iter().map(|(_, t)| t.to_json(&today)).collect::<Vec<_>>(),
+                "tasks": items.iter().map(|(_, t)| {
+                    let mut v = t.to_json(&today);
+                    v["session"] = match find_live(&live, t) {
+                        Some(a) => serde_json::json!({
+                            "id": a.session_id,
+                            "harness": a.harness,
+                            "state": a.state,
+                        }),
+                        None => serde_json::Value::Null,
+                    };
+                    v
+                }).collect::<Vec<_>>(),
             }),
         )
     {
@@ -146,9 +158,18 @@ pub(crate) fn emit_task_list(cfg: &Config, view: TaskView, repo: Option<&str>, a
             .unwrap_or_default();
         // The store spans repos now, so *where* a task lives is part of every row, not a
         // `--all`-only extra the way `[branch]` used to be.
-        let repo = t
-            .meta("repo")
-            .map(|r| format!("  [{r}]"))
+        let repo = match (t.meta("repo"), t.meta("branch")) {
+            (Some(r), Some(b)) => format!("  [{r}:{b}]"),
+            (Some(r), None) => format!("  [{r}]"),
+            (None, Some(b)) => format!("  [:{b}]"),
+            (None, None) => String::new(),
+        };
+        let session = find_live(&live, t)
+            .map(|a| {
+                let id = a.session_id.as_deref().map_or("-", |s| &s[..s.len().min(8)]);
+                let harness = a.harness.as_deref().unwrap_or("agent");
+                format!("  session:{id} {harness} {}", a.state)
+            })
             .unwrap_or_default();
         // Mark work carried over from an earlier day, so an overdue task doesn't read as fresh.
         let day = match t.meta("day") {
@@ -158,15 +179,38 @@ pub(crate) fn emit_task_list(cfg: &Config, view: TaskView, repo: Option<&str>, a
             None => String::new(),
         };
         println!(
-            "{}  {}{}{}{}{}",
+            "{}  {}{}{}{}{}{}",
             t.id().unwrap_or("?"),
             pri,
             t.summary(),
             due,
             day,
-            repo
+            repo,
+            session
         );
     }
+}
+
+/// Live agents, fetched only when some listed task is bound to a branch — the join is a tmux and
+/// session-log sweep, wasted on a list with nothing to match.
+fn live_agents_for<'a>(
+    cfg: &Config,
+    mut tasks: impl Iterator<Item = &'a bn_core::todo::Task>,
+) -> Vec<crate::agent_live::LiveView> {
+    if tasks.any(|t| t.meta("branch").is_some()) {
+        crate::agent_live::collect(cfg, 300, 900)
+    } else {
+        Vec::new()
+    }
+}
+
+fn find_live<'a>(
+    live: &'a [crate::agent_live::LiveView],
+    task: &bn_core::todo::Task,
+) -> Option<&'a crate::agent_live::LiveView> {
+    let (repo, branch) = (task.meta("repo")?, task.meta("branch")?);
+    let target = format!("{}:{}", repo.to_lowercase(), branch.to_lowercase());
+    live.iter().find(|a| a.target == target)
 }
 
 pub(crate) fn emit_task_add(
