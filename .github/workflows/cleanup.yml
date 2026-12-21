@@ -61,3 +61,6 @@ jobs:
           ARTIFACT_AGE_DAYS: ${{ github.event.inputs.artifact_age_days }}
           CACHE_AGE_DAYS: ${{ github.event.inputs.cache_age_days }}
         run: '"$CI_JOB_ROOT/maintenance" cleanup'
+      - name: Remove the job-local toolchain root
+        if: always()
+        run: rm -rf --one-file-system -- "$CI_JOB_ROOT"

@@ -112,6 +112,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: target/debug/examples/release_ci version
+      - name: Remove the job-local toolchain root
+        if: always()
+        run: rm -rf --one-file-system -- "$CI_JOB_ROOT"
 
   # --- build --------------------------------------------------------------------------------
   # One leg per platform workspan is installed on. `fail-fast: false` so a broken platform reports its
@@ -244,3 +247,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: target/debug/examples/release_ci publish
+      - name: Remove the job-local toolchain root
+        if: always()
+        run: rm -rf --one-file-system -- "$CI_JOB_ROOT"

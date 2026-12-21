@@ -35,6 +35,20 @@ class RunnerRoutingTests(unittest.TestCase):
                 self.assertTrue(labels.issubset(station), labels)
                 self.assertFalse(labels.issubset(contabo), labels)
 
+    def test_every_job_toolchain_root_is_removed_when_the_job_ends(self):
+        # Each root holds a ~1.5 GB rustup/cargo install on the runner's shared /tmp tmpfs;
+        # leaving them behind filled station's /tmp and failed every job on it.
+        cleanup = '      - name: Remove the job-local toolchain root\n        if: always()\n        run: rm -rf --one-file-system -- "$CI_JOB_ROOT"'
+        jobs = [
+            (path.name, job)
+            for path in (REPO / ".github/workflows").glob("*.yml")
+            for job in re.split(r"\n(?=  [A-Za-z0-9_-]+:\n)", path.read_text())
+            if "CI_JOB_ROOT:" in job
+        ]
+        self.assertTrue(jobs)
+        for name, job in jobs:
+            with self.subTest(workflow=name, job=job.split(":", 1)[0].strip()):
+                self.assertIn(cleanup, job)
 
 class ScriptTest(unittest.TestCase):
     def setUp(self):
