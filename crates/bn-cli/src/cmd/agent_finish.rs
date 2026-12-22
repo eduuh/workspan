@@ -99,7 +99,8 @@ mod tests {
         assert!(ok, "git {args:?}");
     }
 
-    /// A clone on a pushed feature branch, level with origin/main.
+    /// A clone on a pushed feature branch, level with origin/main. Callers hold `env_lock()`:
+    /// `git` is found on `PATH`, which other tests replace with a git-less stub dir under it.
     fn clone() -> (tempfile::TempDir, std::path::PathBuf) {
         let t = tempfile::tempdir().unwrap();
         let bare = t.path().join("o.git");
@@ -130,6 +131,7 @@ mod tests {
 
     #[test]
     fn uncommitted_work_is_refused() {
+        let _env = bn_core::test_support::env_lock();
         let (_t, w) = clone();
         std::fs::write(w.join("f"), "x").unwrap();
         let (r, calls) = run_finish(&w, Some("a1"));
@@ -139,6 +141,7 @@ mod tests {
 
     #[test]
     fn attn_without_commits_reports_notes_only() {
+        let _env = bn_core::test_support::env_lock();
         let (_t, w) = clone();
         let (r, calls) = run_finish(&w, Some("a1"));
         assert_eq!(r, Ok(()));
@@ -147,6 +150,7 @@ mod tests {
 
     #[test]
     fn agent_without_commits_is_refused() {
+        let _env = bn_core::test_support::env_lock();
         let (_t, w) = clone();
         let (r, _) = run_finish(&w, None);
         assert!(r.unwrap_err().contains("report-only"));
@@ -154,6 +158,7 @@ mod tests {
 
     #[test]
     fn agent_with_commits_pushes_and_reports_the_pr() {
+        let _env = bn_core::test_support::env_lock();
         let (_t, w) = clone();
         sh(&w, &["commit", "-q", "--allow-empty", "-m", "feat: x"]);
         let (r, calls) = run_finish(&w, None);
