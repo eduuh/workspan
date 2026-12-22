@@ -4,7 +4,7 @@ use bn_core::worker::transport::{RealSshRunner, SshRun};
 use bn_core::{events, pool, tmux};
 use serde::{Deserialize, Serialize};
 use std::io::{Error, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Snapshot {
@@ -58,7 +58,7 @@ pub(super) fn snapshot(cfg: &Config, repo: &str) -> Result<Snapshot> {
             ts: r.ts,
             exit_code: r.exit_code,
         });
-    let windows = tmux::tmux_raw(&[
+    let mut windows = tmux::tmux_raw(&[
         "list-windows",
         "-a",
         "-F",
@@ -71,7 +71,8 @@ pub(super) fn snapshot(cfg: &Config, repo: &str) -> Result<Snapshot> {
         (!state.is_empty() || target.contains(":app-") || target.contains(":debug-"))
             .then(|| target.to_string())
     })
-    .collect();
+    .collect::<Vec<_>>();
+    windows.extend(compute_windows(&bn_core::worker::registry_path(), repo));
     Ok(Snapshot {
         version: env!("BN_VERSION").into(),
         revision: env!("BN_GIT_SHA").into(),
@@ -82,6 +83,33 @@ pub(super) fn snapshot(cfg: &Config, repo: &str) -> Result<Snapshot> {
         last_build,
         windows,
     })
+}
+
+// Native apps and compute jobs run on the orch tmux server, so the window listing above misses
+// them. Read-only: a peer without a worker registry has none.
+fn compute_windows(db: &Path, repo: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    if !db.is_file() {
+        return found;
+    }
+    if db.with_extension("apps").join(format!("{repo}.json")).is_file() {
+        found.push(format!("app:{repo}"));
+    }
+    let attempts = bn_core::worker::registry::Registry::open(db)
+        .and_then(|reg| reg.list())
+        .unwrap_or_default();
+    for attempt in attempts {
+        let active = matches!(
+            attempt.state,
+            bn_core::worker::registry::AttemptState::Queued
+                | bn_core::worker::registry::AttemptState::Running
+        );
+        match attempt.attempt_id.strip_prefix("compute-") {
+            Some(id) if active && !id.starts_with("app-") => found.push(format!("compute:{id}")),
+            _ => {}
+        }
+    }
+    found
 }
 
 fn hosts() -> Vec<String> {
@@ -273,5 +301,37 @@ pub(crate) fn upgrade(
         );
     } else {
         println!("{host}: {}", message.replace(char::is_control, ""));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_windows;
+    use bn_core::worker::registry::{AdmissionRequest, Registry};
+
+    #[test]
+    fn fleet_lists_native_apps_and_active_compute_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("registry.db");
+        assert!(compute_windows(&db, "repo").is_empty());
+        let mut reg = Registry::open(&db).unwrap();
+        for id in ["compute-build-1", "compute-app-1", "agent-1"] {
+            let request = AdmissionRequest {
+                attempt_id: id.into(),
+                tmux_session: id.into(),
+                node: "node".into(),
+                task: "task".into(),
+                request_id: id.into(),
+                memory_estimate_mb: 1,
+            };
+            reg.admit(&request, &|| Some(4096), &|_, _| false).unwrap();
+        }
+        std::fs::create_dir(db.with_extension("apps")).unwrap();
+        std::fs::write(db.with_extension("apps").join("repo.json"), "{}").unwrap();
+        assert_eq!(
+            compute_windows(&db, "repo"),
+            ["app:repo", "compute:build-1"]
+        );
+        assert_eq!(compute_windows(&db, "other"), ["compute:build-1"]);
     }
 }
