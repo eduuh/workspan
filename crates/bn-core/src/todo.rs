@@ -107,8 +107,8 @@ impl Token {
     }
 
     /// Classify one whitespace-delimited token. `+x`/`@x` need a non-empty tail; a `key:value`
-    /// needs an identifier key (`[A-Za-z][A-Za-z0-9_-]*`) and a value that does not start with
-    /// `/` — the guard that keeps `https://…` a plain word rather than a bogus `https:` pair.
+    /// needs an identifier key (`[A-Za-z][A-Za-z0-9_-]*`) and a non-empty value that does not start
+    /// with `/` — the guard that keeps `https://…` a plain word rather than a bogus `https:` pair.
     /// The value itself may contain further colons, so `key:pr-queue:bn#51` round-trips whole.
     fn classify(tok: &str) -> Token {
         if let Some(p) = tok.strip_prefix('+') {
@@ -143,8 +143,9 @@ fn split_meta(tok: &str) -> Option<(String, String)> {
     {
         return None;
     }
-    if val.starts_with('/') {
-        return None; // e.g. https://… — keep it a Word
+    // `https://…`, and a word ending in a colon (`Glance:`), are prose rather than pairs.
+    if val.is_empty() || val.starts_with('/') {
+        return None;
     }
     Some((key.to_string(), val.to_string()))
 }
