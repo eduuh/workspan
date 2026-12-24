@@ -33,7 +33,8 @@ Your assignment: **{{task}}**
    the same or newer versions, close the older one:
    `gh pr close <n> --comment "Superseded by #<newer> (dep-prs)" --delete-branch`.
 3. Act on each line's action, as below.
-4. **Green and patch/minor:** `gh pr merge <n> --squash --delete-branch`. If the branch is behind
+4. **Green and patch/minor:** `scripts/pr-merge.sh <n>` when the repo has it (it refuses anything
+   not green), else `gh pr merge <n> --squash --delete-branch`. If the branch is behind
    or conflicts, comment `@dependabot rebase` (Renovate: tick its rebase box) and come back to it
    at the end of the pass.
 5. **Red:** `gh pr checkout <n>`, read the failing check's log (`gh run view --log-failed`), and
