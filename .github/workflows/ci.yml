@@ -40,7 +40,7 @@ jobs:
     # Self-hosted jobs use disposable station guests; Contabo is retired.
     # A pull request from a fork runs on GitHub-hosted ubuntu-latest instead: the repo is public,
     # and a stranger's PR must never execute on a self-hosted machine.
-    runs-on: &linux-runner ubuntu-latest
+    runs-on: &linux-runner ${{ fromJSON(github.event.pull_request.head.repo.fork && '"ubuntu-latest"' || vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
     env:
       CI_JOB_PARENT: /tmp
       CI_JOB_ROOT: /tmp/workspan-ci-${{ github.run_id }}-${{ github.run_attempt }}-fmt
