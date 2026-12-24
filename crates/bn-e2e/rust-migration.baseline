@@ -20,6 +20,8 @@ program scripts/install-workspan.sh
 program scripts/rustc-wrapper
 
 # CI and release orchestration -> Rust developer tooling
+program config/workflow/bin/ci-mac-runner.sh
+program config/workflow/ci-guest/provision.sh
 program scripts/cleanup-actions-storage.sh
 program scripts/release-pr.py
 
