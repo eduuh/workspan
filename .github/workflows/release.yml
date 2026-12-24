@@ -215,6 +215,7 @@ jobs:
   publish:
     name: publish
     permissions:
+      actions: read
       contents: write
     needs:
       - version
@@ -236,11 +237,11 @@ jobs:
       - *build-helper
 
       - name: Collect every platform's assets
-        uses: actions/download-artifact@v8
-        with:
-          pattern: release-*
-          path: assets
-          merge-multiple: false
+        # Not actions/download-artifact: it drops the per-artifact directory when only one
+        # artifact matches, and the publisher reads the target and digest from that name.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p 'release-*' -D assets
 
       - name: Validate artifacts, publish the draft and verify the release
         env:
