@@ -170,16 +170,15 @@ jobs:
     runs-on: *linux-runner
     steps:
       - *checkout
-      # Ubuntu's tmux is below workspan's floor, and it has no fzf.
+      # Ubuntu's own tmux is below workspan's floor, and its image has no fzf.
       - &hosted-tools
         name: Install tmux and fzf on a GitHub-hosted runner
         if: runner.environment == 'github-hosted'
-        run: |
-          run_as_root() { sudo "$@"; }
-          source scripts/install-tmux.sh
-          bn_install_tmux_build_deps apt
-          sudo apt-get install -y fzf
-          bn_install_tmux_from_source
+        run: /home/linuxbrew/.linuxbrew/bin/brew install tmux fzf
+      - &hosted-tools-path
+        name: Put them on PATH
+        if: runner.environment == 'github-hosted'
+        run: sudo ln -s /home/linuxbrew/.linuxbrew/bin/tmux /home/linuxbrew/.linuxbrew/bin/fzf /usr/local/bin/
 
       - name: Prompt-source ownership
         run: sh scripts/check-prompt-sources.sh
@@ -272,6 +271,7 @@ jobs:
     steps:
       - *checkout
       - *hosted-tools
+      - *hosted-tools-path
       - *prepare-rustup-root
       - *download-rustup
       - *download-rustup-checksum
