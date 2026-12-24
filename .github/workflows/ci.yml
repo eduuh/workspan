@@ -170,6 +170,16 @@ jobs:
     runs-on: *linux-runner
     steps:
       - *checkout
+      # Ubuntu's tmux is below workspan's floor, and it has no fzf.
+      - &hosted-tools
+        name: Install tmux and fzf on a GitHub-hosted runner
+        if: runner.environment == 'github-hosted'
+        run: |
+          run_as_root() { sudo "$@"; }
+          source scripts/install-tmux.sh
+          bn_install_tmux_build_deps apt
+          sudo apt-get install -y fzf
+          bn_install_tmux_from_source
 
       - name: Prompt-source ownership
         run: sh scripts/check-prompt-sources.sh
@@ -261,6 +271,7 @@ jobs:
       CI_JOB_ROOT: /tmp/workspan-ci-${{ github.run_id }}-${{ github.run_attempt }}-e2e
     steps:
       - *checkout
+      - *hosted-tools
       - *prepare-rustup-root
       - *download-rustup
       - *download-rustup-checksum
