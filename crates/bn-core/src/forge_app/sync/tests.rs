@@ -318,3 +318,37 @@ fn sync_routes_by_area_and_repo_alias_and_marks_area_on_the_way_down() {
     assert_eq!(pulled.meta("area"), Some("sokoni"));
     assert_eq!(run(&env.cfg, None).unwrap().uploaded, 0);
 }
+
+#[test]
+fn sync_keeps_title_words_ending_in_a_colon_in_both_directions() {
+    let mut env = ForgeEnv::new("todo-sync-colon-words", vec![]).unwrap();
+    env.cfg.tasks_provider = TaskProviderKind::ForgeSync;
+    env.cfg.tasks_forge_goal = Some("g-inbox".into());
+    let store = crate::task_store::task_store(&env.cfg);
+    let title = "Glance: quick wins: rebuild widget";
+    store
+        .append(&Task::new_todo(
+            "t1",
+            &format!("{title} repo:homelab"),
+            None,
+            "",
+            "manual",
+            "2026-12-24",
+        ))
+        .unwrap();
+
+    assert_eq!(run(&env.cfg, None).unwrap().uploaded, 1);
+    assert_eq!(env.fake.rows.lock().unwrap()[0].title, title);
+
+    {
+        let mut rows = env.fake.rows.lock().unwrap();
+        rows[0].title = "Registry: point the tile at it".into();
+        rows[0].version += 1;
+    }
+    assert_eq!(run(&env.cfg, None).unwrap().downloaded, 1);
+    let file = store.load().unwrap();
+    assert_eq!(
+        file.tasks().next().unwrap().summary(),
+        "Registry: point the tile at it"
+    );
+}
