@@ -637,7 +637,7 @@ mod tests {
 
         let text = repair_task_text(&failing("main-sync"), Some(tail));
         assert!(text.contains("could not create main worktree"));
-        assert!(!text.contains("error:main-sync- big.mono: main worktree → origin/main"));
+        assert!(!text.contains("error:main-sync: big.mono: main worktree → origin/main"));
     }
 
     #[test]
@@ -650,6 +650,6 @@ mod tests {
             ),
         );
 
-        assert!(text.contains("error:main-sync- big.mono: main worktree → origin/main"));
+        assert!(text.contains("error:main-sync: big.mono: main worktree → origin/main"));
     }
 }
