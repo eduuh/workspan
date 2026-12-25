@@ -18,7 +18,7 @@ NOREPLY = "1+t@users.noreply.github.com"
 
 
 class RunnerRoutingTests(unittest.TestCase):
-    def test_self_hosted_defaults_require_station_not_retired_contabo(self):
+    def test_jobs_default_to_github_hosted_runners(self):
         workflows = REPO / ".github/workflows"
         selectors = [
             line
@@ -27,13 +27,9 @@ class RunnerRoutingTests(unittest.TestCase):
             if "runs-on:" in line and "fromJSON(" in line and "CI_RUNNER" in line
         ]
         self.assertTrue(selectors)
-        station = {"self-hosted", "Linux", "X64", "bn-ci", "station"}
-        contabo = {"self-hosted", "Linux", "X64", "bn-ci", "contabo"}
         for selector in selectors:
             with self.subTest(selector=selector):
-                labels = set(json.loads(re.search(r"\|\| '(\[[^']+\])'", selector)[1]))
-                self.assertTrue(labels.issubset(station), labels)
-                self.assertFalse(labels.issubset(contabo), labels)
+                self.assertRegex(selector, r"vars\.CI_RUNNER \|\| '\"ubuntu-latest\"'\)")
 
     def test_every_job_toolchain_root_is_removed_when_the_job_ends(self):
         # Each root holds a ~1.5 GB rustup/cargo install on the runner's shared /tmp tmpfs;
