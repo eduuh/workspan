@@ -38,7 +38,7 @@ rows=$(for repo in $repos; do
   gh pr list -R "$OWNER/$repo" --author "$OWNER" --state open --limit 100 \
     --json number,title,isDraft,mergeable,headRefName,updatedAt,statusCheckRollup,url 2>/dev/null \
   | jq -r --arg repo "$repo" --arg quiet "$quiet_since" '.[] |
-      ([.statusCheckRollup[]? | (.conclusion // .state // "PENDING") | ascii_upcase]) as $c |
+      ([.statusCheckRollup[]? | ([.conclusion, .state] | map(select(. != null and . != "")) | first // "PENDING") | ascii_upcase]) as $c |
       (if .isDraft then "draft"
        elif .updatedAt > $quiet then "quiet"
        elif .mergeable == "CONFLICTING" then "conflict"

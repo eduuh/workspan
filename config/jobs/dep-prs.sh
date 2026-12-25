@@ -71,7 +71,7 @@ checklist() {
     (if $v != null then (if major($v.a) != major($v.b) then "major" else "minor" end)
      elif (.title | test("minor-and-patch"; "i")) then "minor"
      else "check-body" end) as $kind |
-    ([.statusCheckRollup[]? | (.conclusion // .state // "PENDING")] | map(ascii_upcase)) as $c |
+    ([.statusCheckRollup[]? | ([.conclusion, .state] | map(select(. != null and . != "")) | first // "PENDING")] | map(ascii_upcase)) as $c |
     (if ($c | any(. == "FAILURE" or . == "ERROR" or . == "TIMED_OUT")) then "red"
      elif ($c | any(. == "PENDING" or . == "IN_PROGRESS" or . == "QUEUED" or . == "EXPECTED")) then "pending"
      elif ($c | any(. == "CANCELLED")) then "cancelled"
