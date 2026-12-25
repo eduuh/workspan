@@ -180,6 +180,7 @@
   "effortLevel": "high",
   "model": "opus[1m]",
   "tui": "fullscreen",
+  "theme": "auto",
   "skipDangerousModePermissionPrompt": true,
   "skipWorkflowUsageWarning": true,
   "skipAutoPermissionPrompt": true,
