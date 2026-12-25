@@ -67,7 +67,7 @@ fn sync_root(root: &Path) -> bool {
     ) else {
         return fail(root, "git status failed");
     };
-    let paths: Vec<_> = status
+    let changes: Vec<_> = status
         .split('\0')
         .filter_map(|line| {
             if line.len() < 4 || !line.is_char_boundary(3) {
@@ -81,16 +81,29 @@ fn sync_root(root: &Path) -> bool {
                 && Path::new(path)
                     .components()
                     .all(|c| matches!(c, Component::Normal(_))))
-            .then_some(path)
+            .then_some((status, path))
         })
         .collect();
-    if !paths.is_empty() {
+    // A run that failed after `git add` leaves its index behind, and git refuses a path it no longer
+    // knows: `add` one whose deletion is already staged, `commit` one staged as new and since deleted.
+    let without = |skip: &str| -> Vec<&str> {
+        changes
+            .iter()
+            .filter(|(status, _)| *status != skip)
+            .map(|(_, path)| *path)
+            .collect()
+    };
+    let to_add = without("D ");
+    if !to_add.is_empty() {
         let mut add = vec!["add", "-A", "--"];
-        add.extend(&paths);
+        add.extend(&to_add);
         let (ok, _, err) = crate::git::git_result(&add, Some(root));
         if !ok {
             return fail(root, &format!("git add failed: {err}"));
         }
+    }
+    let to_commit = without("AD");
+    if !to_commit.is_empty() {
         // --only excludes anything somebody else already staged, including historical notes.
         let mut commit = vec![
             "commit",
@@ -100,7 +113,7 @@ fn sync_root(root: &Path) -> bool {
             "chore: sync Workspan state",
             "--",
         ];
-        commit.extend(&paths);
+        commit.extend(&to_commit);
         let (ok, _, err) = crate::git::git_result(&commit, Some(root));
         if !ok {
             native_job_line(&format!("sync-state: commit failed: {err}"), true);
@@ -240,6 +253,36 @@ mod tests {
             std::fs::read_to_string(historical.join("handoff.md")).unwrap(),
             "historical handoff\n"
         );
+    }
+
+    #[test]
+    fn sync_recovers_from_deletions_in_an_index_an_earlier_run_left_staged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let git = |args: &[&str]| crate::git::git_result(args, Some(root));
+        assert!(git(&["init", "-q"]).0);
+        assert!(git(&["config", "user.name", "Test"]).0);
+        assert!(git(&["config", "user.email", "test@example.invalid"]).0);
+        std::fs::create_dir_all(root.join("machine/state")).unwrap();
+        std::fs::write(root.join("machine/state/flush.lock"), "").unwrap();
+        std::fs::write(root.join("tasks.txt"), "t1 first\n").unwrap();
+        assert!(sync_root(root));
+        assert!(git(&["rm", "-q", "machine/state/flush.lock"]).0);
+        std::fs::create_dir_all(root.join("tasks")).unwrap();
+        std::fs::write(root.join("tasks/new.md"), "").unwrap();
+        assert!(git(&["add", "tasks/new.md"]).0);
+        std::fs::remove_file(root.join("tasks/new.md")).unwrap();
+        std::fs::write(root.join("tasks.txt"), "t1 second\n").unwrap();
+        assert!(sync_root(root));
+        assert_eq!(
+            git(&["ls-tree", "-r", "--name-only", "HEAD"]).1,
+            "tasks.txt"
+        );
+        assert_eq!(git(&["show", "HEAD:tasks.txt"]).1, "t1 second");
+        // Nothing left but the deletion: `git add` would get no path at all.
+        assert!(git(&["rm", "-q", "tasks.txt"]).0);
+        assert!(sync_root(root));
+        assert_eq!(git(&["status", "--porcelain"]).1, "");
     }
 
     #[test]
