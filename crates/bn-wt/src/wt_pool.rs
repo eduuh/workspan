@@ -322,6 +322,7 @@ fn warm_reset_unlocked(slot_s: &str, bare_s: &str, known_untracked: Option<Vec<S
     // no branch ref.
     let _ = git_quiet(&["-C", slot_s, "switch", "--quiet", "--detach"]);
     let _ = git_quiet(&["-C", slot_s, "reset", "--quiet", "--hard", &base]);
+    update_submodules(slot_s);
     // `clean -df` walks every directory of the tree (5-6 s on a monorepo) even when there is
     // nothing to remove. Ask status for the untracked paths instead — it uses the untracked cache
     // when the repo has one — and clean only those.
@@ -338,6 +339,45 @@ fn warm_reset_unlocked(slot_s: &str, bare_s: &str, known_untracked: Option<Vec<S
         orphans::sweep_deleted_packages(slot_s, &before, &after);
     }
     idle::settle(Path::new(slot_s));
+}
+
+/// Move the submodules a slot has checked out to the commits its tree records: `reset --hard`
+/// leaves them behind, and the slot then reads as dirty. The paths are named because the bare
+/// repo's config marks a submodule active for every slot, so a bare `submodule update` would clone
+/// it into the slots that never had it.
+fn update_submodules(slot_s: &str) {
+    let slot = Path::new(slot_s);
+    if !slot.join(".gitmodules").is_file() {
+        return;
+    }
+    let modules = wt::git_out(&[
+        "-C",
+        slot_s,
+        "config",
+        "--file",
+        ".gitmodules",
+        "--get-regexp",
+        r"^submodule\..*\.path$",
+    ])
+    .unwrap_or_default();
+    let present: Vec<&str> = modules
+        .lines()
+        .filter_map(|line| line.split_once(".path ").map(|(_, path)| path))
+        .filter(|path| slot.join(path).join(".git").exists())
+        .collect();
+    if !present.is_empty() {
+        let mut args = vec![
+            "-C",
+            slot_s,
+            "submodule",
+            "--quiet",
+            "update",
+            "--force",
+            "--",
+        ];
+        args.extend(present);
+        let _ = git_quiet(&args);
+    }
 }
 
 /// Whether `slot` is a usable warm checkout — a *real* git worktree, not just a directory left
