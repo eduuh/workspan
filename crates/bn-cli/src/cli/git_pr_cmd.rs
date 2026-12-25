@@ -66,6 +66,16 @@ pub(crate) enum CmdGitPr {
         /// github or ado. Default: the origin URL's host.
         host: Option<String>,
     },
+    /// `workspan stats ci-time`: where a repo's GitHub Actions time goes — waits, run time, what
+    /// held the runners, and the slowest steps. Read-only.
+    CiTime {
+        /// How many days back to read.
+        #[arg(long, default_value_t = 14)]
+        days: u32,
+        /// `owner/name`. Default: this checkout's repo.
+        #[arg(long)]
+        repo: Option<String>,
+    },
     PrDraft {
         /// PR title (a conventional-commit line). Default: the branch name.
         title: Option<String>,

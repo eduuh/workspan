@@ -17,6 +17,7 @@ pub(crate) mod attn;
 pub(crate) mod attn_badge;
 pub(crate) mod blog;
 pub(crate) mod build;
+pub(crate) mod ci_time;
 pub(crate) mod close_out;
 pub(crate) mod context;
 pub(crate) mod control;
