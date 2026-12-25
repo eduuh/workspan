@@ -212,6 +212,84 @@ fn warm_reset_discards_tracked_keeps_build_cache_and_trims_incremental() {
     assert_eq!(head_ref(&slot), "HEAD");
 }
 
+/// Git moves a submodule's recorded commit without touching its checkout, so a slot that has one
+/// read as dirty from the first time the base bumped it. A submodule the slot never checked out
+/// stays that way, even though the shared config marks it active for every slot.
+#[test]
+fn warm_reset_updates_only_the_submodules_a_slot_has() {
+    let _env = bn_core::test_support::env_lock();
+    let tmp = tempfile::tempdir().unwrap();
+    let path = |name: &str| tmp.path().join(name).to_string_lossy().to_string();
+    let (lib, src, bare, with, without) = (
+        path("lib"),
+        path("src"),
+        path("bare.git"),
+        path("slot2"),
+        path("slot3"),
+    );
+    let commit = |repo: &str, msg: &str| {
+        assert!(git(&["-C", repo, "add", "-A"]));
+        assert!(git(&[
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "-C",
+            repo,
+            "commit",
+            "-qm",
+            msg
+        ]));
+    };
+    build_repo_into(Path::new(&lib), &tmp.path().join("lib.git"));
+    assert!(git(&["init", "-q", "-b", "main", &src]));
+    let allow = "protocol.file.allow=always";
+    assert!(git(&[
+        "-c",
+        allow,
+        "-C",
+        &src,
+        "submodule",
+        "add",
+        "-q",
+        &lib,
+        "content"
+    ]));
+    commit(&src, "add content");
+    assert!(git(&["clone", "-q", "--bare", &src, &bare]));
+
+    std::fs::write(Path::new(&lib).join("a.txt"), "newer\n").unwrap();
+    commit(&lib, "newer");
+    for slot in [&with, &without] {
+        assert!(add_detached_slot(&bare, slot));
+    }
+    assert!(git(&[
+        "-c",
+        allow,
+        "-C",
+        &with,
+        "submodule",
+        "update",
+        "-q",
+        "--init"
+    ]));
+
+    let content = format!("{src}/content");
+    assert!(git(&["-c", allow, "-C", &content, "pull", "-q"]));
+    commit(&src, "bump content");
+    assert!(git(&["-C", &src, "push", "-q", &bare, "main"]));
+
+    for slot in [&with, &without] {
+        warm_reset(slot, &bare);
+        assert_eq!(wt::dirty_count(slot), 0, "{slot} is clean at the base");
+    }
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&with).join("content/a.txt")).unwrap(),
+        "newer\n"
+    );
+    assert!(!Path::new(&without).join("content/.git").exists());
+}
+
 /// The reset must land on the base even when an untracked file sits where the base now puts a
 /// tracked one. `switch --discard-changes` refuses that ("would be overwritten by merge") and
 /// leaves the slot on its old commit with every tracked edit intact — which is how the monorepo slots
