@@ -53,6 +53,7 @@ pub(crate) const ROUTES: &[(&str, &str, &[&str])] = &[
     ("stats", "insights", &["insights"]),
     ("stats", "metrics", &["metrics"]),
     ("stats", "cost", &["cost"]),
+    ("stats", "ci-time", &["ci-time"]),
     ("stats", "learnings", &["learnings"]),
     ("stats", "event", &["event"]),
     ("tmux", "status", &["tmux-status"]),

@@ -45,6 +45,9 @@ pub(super) fn route(cfg: &Config, action: CmdGitPr, json: bool) {
         CmdGitPr::PrPacket { number, host } => {
             std::process::exit(crate::cmd::pr_packet::run(&number, host.as_deref()))
         }
+        CmdGitPr::CiTime { days, repo } => {
+            std::process::exit(crate::cmd::ci_time::run(days, repo.as_deref()))
+        }
         CmdGitPr::PrDraft { title } => std::process::exit(crate::cmd::pr_draft::run(title)),
         CmdGitPr::Open { url } => {
             if !cmd::gitio::open_url(&url) {
