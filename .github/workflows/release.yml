@@ -62,7 +62,7 @@ jobs:
   version:
     name: version
     if: github.ref == 'refs/heads/main'
-    runs-on: ${{ fromJSON(vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     env:
       CI_JOB_ROOT: /tmp/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-version
       CARGO_HOME: /tmp/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-version/cargo
@@ -221,7 +221,7 @@ jobs:
       - version
       - build
     if: needs.version.outputs.release == 'true'
-    runs-on: ${{ fromJSON(vars.CI_RUNNER || '["self-hosted","Linux","X64","bn-ci","station"]') }}
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     env:
       CI_JOB_ROOT: /tmp/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-publish
       CARGO_HOME: /tmp/workspan-release-${{ github.run_id }}-${{ github.run_attempt }}-publish/cargo
