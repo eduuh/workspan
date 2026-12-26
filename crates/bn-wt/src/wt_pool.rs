@@ -527,6 +527,7 @@ fn adopt_occupied_slots_in(
                 boot_id: current_boot_id().unwrap_or_default(),
                 comparison_slot: None,
                 pinned: false,
+                survives_reboot: false,
             },
         );
         adopted.push(n);
@@ -1012,6 +1013,7 @@ fn acquire_slot(
             boot_id: current_boot_id().unwrap_or_default(),
             comparison_slot: None,
             pinned: false,
+            survives_reboot: false,
         },
     );
     let comparison = if with_main {
