@@ -75,6 +75,8 @@
   `create_worktree` on the `workspan-orchestrator` MCP server and bind the thread to it as an
   `existing_worktree`, instead of letting T3 cut its own with `type: "worktree"`. Follow the
   `t3-worktrees` skill. A thread already in a worktree stays where it is.
+- A new repo or project in T3 Code is cloned by workspan (`clone_repo`) and then registered with
+  `t3_project_create`, never `t3_project_clone`, which workspan does not manage.
 
 ## Git
 
