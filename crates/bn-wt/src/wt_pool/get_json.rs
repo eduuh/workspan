@@ -80,7 +80,7 @@ pub fn get_worktree(
     };
     // Pinned like any direct `pool get`: nobody may be sitting in the slot yet, and an unpinned
     // lease with no live process reads as abandoned.
-    lease_store::pin(&ctx.pool_dir, &leased.slot);
+    lease_store::pin_across_reboots(&ctx.pool_dir, &leased.slot);
     bn_core::trust::apply_folder_trust(&leased.slot.to_string_lossy(), "copilot");
     Ok(done(&leased.slot, leased.fresh, true))
 }

@@ -478,6 +478,7 @@ fn wt_cleanup_inside_pool_slot_returns_the_slot() {
             boot_id: String::new(),
             comparison_slot: None,
             pinned: false,
+            survives_reboot: false,
         },
     );
     write_leases(&pdir, &leases).unwrap();

@@ -115,6 +115,7 @@ pub(super) fn print_pool_health(
         // refuses without --force), and a `git status` per dead lease was 6 s each on a monorepo.
         match liveness {
             LeaseLiveness::Live => {}
+            _ if l.survives_reboot => {}
             LeaseLiveness::StalePriorBoot => attention.push(format!(
                 "[{n}] {} — from a prior boot; `wt pool return {n}` (add --force to discard \
                  uncommitted work)",

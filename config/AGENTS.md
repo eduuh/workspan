@@ -69,6 +69,13 @@
   window and returns the slot from a temp dir, with the outcome on `workspan attn`; expect your
   session to end. Log: `~/.local/state/workspan/merge-cleanup.log`; off with `BN_MERGE_CLEANUP_OFF=1`.
 
+## T3 Code
+
+- In T3 Code (the `t3-code` MCP tools are available), new worktrees come from workspan: lease one with
+  `create_worktree` on the `workspan-orchestrator` MCP server and bind the thread to it as an
+  `existing_worktree`, instead of letting T3 cut its own with `type: "worktree"`. Follow the
+  `t3-worktrees` skill. A thread already in a worktree stays where it is.
+
 ## Git
 
 - Load `commit-privacy` before creating or publishing commits, including merges, rebases, and cherry-picks. Require the user's approved noreply identity; do not rely on `user.email` alone.
