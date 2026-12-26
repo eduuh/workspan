@@ -1,14 +1,28 @@
 ---
 name: t3-worktrees
-description: "Run T3 Code threads in workspan worktrees: lease a warm pool slot, bind the thread to it, hand it back. Use when working in T3 Code and about to create a worktree, or start a thread that needs its own checkout or branch."
-when: You are in T3 Code (the t3-code MCP tools are available) and new work needs its own worktree, or a T3 thread's worktree is finished with.
-keywords: [t3, t3 code, t3code, thread, new thread, worktree, worktrees, pool, slot, lease, existing_worktree, workspaceStrategy, create_worktree, return_worktree]
+description: "Run T3 Code threads in workspan worktrees: lease a warm pool slot, bind the thread to it, hand it back. Use when working in T3 Code and about to create a worktree, start a thread that needs its own checkout or branch, or add, clone or create a repo or project."
+when: You are in T3 Code (the t3-code MCP tools are available) and new work needs its own worktree, a new repo or project is being set up, or a T3 thread's worktree is finished with.
+keywords: [t3, t3 code, t3code, thread, new thread, worktree, worktrees, pool, slot, lease, existing_worktree, workspaceStrategy, create_worktree, return_worktree, new repo, new project, clone, clone_repo, t3_project_create]
 ---
 # T3 Code threads in workspan worktrees
 
 Workspan owns the worktree, T3 Code owns the thread. A slot leased from workspan has its deps cached
 and is reclaimed when its PR merges; one T3 cuts itself under `~/.t3/worktrees` is cold and leased to
 nobody. The `create_worktree` and `return_worktree` tools are on the `workspan-orchestrator` MCP server.
+
+## New repo
+
+Workspan can only lease worktrees of a repo it cloned, so it clones and T3 registers the result. Never
+`t3_project_clone`, nor `t3_project_create` without a `workspaceRoot`: both make a checkout workspan
+does not manage.
+
+1. **Clone.** `clone_repo` with the URL. It is safe to repeat: an existing clone is returned as is. For a
+   repo that does not exist yet, confirm its name, owner and visibility with the user, create it with
+   `gh repo create <owner>/<name> --private --add-readme` (it needs a first commit), then clone that.
+2. **Register.** Unless `t3_project_list` already has it, `t3_project_create` with the repo name as
+   `title` and the default branch's worktree from step 1 as `workspaceRoot`.
+3. The workspan tools and skills are registered for the whole machine, so they work there already.
+   Offer the `setup-workspan` skill for build commands and session capture; it writes files to the repo.
 
 ## Start
 
