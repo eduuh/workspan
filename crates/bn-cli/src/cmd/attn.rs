@@ -1,8 +1,9 @@
 //! `workspan attn` — the attention board: queue, triage, start, notify, metrics.
 use crate::*;
 
-pub(crate) fn emit_attn_list(type_filter: &[String], as_json: bool) {
-    let items = filter_by_type(bn_core::attention::open_items(&today()), type_filter);
+pub(crate) fn emit_attn_list(type_filter: &[String], scope: &RepoScope, as_json: bool) {
+    let mut items = filter_by_type(bn_core::attention::open_items(&today()), type_filter);
+    items.retain(|i| scope.admits(i.repo.as_deref()));
     if as_json {
         println!(
             "{}",
@@ -175,10 +176,17 @@ pub(crate) fn rank_to_start(
 
 /// `workspan attn` (no subcommand) — the three-lane board: what needs you, what's in progress, and what's
 /// left to start. Attention-items only (the cross-source needs-you queue is `workspan next`/`workspan jump`).
-pub(crate) fn emit_attn_board(cfg: &Config, type_filter: &[String], as_json: bool) {
+pub(crate) fn emit_attn_board(
+    cfg: &Config,
+    type_filter: &[String],
+    scope: &RepoScope,
+    as_json: bool,
+) {
     use bn_core::attention::Lane;
-    let (classified, open) = attn_lanes();
-    let open = filter_by_type(open, type_filter);
+    let (mut classified, open) = attn_lanes();
+    classified.retain(|(s, _)| scope.admits(s.item.repo.as_deref()));
+    let mut open = filter_by_type(open, type_filter);
+    open.retain(|i| scope.admits(i.repo.as_deref()));
     // One ranking brain: TO START follows `workspan next`'s order (warm cache — same feed as the
     // picker), including the read-time momentum re-rank (#246).
     let ranked_ids: Vec<String> = {

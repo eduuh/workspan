@@ -619,7 +619,7 @@ pub fn add_full(
 // --- Goals as a projection over tasks (#1004, EPIC #993) -------------------------------------
 
 mod projection;
-pub use projection::task_goals;
+pub use projection::{task_goals, task_repos};
 
 /// Today, as the rest of workspan should read it: goals projected from tasks, plus the day file's own
 /// learnings and reflections.

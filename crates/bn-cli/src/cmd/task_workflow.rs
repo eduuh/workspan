@@ -268,12 +268,18 @@ pub(crate) fn emit_task_enhance(
 
 /// `workspan task triage` — print today's ranked shortlist and the triage note's path. Deciding
 /// is the interactive `task-triage` skill's job; it records with `workspan task triage --apply`.
-pub(crate) fn emit_task_triage(cfg: &Config, day: Option<&str>, as_json: bool) {
+pub(crate) fn emit_task_triage(
+    cfg: &Config,
+    day: Option<&str>,
+    repo: Option<&str>,
+    as_json: bool,
+) {
     let day = day.map(str::to_string).unwrap_or_else(today);
     if bn_core::util::epoch_day(&day).is_none() {
         fail("workspan task triage: --day must be YYYY-MM-DD");
     }
 
+    let scope = repo_scope(cfg, repo);
     let store = task_store(cfg);
     let file = store
         .load()
@@ -283,6 +289,7 @@ pub(crate) fn emit_task_triage(cfg: &Config, day: Option<&str>, as_json: bool) {
     let open: Vec<&bn_core::todo::Task> = file
         .tasks()
         .filter(|t| t.is_open(&day) && !bn_core::task_owner::is_machine(t))
+        .filter(|t| scope.admits(t.meta("repo")))
         .collect();
     if open.is_empty() {
         println!("No open tasks to triage — `workspan task pull` to refill.");

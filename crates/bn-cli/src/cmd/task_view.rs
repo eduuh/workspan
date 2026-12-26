@@ -30,26 +30,33 @@ pub(crate) enum RepoScope {
     Named(String),
 }
 
-/// Resolve `--repo`: `.` means the repo you are standing in, anything else is a name. Exits with
-/// guidance when `.` is used outside a git repo, since there is nothing to resolve it to.
+/// Resolve `--repo`. Left out, it is the repo you are standing in, or every repo outside one: an
+/// agent shown another repo's work goes and does it. `all` asks for every repo, `.` insists on the
+/// current one (and exits with guidance outside a git repo), anything else is a name.
 pub(crate) fn repo_scope(cfg: &Config, repo: Option<&str>) -> RepoScope {
     match repo {
-        None => RepoScope::Any,
+        None => crate::cmd::task::task_ctx_opt(cfg).map_or(RepoScope::Any, |ctx| {
+            RepoScope::Named(ctx.repo.to_ascii_lowercase())
+        }),
+        Some("all") => RepoScope::Any,
         Some(".") => match crate::cmd::task::task_ctx_opt(cfg) {
             Some(ctx) => RepoScope::Named(ctx.repo.to_ascii_lowercase()),
-            None => fail("workspan task --repo .: not in a git repo — pass a repo name instead"),
+            None => fail("workspan --repo .: not in a git repo — pass a repo name instead"),
         },
         Some(name) => RepoScope::Named(name.trim().to_ascii_lowercase()),
     }
 }
 
 impl RepoScope {
-    fn admits(&self, task: &bn_core::todo::Task) -> bool {
+    /// Whether an item recorded against `repo` is in scope. GitHub-backed items carry `owner/name`.
+    pub(crate) fn admits(&self, repo: Option<&str>) -> bool {
         match self {
             RepoScope::Any => true,
-            RepoScope::Named(want) => task
-                .meta("repo")
-                .is_some_and(|r| r.eq_ignore_ascii_case(want)),
+            RepoScope::Named(want) => repo.is_some_and(|r| {
+                r.rsplit('/')
+                    .next()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(want))
+            }),
         }
     }
 }
@@ -93,7 +100,7 @@ pub(crate) fn select_tasks<'a>(
     let mut items: Vec<(u8, &bn_core::todo::Task)> = file
         .open_sorted(today, None)
         .into_iter()
-        .filter(|t| scope.admits(t))
+        .filter(|t| scope.admits(t.meta("repo")))
         .filter(|t| view == TaskView::All || !bn_core::task_owner::is_machine(t))
         .filter_map(|t| match (view, day_bucket(t, today)) {
             // `--all` keeps future-dated work, sorted after everything actionable.

@@ -24,8 +24,10 @@ pub(super) fn route(cfg: &Config, action: CmdPlanning, json: bool) {
                 }
             }
         }
-        CmdPlanning::Worktrees => {
-            let wts = rollups::worktrees(cfg);
+        CmdPlanning::Worktrees { repo } => {
+            let scope = repo_scope(cfg, repo.as_deref());
+            let mut wts = rollups::worktrees(cfg);
+            wts.retain(|w| scope.admits(Some(&w.repo)));
             if json {
                 println!(
                     "{}",
@@ -45,7 +47,9 @@ pub(super) fn route(cfg: &Config, action: CmdPlanning, json: bool) {
                 }
             }
         }
-        CmdPlanning::Daily { action, date } => emit_daily(cfg, action, date, json),
+        CmdPlanning::Daily { action, date, repo } => {
+            emit_daily(cfg, action, date, repo.as_deref(), json)
+        },
         CmdPlanning::Task { action, all, repo } => match action {
             None | Some(TaskCmd::List) => emit_task_list(
                 cfg,
@@ -85,7 +89,12 @@ pub(super) fn route(cfg: &Config, action: CmdPlanning, json: bool) {
                 crate::cmd::task_triage_apply::emit_triage_apply(cfg, day.as_deref(), &apply, json)
             }
             Some(TaskCmd::Triage { day, .. }) => {
-                crate::cmd::task_workflow::emit_task_triage(cfg, day.as_deref(), json)
+                crate::cmd::task_workflow::emit_task_triage(
+                    cfg,
+                    day.as_deref(),
+                    repo.as_deref(),
+                    json,
+                )
             }
             Some(TaskCmd::Pull { low_water, dry_run }) => {
                 emit_task_pull(cfg, repo.as_deref(), low_water, dry_run, json)

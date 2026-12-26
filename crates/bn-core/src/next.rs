@@ -788,6 +788,7 @@ fn from_goals(cfg: &Config, today: &str) -> Vec<Action> {
     let Some(daily) = Some(daily) else {
         return Vec::new();
     };
+    let repos = daily::task_repos(cfg);
     daily
         .open()
         .map(|g| Action {
@@ -795,7 +796,7 @@ fn from_goals(cfg: &Config, today: &str) -> Vec<Action> {
             title: g.text.clone(),
             detail: "today's goal".to_string(),
             link: g.link.clone(),
-            repo: None,
+            repo: repos.get(&g.id).cloned().flatten(),
             branch: None,
             momentum: None,
             attn_id: None,

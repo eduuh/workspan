@@ -323,7 +323,12 @@ pub(crate) enum CmdPlanning {
     },
 
     /// Active tasks with their branch execution state and on-disk worktree dirs (JSON or text).
-    Worktrees,
+    Worktrees {
+        /// Only this repo. Default: the repo you're standing in, or every repo outside one; `all` for
+        /// every repo.
+        #[arg(long, value_name = "REPO")]
+        repo: Option<String>,
+    },
     /// List the configured managed repos (clone URLs from `[managed_repos]`), one per line —
     /// the refresh-all job clones/refreshes these under the managed root. `--dir` prints that
     /// root instead (`~/.bn/repos`), so a shell job can pin `WT_ROOT` to it.
@@ -335,8 +340,8 @@ pub(crate) enum CmdPlanning {
 
     /// The task list — one configured file or Forge provider for every repo. Bare `workspan task`
     /// shows what's actionable today: work dated today or earlier, plus
-    /// anything unscheduled. `--all` is the whole backlog; `--repo .` (or a name) narrows to one
-    /// repo. No git repo needed — it works from anywhere.
+    /// anything unscheduled. `--all` is the whole backlog. Inside a repo it lists that repo's tasks
+    /// only; `--repo all`, or running it outside a repo, lists every repo's.
     #[command(visible_alias = "t")]
     Task {
         #[command(subcommand)]
@@ -344,7 +349,8 @@ pub(crate) enum CmdPlanning {
         /// Show the whole backlog, not just what's actionable today (applies to the listing).
         #[arg(long, global = true)]
         all: bool,
-        /// Only this repo. `.` means the repo you're standing in.
+        /// Only this repo. Default: the repo you're standing in, or every repo outside one; `all` for
+        /// every repo.
         #[arg(long, global = true, value_name = "REPO")]
         repo: Option<String>,
     },
@@ -358,6 +364,10 @@ pub(crate) enum CmdPlanning {
         /// View a specific past day (YYYY-MM-DD) instead of today. Only for the bare view.
         #[arg(value_name = "DATE")]
         date: Option<String>,
+        /// Only this repo. Default: the repo you're standing in, or every repo outside one; `all` for
+        /// every repo.
+        #[arg(long, value_name = "REPO")]
+        repo: Option<String>,
     },
 }
 
@@ -392,6 +402,10 @@ pub(crate) enum CmdInsights {
     Feed {
         #[command(subcommand)]
         action: Option<FeedCmd>,
+        /// Only this repo. Default: the repo you're standing in, or every repo outside one; `all` for
+        /// every repo.
+        #[arg(long, value_name = "REPO")]
+        repo: Option<String>,
     },
     /// Productivity metrics over the event log: PR completion rate, cycle time, throughput.
     Metrics {
@@ -460,6 +474,10 @@ pub(crate) enum CmdInsights {
         /// broken/waiting bands are never filtered. A no-op when no meeting is upcoming.
         #[arg(long)]
         fit: bool,
+        /// Only this repo. Default: the repo you're standing in, or every repo outside one; `all` for
+        /// every repo.
+        #[arg(long, value_name = "REPO")]
+        repo: Option<String>,
     },
     /// The gap until your next meeting, read from the offline meetings cache the `meetings` cron
     /// maintains (#247) — no live calendar call. `workspan gap` prints `38m until standup (10:30)`, or
@@ -783,6 +801,10 @@ pub(crate) enum AttnCmd {
         /// critique | review. Untyped legacy items count as `coding`.
         #[arg(long = "type", value_delimiter = ',')]
         type_filter: Vec<String>,
+        /// Only this repo. Default: the repo you're standing in, or every repo outside one; `all` for
+        /// every repo.
+        #[arg(long, value_name = "REPO")]
+        repo: Option<String>,
     },
     /// Compact one-line status fragment for the tmux badge: `2 working · 1 stuck · 1 done · 3
     /// to-start`. Empty when the list is clear.

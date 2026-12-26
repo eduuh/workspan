@@ -62,12 +62,13 @@ pub(crate) fn emit_reviews(cfg: &bn_core::resolver::Config, as_json: bool) {
 
 /// `workspan feed` — render every feed source (informational-cron inbox), grouped by source with a
 /// staleness hint and each item's link.
-pub(crate) fn emit_feed(as_json: bool) {
+pub(crate) fn emit_feed(scope: &RepoScope, as_json: bool) {
     let sources = bn_core::feed::read_all();
     // The event-driven half of the inbox: agent completions awaiting review. Read from the
     // attention event log (source of truth), not the polled feed store — a review VIEW, not a
     // second store. Kept out of the actionable attention list; surfaced here to be reviewed.
-    let completed = bn_core::attention::completed_items(&today());
+    let mut completed = bn_core::attention::completed_items(&today());
+    completed.retain(|i| scope.admits(i.repo.as_deref()));
     if as_json {
         println!(
             "{}",

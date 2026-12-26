@@ -76,9 +76,14 @@ pub(super) fn route(cfg: &Config, action: CmdAutomation, json: bool) {
         CmdAutomation::Attn {
             action,
             type_filter,
+            repo,
         } => match action {
-            None => emit_attn_board(cfg, &type_filter, json),
-            Some(AttnCmd::List { type_filter }) => emit_attn_list(&type_filter, json),
+            None => {
+                emit_attn_board(cfg, &type_filter, &repo_scope(cfg, repo.as_deref()), json)
+            }
+            Some(AttnCmd::List { type_filter, repo }) => {
+                emit_attn_list(&type_filter, &repo_scope(cfg, repo.as_deref()), json)
+            }
             Some(AttnCmd::Status) => emit_attn_status(),
             Some(AttnCmd::Metrics { window }) => emit_attn_metrics(window, json),
             Some(AttnCmd::Add {
