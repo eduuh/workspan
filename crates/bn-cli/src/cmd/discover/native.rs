@@ -98,7 +98,15 @@ fn scan(workflows: &mut BTreeMap<String, Workflow>, root: &Path, repo: bool) -> 
         let dir = root.join(relative);
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            // Claude's command sandbox masks a missing `.claude/skills` with a device node.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue
+            }
             Err(e) => return Err(format!("read skill directory {}: {e}", dir.display())),
         };
         let mut files = Vec::new();
