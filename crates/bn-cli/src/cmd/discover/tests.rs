@@ -368,3 +368,14 @@ fn discover_native_metadata_errors_name_the_source() {
     assert!(error.contains("invalid frontmatter"));
 }
 
+
+#[test]
+fn discover_skips_a_skills_path_that_is_not_a_directory() {
+    let _lock = env_lock();
+    let (dir, cfg, _env) = fixture();
+    let cwd = repo(dir.path());
+    std::fs::create_dir_all(cwd.join(".claude")).unwrap();
+    std::fs::write(cwd.join(".claude/skills"), "").unwrap();
+    let data = discover(&cfg, &cwd, "crash").unwrap();
+    assert_eq!(data["workflows"][0]["name"], "debug");
+}
