@@ -64,8 +64,10 @@ pub(super) fn reclaim_stale(
                 current_boot.as_deref(),
                 pid_alive(l.pid),
             );
-            let prior_boot = matches!(liveness, LeaseLiveness::StalePriorBoot);
-            // A pinned lease (`wt pool get`) is held until returned: only a reboot frees it.
+            let prior_boot =
+                matches!(liveness, LeaseLiveness::StalePriorBoot) && !l.survives_reboot;
+            // A pinned lease (`wt pool get`) is held until returned: only a reboot frees it,
+            // and not even that when it `survives_reboot`.
             let dead_holder = match scope {
                 ReclaimScope::PriorBootOnly => prior_boot,
                 ReclaimScope::AnyDeadHolder => {

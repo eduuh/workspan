@@ -39,9 +39,15 @@ pub(super) struct Lease {
     /// `--path --no-tmux` and works from its own shell never is: its holder pid (the tool call's
     /// shell) exits at once, no pane opens there, and the slot read as leaked seconds after the
     /// get — reclaimed, detached under the agent, its next commits landing on a detached HEAD. A
-    /// pinned lease is only recovered after a reboot, like every lease from a prior boot.
+    /// pinned lease is only recovered after a reboot, like every lease from a prior boot, unless
+    /// [`Self::survives_reboot`].
     #[serde(default)]
     pub(super) pinned: bool,
+    /// Taken by `--json wt pool get` or a workspace: the caller recorded the slot's *path* (a T3
+    /// Code thread is bound to one) and comes back to it after a restart. Freeing the slot then
+    /// would reopen that thread on another branch's checkout, so only a return frees it.
+    #[serde(default)]
+    pub(super) survives_reboot: bool,
 }
 
 impl Leases {
@@ -70,13 +76,25 @@ impl Leases {
 
 /// Mark the lease on `slot` as [`Lease::pinned`]. Called by `wt pool get` right after it leases.
 pub(super) fn pin(pool_dir: &Path, slot: &Path) {
+    update(pool_dir, slot, |lease| lease.pinned = true);
+}
+
+/// [`pin`], and keep the lease across reboots too ([`Lease::survives_reboot`]).
+pub(super) fn pin_across_reboots(pool_dir: &Path, slot: &Path) {
+    update(pool_dir, slot, |lease| {
+        lease.pinned = true;
+        lease.survives_reboot = true;
+    });
+}
+
+fn update(pool_dir: &Path, slot: &Path, change: impl FnOnce(&mut Lease)) {
     let _lock = super::lock_leases(pool_dir);
     let mut leases = super::read_leases(pool_dir);
     let Some((_, n, _)) = super::slot_parts(slot) else {
         return;
     };
     if let Some(lease) = leases.slots.get_mut(&n) {
-        lease.pinned = true;
+        change(lease);
         let _ = super::write_leases(pool_dir, &leases);
     }
 }
@@ -116,6 +134,7 @@ mod tests {
                 boot_id: String::new(),
                 comparison_slot: None,
                 pinned,
+                survives_reboot: false,
             },
         );
         write_leases(&pdir, &leases).unwrap();
@@ -167,6 +186,30 @@ mod tests {
             reclaim_leaked_leases(&ctx, &mut leases, now_epoch(), false),
             vec![2]
         );
+    }
+
+    /// A T3 Code thread stays bound to its slot's path across a restart; a plain pin does not.
+    #[test]
+    fn only_a_lease_kept_across_reboots_outlives_its_boot() {
+        let _env = bn_core::test_support::env_lock();
+        if current_boot_id().is_none() {
+            return;
+        }
+        for kept in [true, false] {
+            let (_tmp, ctx) = abandoned_looking(true);
+            let slot = slot_path(&ctx.pool_dir, 2);
+            if kept {
+                super::pin_across_reboots(&ctx.pool_dir, &slot);
+            }
+            let mut leases = read_leases(&ctx.pool_dir);
+            leases.slots.get_mut(&2).unwrap().boot_id = "an-earlier-boot".into();
+
+            for scope in [ReclaimScope::PriorBootOnly, ReclaimScope::AnyDeadHolder] {
+                reclaim_stale(&ctx, &mut leases, scope);
+            }
+            assert_eq!(leases.slots.contains_key(&2), kept);
+            assert_eq!(head_ref(&slot) == "feat", kept);
+        }
     }
 
     #[test]
