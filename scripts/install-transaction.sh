@@ -62,14 +62,22 @@ workspan_install_target_allowed() {
   return 1
 }
 
+# A directory owned by this user that nobody else can read, write or enter. Special bits grant no
+# access: a setgid parent passes its bit down, so a private directory there is 2700, not 700.
+workspan_install_private_dir() {
+  local path="$1" mode
+  [ -d "$path" ] && [ -O "$path" ] || return 1
+  mode=$(stat -c %a "$path" 2>/dev/null || stat -f %Lp "$path") || return 1
+  case "$mode" in 700|[0-7]700) return 0 ;; *) return 1 ;; esac
+}
+
 workspan_install_store() {
   ws_install_store="${XDG_STATE_HOME:-$HOME/.local/state}/workspan/installations"
   workspan_install_safe_path "$ws_install_store/receipt" || {
     echo "error: unsafe installation receipt store" >&2; return 1;
   }
   if [ -e "$ws_install_store" ]; then
-    [ -d "$ws_install_store" ] && [ -O "$ws_install_store" ] &&
-      [ "$(stat -c %a "$ws_install_store" 2>/dev/null || stat -f %Lp "$ws_install_store")" = 700 ] || {
+    workspan_install_private_dir "$ws_install_store" || {
       echo "error: receipt store must be private and owned by this user" >&2; return 1;
     }
   fi
@@ -381,9 +389,7 @@ workspan_install_undo() {
   case "$id" in *[!a-zA-Z0-9.]*) echo "error: invalid receipt ID" >&2; return 1 ;; esac
   workspan_install_store || return 1
   ws_install_run="$ws_install_store/$id"; ws_install_id="$id"
-  [ -d "$ws_install_run" ] && [ ! -L "$ws_install_run" ] &&
-    [ -O "$ws_install_run" ] &&
-    [ "$(stat -c %a "$ws_install_run" 2>/dev/null || stat -f %Lp "$ws_install_run")" = 700 ] &&
+  [ ! -L "$ws_install_run" ] && workspan_install_private_dir "$ws_install_run" &&
     [ -f "$ws_install_run/status" ] && [ ! -L "$ws_install_run/status" ] &&
     [ -f "$ws_install_run/version" ] && [ ! -L "$ws_install_run/version" ] &&
     [ "$(cat "$ws_install_run/version")" = 1 ] &&

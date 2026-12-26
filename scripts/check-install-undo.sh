@@ -34,7 +34,19 @@ first="$receipt"
 [ -x "$BN_BIN_DIR/workspan" ] && [ -L "$HOME/.tmux.conf" ]
 [ ! -e "$BN_CONFIG_DIR/repo" ] && [ ! -e "$BN_CONFIG_DIR/jobs" ]
 receipt_dir="$XDG_STATE_HOME/workspan/installations/$first"
-[ "$(stat -c %a "$receipt_dir")" = 700 ]
+receipt_store=$(dirname "$receipt_dir")
+case "$(stat -c %a "$receipt_dir")" in 700|2700) ;; *) echo "receipt is not private" >&2; exit 1 ;; esac
+for exposed in "$receipt_store" "$receipt_dir"; do
+  chmod 750 "$exposed"
+  if bash "$repo/install.sh" --undo "$first" --preview > /dev/null 2>&1; then
+    echo "group-readable receipt path accepted: $exposed" >&2; exit 1
+  fi
+  chmod 700 "$exposed"
+done
+# Directories under a setgid home inherit the bit (2700), and GNU chmod 700 does not clear it.
+# Everything below runs against such a store: undo reads the receipt, later installs reuse the store.
+chmod g+s "$receipt_store" "$receipt_dir"
+[ "$(stat -c %a "$receipt_store")" = 2700 ] && [ "$(stat -c %a "$receipt_dir")" = 2700 ]
 [ -z "$(find "$receipt_dir" -type f ! -perm 600 -print)" ]
 before=$(find "$XDG_STATE_HOME" -type f -exec sha256sum {} \;)
 if command -v jq >/dev/null 2>&1; then
