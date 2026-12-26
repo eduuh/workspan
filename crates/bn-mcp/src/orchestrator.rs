@@ -29,6 +29,25 @@ struct EmptyArgs {}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct ScopeArgs {
+    /// Only this repo (default: the repo this server runs in, or every repo outside one). `all`
+    /// for every repo, only when the user asked about work beyond this one.
+    #[serde(default)]
+    repo: Option<String>,
+}
+
+impl ScopeArgs {
+    fn argv<'a>(&'a self, command: &[&'a str]) -> Vec<&'a str> {
+        let mut argv = command.to_vec();
+        if let Some(repo) = self.repo.as_deref().filter(|r| !r.is_empty()) {
+            argv.extend(["--repo", repo]);
+        }
+        argv
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SpinUpArgs {
     /// Target repo by name (a bare repo under the bare root). Works from anywhere.
     repo: String,
@@ -292,23 +311,23 @@ impl BnOrchestratorServer {
 
     #[tool(
         name = "list_attention",
-        description = "The open attention list across all repos, each item annotated with a triage class: \"review\" (a finished agent's completion — source `agent`; review/merge its result, don't re-dispatch), \"auto\" (fully routable to a worktree — has both repo and branch — safe to spin up unattended), or \"confirm\" (no repo/branch, or a judgment call — ask first). Use this to decide what to spin_up_work autonomously, what to surface, and which agents just finished."
+        description = "The open attention list for this repo (`repo: all` for every repo), each item annotated with a triage class: \"review\" (a finished agent's completion — source `agent`; review/merge its result, don't re-dispatch), \"auto\" (fully routable to a worktree — has both repo and branch — safe to spin up unattended), or \"confirm\" (no repo/branch, or a judgment call — ask first). Use this to decide what to spin_up_work autonomously, what to surface, and which agents just finished."
     )]
-    async fn list_attention(
+    async fn listattention(
         &self,
-        Parameters(_a): Parameters<EmptyArgs>,
+        Parameters(a): Parameters<ScopeArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         // Two lanes since #242: `attn list` is the actionable open set (completions filtered
         // out); the finished-agent completions this tool classifies as "review" live in the
         // feed's review inbox. Read both so a done agent still surfaces here.
-        let env = self.run_bn(&["attn", "list"])?;
+        let env = self.run_bn(&a.argv(&["attn", "list"]))?;
         let mut items = env
             .get("data")
             .and_then(|d| d.get("items"))
             .and_then(|i| i.as_array())
             .cloned()
             .unwrap_or_default();
-        let feed = self.run_bn(&["feed"])?;
+        let feed = self.run_bn(&a.argv(&["feed"]))?;
         items.extend(
             feed.get("data")
                 .and_then(|d| d.get("completed"))
@@ -647,13 +666,13 @@ impl BnOrchestratorServer {
 
     #[tool(
         name = "plan_day",
-        description = "The ranked cross-repo action queue (workspan next): failing crons, attention items, PRs awaiting your review, your stale PRs, today's goals, and blockers — most-pressing first. The \"what's up / what to do next today\" read the buddy leads with."
+        description = "The ranked action queue for this repo, or `repo: all` for every repo (workspan next): failing crons, attention items, PRs awaiting your review, your stale PRs, today's goals, and blockers — most-pressing first. The \"what's up / what to do next today\" read the buddy leads with."
     )]
     async fn plan_day(
         &self,
-        Parameters(_a): Parameters<EmptyArgs>,
+        Parameters(a): Parameters<ScopeArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let env = self.run_bn(&["next"])?;
+        let env = self.run_bn(&a.argv(&["next"]))?;
         Ok(CallToolResult::structured(
             env.get("data").cloned().unwrap_or(json!({})),
         ))

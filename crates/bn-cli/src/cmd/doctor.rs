@@ -87,6 +87,15 @@ pub(crate) fn emit_doctor(cfg: &Config, stale_days: i64, brief: bool, as_json: b
     // Folded in here rather than in the core aggregation because it reads *this process's*
     // environment and login rc — machine state, not notes state — which the notes-scoped
     // aggregation (and its tests) has no business depending on.
+    // Another repo's work never leads a session here; findings with no repo are machine health.
+    let scope = repo_scope(cfg, None);
+    findings.retain(|f| match f {
+        Finding::Workspace(w) => scope.admits(Some(&w.repo)),
+        Finding::Cron(c) => c.repo.is_none() || scope.admits(c.repo.as_deref()),
+        Finding::Attn(a) => a.repo.is_none() || scope.admits(a.repo.as_deref()),
+        Finding::Inbox(i) => i.repo.is_none() || scope.admits(i.repo.as_deref()),
+        _ => true,
+    });
     findings.extend(shell_init_finding());
     if !brief {
         findings.extend(setup_findings());
@@ -311,6 +320,7 @@ pub(crate) fn emit_next(
     clear_cache: bool,
     no_momentum: bool,
     fit: bool,
+    scope: &RepoScope,
     as_json: bool,
 ) {
     use bn_core::clock::Clock;
@@ -369,6 +379,10 @@ pub(crate) fn emit_next(
     } else {
         bn_core::next::next_actions(cfg, &today, now)
     };
+    let actions: Vec<_> = actions
+        .into_iter()
+        .filter(|a| scope.admits(a.repo.as_deref()))
+        .collect();
     // Momentum re-rank at read time (after any cache read — the cache stays punch-free): a no-op
     // with no open punch, so `--no-momentum` and a punched-out desk are the same order.
     let actions = if no_momentum {

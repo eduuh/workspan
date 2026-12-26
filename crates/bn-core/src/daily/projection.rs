@@ -81,6 +81,16 @@ pub fn task_goals(cfg: &Config, today: &str) -> Vec<Item> {
         .collect()
 }
 
+/// Each task's `repo:` by task id, so a reader of [`task_goals`] can tell whose work a goal is.
+pub fn task_repos(cfg: &Config) -> std::collections::HashMap<String, Option<String>> {
+    let Ok(file) = crate::task_store::task_store(cfg).load() else {
+        return Default::default();
+    };
+    file.tasks()
+        .filter_map(|t| Some((t.id()?.to_string(), t.meta("repo").map(str::to_string))))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

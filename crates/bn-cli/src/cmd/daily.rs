@@ -22,6 +22,7 @@ pub(crate) fn emit_daily(
     cfg: &Config,
     action: Option<DailyCmd>,
     date: Option<String>,
+    repo: Option<&str>,
     as_json: bool,
 ) {
     use bn_core::daily;
@@ -30,7 +31,7 @@ pub(crate) fn emit_daily(
             let today = today();
             let view = date.unwrap_or_else(|| today.clone());
             let is_today = view == today;
-            let daily = if is_today {
+            let mut daily = if is_today {
                 // #1004: today's goals are a projection over the task store, so `workspan daily` and
                 // `workspan task --day today` cannot drift. `ensure_today` still runs first, because it
                 // is what drains due scheduled follow-ups into the day; its carry-forward copy is
@@ -53,6 +54,13 @@ pub(crate) fn emit_daily(
                     }
                 }
             };
+            // A goal typed by hand records no repo, so it stays: only a task can belong elsewhere.
+            let scope = repo_scope(cfg, repo);
+            let repos = daily::task_repos(cfg);
+            daily
+                .front
+                .goals
+                .retain(|g| repos.get(&g.id).is_none_or(|r| scope.admits(r.as_deref())));
             // Upcoming follow-ups are a "today" concept; past-day views stay historical.
             let upcoming = if is_today {
                 daily::scheduled_pending(cfg, &today)

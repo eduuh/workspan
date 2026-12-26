@@ -255,7 +255,18 @@ pub(crate) fn job_attention_sync(cfg: &Config, _ctx: Option<&Resolved>) -> i32 {
     }
     // refresh=true, no_momentum=true: the cache write is always punch-free (momentum is a
     // read-time re-rank), so the sync job never bakes the current punch into the snapshot.
-    emit_next(cfg, 5, false, false, true, false, true, false, false);
+    emit_next(
+        cfg,
+        5,
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        &RepoScope::Any,
+        false,
+    );
     println!("attention-sync: attention cache refreshed");
     0
 }

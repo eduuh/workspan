@@ -19,5 +19,6 @@ arguments:
    with `workspan task do <id>` only when its criteria are met; whole-session history belongs to
    Entire, not to the task document.
 
-For cross-project status use `workspan task --all`, `workspan agent live`, and `workspan next`.
+Listings show only the repo you are in. When the user asks for cross-project status, use
+`workspan task --all --repo=all`, `workspan agent live`, and `workspan next --repo all`.
 For the day's priorities use `morning`.

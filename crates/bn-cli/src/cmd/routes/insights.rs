@@ -16,8 +16,8 @@ pub(super) fn route(cfg: &Config, action: CmdInsights, json: bool) {
                 emit_reviews(cfg, json);
             }
         }
-        CmdInsights::Feed { action } => match action {
-            None => emit_feed(json),
+        CmdInsights::Feed { action, repo } => match action {
+            None => emit_feed(&repo_scope(cfg, repo.as_deref()), json),
             Some(FeedCmd::Ingest {
                 source,
                 attn,
@@ -71,6 +71,7 @@ pub(super) fn route(cfg: &Config, action: CmdInsights, json: bool) {
             clear_cache,
             no_momentum,
             fit,
+            repo,
         } => {
             // #503: fold an opportunistic fleet-GC sweep into the interactive `workspan next` — the
             // moment you're deciding what to do next is a good time to clear stale stragglers.
@@ -88,6 +89,7 @@ pub(super) fn route(cfg: &Config, action: CmdInsights, json: bool) {
                 clear_cache,
                 no_momentum,
                 fit,
+                &repo_scope(cfg, repo.as_deref()),
                 json,
             )
         }

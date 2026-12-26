@@ -111,6 +111,10 @@ pub(crate) enum CmdAutomation {
         /// planning | critique | review. Untyped legacy items count as `coding`.
         #[arg(long = "type", value_delimiter = ',')]
         type_filter: Vec<String>,
+        /// Only this repo. Default: the repo you're standing in, or every repo outside one; `all` for
+        /// every repo.
+        #[arg(long, value_name = "REPO")]
+        repo: Option<String>,
     },
     /// Desktop-notification policy: what toasted today, what was held back, and why. A toast
     /// means work has stopped and needs your decision; everything else stays in `workspan next`.
