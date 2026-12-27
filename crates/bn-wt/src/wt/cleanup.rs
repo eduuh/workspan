@@ -964,8 +964,16 @@ fn has_submodules(wt_path: &Path) -> bool {
 fn submodules_safe_to_force(wt: &str) -> bool {
     const UNSAVED: &str = "git log --branches HEAD --not --remotes --oneline && git stash list";
     dirty_count(wt) == 0
-        && git_out(&["-C", wt, "submodule", "foreach", "--quiet", "--recursive", UNSAVED])
-            .is_some_and(|out| out.trim().is_empty())
+        && git_out(&[
+            "-C",
+            wt,
+            "submodule",
+            "foreach",
+            "--quiet",
+            "--recursive",
+            UNSAVED,
+        ])
+        .is_some_and(|out| out.trim().is_empty())
 }
 
 #[cfg(test)]
