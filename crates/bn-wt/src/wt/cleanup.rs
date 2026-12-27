@@ -820,9 +820,17 @@ fn cleanup_one_with_policy(
     crate::reap::kill_window_trees(&wins);
 
     let mut remove = vec!["--git-dir", &bare_s, "worktree", "remove"];
-    // Git never removes a worktree with submodules unless forced, however clean it is. The dirty
-    // check above already passed (it sees submodule changes too), so the flag skips nothing else.
-    if force || has_submodules(wt_path) {
+    // Git never removes a worktree with submodules unless forced, however clean it is. Forcing also
+    // skips git's own dirty check and drops the submodules' git dirs, so re-probe and fail closed.
+    let submodules = has_submodules(wt_path);
+    if submodules && !force && !submodules_safe_to_force(&wt_s) {
+        ceprintln!(
+            "{RED}{label}/{branch} — submodules hold uncommitted, unpushed or stashed work \
+             (or git could not say); left in place{NC}"
+        );
+        return Err(());
+    }
+    if force || submodules {
         remove.push("--force");
     }
     remove.push(&wt_s);
@@ -951,16 +959,25 @@ fn has_submodules(wt_path: &Path) -> bool {
     wt_path.join(".gitmodules").exists()
 }
 
+/// True only when git confirms nothing would be lost by force-removing this worktree: a clean
+/// tree, and no submodule with commits on no remote or a stash. Any failed probe answers false.
+fn submodules_safe_to_force(wt: &str) -> bool {
+    const UNSAVED: &str = "git log --branches HEAD --not --remotes --oneline && git stash list";
+    dirty_count(wt) == 0
+        && git_out(&["-C", wt, "submodule", "foreach", "--quiet", "--recursive", UNSAVED])
+            .is_some_and(|out| out.trim().is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_worktree_with_gitmodules_has_submodules() {
+    fn forcing_a_submodule_worktree_fails_closed_when_git_cannot_answer() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(!has_submodules(dir.path()));
         std::fs::write(dir.path().join(".gitmodules"), "").unwrap();
         assert!(has_submodules(dir.path()));
+        assert!(!submodules_safe_to_force(&dir.path().to_string_lossy()));
     }
 
     #[test]
