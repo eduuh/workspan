@@ -820,7 +820,9 @@ fn cleanup_one_with_policy(
     crate::reap::kill_window_trees(&wins);
 
     let mut remove = vec!["--git-dir", &bare_s, "worktree", "remove"];
-    if force {
+    // Git never removes a worktree with submodules unless forced, however clean it is. The dirty
+    // check above already passed (it sees submodule changes too), so the flag skips nothing else.
+    if force || has_submodules(wt_path) {
         remove.push("--force");
     }
     remove.push(&wt_s);
@@ -945,9 +947,21 @@ fn should_refuse_dirty(force: bool, changes: usize) -> bool {
     !force && changes > 0
 }
 
+fn has_submodules(wt_path: &Path) -> bool {
+    wt_path.join(".gitmodules").exists()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worktree_with_gitmodules_has_submodules() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!has_submodules(dir.path()));
+        std::fs::write(dir.path().join(".gitmodules"), "").unwrap();
+        assert!(has_submodules(dir.path()));
+    }
 
     #[test]
     fn a_finished_legacy_scout_note_does_not_authorize_reaping() {
