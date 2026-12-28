@@ -98,3 +98,9 @@ The name overlaps an existing WorkSpan software brand; this project is independe
 ## License
 
 [MIT](LICENSE)
+
+## Docs
+
+<!-- workspan:blog:start -->
+- [Practising the tmux features I keep overlooking](https://eduuh.com/blog/practising-tmux) — Five hands-on exercises for searching terminal output, extracting text, rearranging panes, floating a shell, and recovering earlier copies.
+<!-- workspan:blog:end -->
