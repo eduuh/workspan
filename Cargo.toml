@@ -78,7 +78,7 @@ rmcp = { version = "1", features = ["server", "macros"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std"] }
 schemars = "1"
 anyhow = "1"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 # The Forge task provider's MCP client (bn_core::forge_app::client): a small blocking HTTP client
 # with rustls, so the store stays synchronous like the file store it sits beside.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
