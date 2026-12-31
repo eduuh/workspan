@@ -42,7 +42,7 @@
 ## Skills
 
 - Keep reusable workflows, shared config, and automation in Workspan. Stow home dotfiles from `config/stow/`; keep repo-only files such as `.github/workflows/ci.yml` in the source checkout.
-- Edit skills at their workspan source, never generated copies. Run `workspan skills install` to overwrite stale Copilot and Claude copies; set `BN_MCP_SKILLS_DIR="$PWD/config/prompts"` for shipped worktree edits.
+- When a skill's installed folder (`~/.claude/skills/<name>`) is a symlink, edit it in the repo it links to and follow that repo's README; that version also overrides the shipped prompt. Otherwise edit skills at their workspan source, never generated copies. Run `workspan skills install` to overwrite stale Copilot and Claude copies; set `BN_MCP_SKILLS_DIR="$PWD/config/prompts"` for shipped worktree edits.
 - Retire what is unused: a skill with no use in 90 days and no workspan caller is a removal candidate. List it, never delete without asking.
 - Every skill description is "what it does. Use when ...". Write new ones that way.
 - A skill `.md` holds judgment only. Fixed command sequences, yes/no checks, polling loops, path or format computation and templated reports go in a script (`config/workflow/bin/`, `config/jobs/`) or a `workspan` subcommand, and the skill names that command. Before writing a mechanical step, look for an existing script; when editing a skill that spells one out, move it into code.

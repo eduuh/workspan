@@ -43,4 +43,13 @@ grep -q 'did not install: resolving-merge-conflicts' "$tmp/output" ||
   fail "failed skill was not reported"
 [ "$(wc -l < "$tmp/calls" | tr -d ' ')" = 6 ] || fail "failure stopped later installs"
 
+# A skill linked in from another skills repo is left alone.
+: > "$tmp/calls"
+rmdir "$HOME/.agents/skills/handoff"
+mkdir "$tmp/other-repo"
+ln -s "$tmp/other-repo" "$HOME/.agents/skills/handoff"
+BN_SKIP_UPSTREAM_SKILLS=0 install_upstream_skills > "$tmp/output" 2>&1
+[ "$(wc -l < "$tmp/calls" | tr -d ' ')" = 5 ] || fail "expected the linked skill to be skipped"
+[ -L "$HOME/.agents/skills/handoff" ] || fail "replaced a linked skill"
+
 echo "check-install-upstream-skills: ok"

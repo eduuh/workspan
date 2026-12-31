@@ -149,3 +149,51 @@ fn detached_checkout_keeps_repository_skill_tiers_and_local_precedence() {
         .expect("repository skill in detached checkout");
     assert_eq!(skill.render_checked(None).unwrap().trim(), "local body");
 }
+
+/// A skills repo can link its own folder in under a shipped name: leave that one alone and keep
+/// maintaining the rest of the root. A real unmanaged folder still refuses.
+#[test]
+#[cfg(unix)]
+fn a_linked_skill_is_left_alone() {
+    let _lock = crate::test_support::env_lock();
+    let temp = tempfile::tempdir().unwrap();
+    let (shipped, linked) = (temp.path().join("prompts"), temp.path().join("other/one"));
+    for dir in [&shipped, &linked] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for name in ["one", "two"] {
+        let text = format!("---\nname: {name}\ndescription: Test\n---\nshipped\n");
+        std::fs::write(shipped.join(format!("{name}.md")), text).unwrap();
+    }
+    std::fs::write(linked.join("SKILL.md"), "mine").unwrap();
+    let _shared = crate::test_support::EnvGuard::set("BN_MCP_SKILLS_DIR", &shipped);
+    let _personal = crate::test_support::EnvGuard::set(
+        "BN_MCP_PERSONAL_SKILLS_DIR",
+        temp.path().join("personal"),
+    );
+    let root = temp.path().join(".claude/skills");
+    std::fs::create_dir_all(&root).unwrap();
+    std::os::unix::fs::symlink(&linked, root.join("one")).unwrap();
+    let install = || {
+        install_native_skills(
+            &Config::default(),
+            temp.path(),
+            temp.path(),
+            NativeScope::Global,
+            &[NativeHarness::Claude],
+        )
+    };
+
+    assert_eq!(install().unwrap().changes.len(), 1);
+    assert!(root.join("one").is_symlink());
+    assert_eq!(
+        std::fs::read_to_string(linked.join("SKILL.md")).unwrap(),
+        "mine"
+    );
+    assert!(root.join("two/SKILL.md").exists());
+
+    std::fs::remove_file(root.join("one")).unwrap();
+    std::fs::create_dir(root.join("one")).unwrap();
+    std::fs::write(root.join("one/SKILL.md"), "mine").unwrap();
+    assert!(install().is_err());
+}
