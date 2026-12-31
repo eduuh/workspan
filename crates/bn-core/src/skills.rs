@@ -450,7 +450,8 @@ fn harness_target(harness: NativeHarness) -> &'static dyn HarnessTarget {
 ///
 /// Repo installs merge every available tier, preserving the normal highest-precedence winner.
 /// Global installs merge only the two global tiers. All target paths are preflighted before any
-/// write, so a non-bn skill with the same name fails the operation without partial updates.
+/// write, so a non-bn skill with the same name fails the operation without partial updates. A
+/// non-bn skill folder that is a symlink belongs to another skills repo and is left alone.
 pub fn install_native_skills(
     cfg: &Config,
     base_dir: &Path,
@@ -503,6 +504,10 @@ pub fn install_native_skills(
                 let existing = std::fs::read_to_string(&path)
                     .map_err(|e| format!("read {}: {e}", path.display()))?;
                 if !is_managed_skill(&existing, &skill.name) {
+                    // Linked in from another skills repo, which maintains it.
+                    if root.join(&skill.name).is_symlink() {
+                        continue;
+                    }
                     return Err(format!(
                         "refusing to overwrite non-Workspan skill: {}",
                         path.display()

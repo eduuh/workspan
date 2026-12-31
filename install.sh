@@ -754,6 +754,8 @@ if [ "$force_home" = "1" ]; then
     skill_name=$(basename "$prompt" .md)
     for root in "$HOME/.copilot/skills" "$HOME/.claude/skills"; do
       skill_md="$root/$skill_name/SKILL.md"
+      # A linked skill folder belongs to another skills repo; leave it.
+      [ ! -L "$root/$skill_name" ] || continue
       if [ -e "$skill_md" ] && ! grep -q 'bn-managed-skill' "$skill_md" 2>/dev/null; then
         mkdir -p "$skill_backup/$(basename "$(dirname "$root")")"
         mv "$root/$skill_name" "$skill_backup/$(basename "$(dirname "$root")")/$skill_name"
@@ -799,6 +801,11 @@ microsoft/playwright-cli playwright-cli
   echo "Installing upstream agent skills for Claude Code + Copilot CLI (npx skills add …)…"
   while read -r repo skill; do
     [ -n "$repo" ] || continue
+    # Linked in from another skills repo, which maintains it.
+    if [ -L "$HOME/.agents/skills/$skill" ]; then
+      echo "  - $skill is a link; left alone"
+      continue
+    fi
     if npx -y skills add "$repo" --skill "$skill" -g -a claude-code -a github-copilot -y </dev/null >/dev/null 2>&1 \
        && [ -e "$HOME/.agents/skills/$skill" ]; then
       echo "  ✓ $skill ($repo)"

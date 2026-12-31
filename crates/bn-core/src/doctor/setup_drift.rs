@@ -118,7 +118,12 @@ pub fn skill_drift(prompts_dir: &Path, skills_dir: &Path) -> Vec<SetupFinding> {
         let skill = skills_dir.join(name).join("SKILL.md");
         let problem = match fs::read_to_string(&skill) {
             Err(_) => "skill is not installed",
-            Ok(installed) if !installed.contains(MANAGED_MARKER) => "skill is not bn-managed",
+            Ok(installed) if !installed.contains(MANAGED_MARKER) => {
+                if skills_dir.join(name).is_symlink() {
+                    continue; // Linked in from another skills repo, which maintains it.
+                }
+                "skill is not bn-managed"
+            }
             Ok(installed) if !body_present(body, &installed) => {
                 "installed skill differs from the checkout"
             }
@@ -163,7 +168,7 @@ mod tests {
     fn skills_report_missing_and_unmanaged() {
         let t = tempfile::tempdir().unwrap();
         let (prompts, skills) = (t.path().join("prompts"), t.path().join("skills"));
-        for n in ["one", "two", "three"] {
+        for n in ["one", "two", "three", "four"] {
             put(&prompts.join(format!("{n}.md")), "---\nname: x\n---\nbody");
         }
         put(
@@ -171,10 +176,13 @@ mod tests {
             "<!-- bn-managed-skill: one -->\nbody",
         );
         put(&skills.join("two/SKILL.md"), "hand written");
+        put(&t.path().join("other-repo/four/SKILL.md"), "linked");
+        symlink(t.path().join("other-repo/four"), skills.join("four")).unwrap();
         let got = skill_drift(&prompts, &skills);
         let probs: Vec<_> = got.iter().map(|f| f.problem.as_str()).collect();
         assert!(probs.contains(&"skill is not bn-managed"));
         assert!(probs.contains(&"skill is not installed"));
         assert!(!got.iter().any(|f| f.item.contains("/one/")));
+        assert!(!got.iter().any(|f| f.item.contains("/four/")));
     }
 }
