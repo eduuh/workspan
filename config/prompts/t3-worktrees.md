@@ -1,14 +1,14 @@
 ---
 name: t3-worktrees
-description: "Run T3 Code threads in workspan worktrees: lease a warm pool slot, bind the thread to it, hand it back. Use when working in T3 Code and about to create a worktree, start a thread that needs its own checkout or branch, or add, clone or create a repo or project."
+description: "Run T3 Code work in workspan worktrees and start its agents in tmux: lease a warm pool slot, bind a thread or spin up an agent, hand the slot back. Use when working in T3 Code and about to create a worktree, start an agent or a thread that needs its own checkout or branch, or add, clone or create a repo or project."
 when: You are in T3 Code (the t3-code MCP tools are available) and new work needs its own worktree, a new repo or project is being set up, or a T3 thread's worktree is finished with.
-keywords: [t3, t3 code, t3code, thread, new thread, worktree, worktrees, pool, slot, lease, existing_worktree, workspaceStrategy, create_worktree, return_worktree, new repo, new project, clone, clone_repo, t3_project_create]
+keywords: [t3, t3 code, t3code, thread, new thread, worktree, worktrees, pool, slot, lease, existing_worktree, workspaceStrategy, create_worktree, return_worktree, spin_up_work, agent, tmux, warm, worktree_freshness, new repo, new project, clone, clone_repo, t3_project_create]
 ---
 # T3 Code threads in workspan worktrees
 
 Workspan owns the worktree, T3 Code owns the thread. A slot leased from workspan has its deps cached
-and is reclaimed when its PR merges; one T3 cuts itself under `~/.t3/worktrees` is cold and leased to
-nobody. The `create_worktree` and `return_worktree` tools are on the `workspan-orchestrator` MCP server.
+and starts from the latest main; one T3 cuts itself under `~/.t3/worktrees` is cold and leased to
+nobody. The tools named here without a `t3_` prefix are on the `workspan-orchestrator` MCP server.
 
 ## New repo
 
@@ -24,7 +24,15 @@ does not manage.
 3. The workspan tools and skills are registered for the whole machine, so they work there already.
    Offer the `setup-workspan` skill for build commands and session capture; it writes files to the repo.
 
-## Start
+## Start an agent
+
+When the user asks for an agent on a piece of work, `spin_up_work` with `repo`, `goal`, `branch` and
+`agent: "claude"` (it defaults to copilot). It leases the worktree and opens the agent in a window of
+the repo's tmux session. That agent is not a T3 thread: follow it with `list_agents` and steer it with
+`send_to_agent`. Lease and bind a thread, below, when the user wants the conversation in T3 Code.
+Helpers for your own task stay T3 subagents.
+
+## Start a thread
 
 1. **Lease.** `create_worktree` with `repo` (the name `workspan_repos` prints) and a descriptive
    `branch`. Pass `base` only when the work stacks on another branch. Asking again for the same branch
@@ -45,13 +53,20 @@ is already in a worktree, wherever that is, stay there.
 
 ## Finish
 
-A merged PR normally returns the slot by itself. Return one by hand with `return_worktree` when the
-work was abandoned or merged elsewhere, and only once:
+Nobody returns the slot for you: whoever did the work does. Once the PR is merged, or the work is
+abandoned, and its commits are pushed:
 
-- its commits are pushed, and
-- no T3 thread is running in it. Workspan sees agents in tmux, not T3's, so it will not refuse: check
-  with `t3_thread_list`.
+- **Your own worktree:** `return_worktree` with `when_idle: true`. It goes back within minutes of the
+  last process leaving it. Leasing the branch again withdraws that.
+- **One you leased for another thread:** first check with `t3_thread_list` that its thread is finished.
+  Workspan refuses while an agent, terminal or dev server is running in it, but a thread that is idle
+  with no process is invisible to it.
 
 Never pass `force` to get past uncommitted changes without the user's word. Once a slot is returned its
 path goes to another branch, so settle the thread that used it (`t3_thread_organize`, when asked) and
 start later work in a new lease, never by resuming that thread.
+
+## Warm
+
+Repos in use are warmed on a schedule. Before a batch of work, `worktree_freshness` says when a repo was
+last warmed and how far main has moved; `warm_worktrees` refreshes its free slots now.

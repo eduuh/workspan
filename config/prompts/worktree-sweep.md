@@ -12,7 +12,7 @@ else** — merged into main, pushed to a PR, or captured in the assigned task's 
 unpushed commits are not somewhere else. Where the evidence is missing, you keep the worktree and
 say why. A sweep that loses an hour of someone's work is worse than no sweep at all.
 
-The scheduled `wt-cleanup` cron only reclaims worktrees whose PR is confirmed merged. Do not
+Nothing reclaims worktrees on a schedule; each agent returns its own. Do not
 invoke cleanup that automatically commits dirty work; preserve it for its owner. Everything else, including
 `fleet-reap`, stays **manual on purpose** so automated reclamation can never kill a session or
 remove unmerged work out from under someone. You are that manual pass. Do not propose a cron for

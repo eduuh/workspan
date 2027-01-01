@@ -22,8 +22,7 @@ set and reviewable in git; settings on a `run:` command line silently reached th
 
 **Why this is allowed to run unattended when `fleet-reap` is not.**
 `config/crons.toml` keeps unmerged reclamation manual so nothing can delete a branch, remove a
-worktree, or kill a tmux session out from under active work (the scheduled `wt-cleanup` only
-touches merged PRs, and rescue-commits a merged pool slot before returning it). That rule stands, and
+worktree, or kill a tmux session out from under active work. That rule stands, and
 this lane does none of those three things. It inverts the order instead: it *rescues first and reclaims second*,
 so the destructive step never has anything left to destroy.
 
