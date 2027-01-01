@@ -97,11 +97,34 @@ pub fn run(cfg: &Config, action: WtCmd, json: bool) {
         (
             true,
             WtCmd::Pool {
-                action: PoolCmd::Return { target, force },
+                action:
+                    PoolCmd::Return {
+                        target,
+                        force,
+                        when_idle,
+                    },
             },
         ) => json_exit(
             "wt-pool-return",
-            crate::wt_pool::workspace::return_json(cfg, target, force),
+            crate::wt_pool::workspace::return_json(cfg, target, force, when_idle),
+        ),
+        (
+            true,
+            WtCmd::Pool {
+                action: PoolCmd::Freshness { repo },
+            },
+        ) => json_exit(
+            "wt-pool-freshness",
+            bn_wt::wt_pool_refresh::freshness_json(cfg, repo.as_deref()),
+        ),
+        (
+            true,
+            WtCmd::Pool {
+                action: PoolCmd::Warm { repo, .. },
+            },
+        ) => json_exit(
+            "wt-pool-warm",
+            crate::wt_pool::start_warm(cfg, repo.as_deref()),
         ),
         (true, WtCmd::Workspace { action }) => json_exit(
             "wt-workspace",

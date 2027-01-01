@@ -37,8 +37,18 @@ pub fn run(cfg: &Config, action: wt::PoolCmd) -> bool {
             path,
             no_tmux,
         } => get_json::pool_get(cfg, branch, repo, holder, base, cold, path, no_tmux),
-        wt::PoolCmd::Return { target, force } => pool_return(cfg, target, force),
+        wt::PoolCmd::Return {
+            target,
+            force,
+            when_idle,
+        } => pool_return(cfg, target, force, when_idle),
         wt::PoolCmd::Status { repo } => pool_status(cfg, repo),
+        wt::PoolCmd::Freshness { repo } => {
+            for r in crate::wt_pool_refresh::freshness(cfg, repo.as_deref(), now_epoch()) {
+                println!("{}", r.line(now_epoch()));
+            }
+            true
+        }
         wt::PoolCmd::Warm {
             repo,
             here,
@@ -257,7 +267,7 @@ fn git_silent(args: &[&str]) -> bool {
 /// A valid base ref to create/reset slots against. Delegates to [`bn_core::gitbase::base_ref`],
 /// the one resolver, scoped to the bare repo; `HEAD` when the repo offers no answer (a slot still
 /// has to be cut from something).
-fn default_base(bare_s: &str) -> String {
+pub(crate) fn default_base(bare_s: &str) -> String {
     bn_core::gitbase::base_ref(
         &bn_core::runner::RealRunner,
         bn_core::gitbase::BaseScope::BareRepo(std::path::Path::new(bare_s)),
@@ -528,6 +538,7 @@ fn adopt_occupied_slots_in(
                 comparison_slot: None,
                 pinned: false,
                 survives_reboot: false,
+                return_when_idle: false,
             },
         );
         adopted.push(n);
@@ -552,6 +563,8 @@ use switch::switch_into_slot_from;
 
 pub mod release;
 pub use release::*;
+mod scheduled;
+pub use scheduled::*;
 
 pub mod warm;
 pub use warm::*;
@@ -840,7 +853,12 @@ fn acquire_slot(
                 .and_then(|lease| lease.comparison_slot)
                 .map(|comparison| slot_path(&ctx.pool_dir, comparison))
         };
-        if with_main && write_leases(&ctx.pool_dir, &leases).is_err() {
+        // Coming back to the branch withdraws a return scheduled for it.
+        let withdrawn = leases
+            .slots
+            .get_mut(&n)
+            .is_some_and(|lease| std::mem::take(&mut lease.return_when_idle));
+        if (with_main || withdrawn) && write_leases(&ctx.pool_dir, &leases).is_err() {
             ceprintln!("{RED}Failed to persist the paired pool lease.{NC}");
             return None;
         }
@@ -867,13 +885,20 @@ fn acquire_slot(
         .difference(&dirty)
         .copied()
         .collect();
+    // …nor an unleased slot somebody is still in: an agent outside tmux can outlive its lease.
+    occupancy::refresh();
+    let busy: BTreeSet<u32> = (1..=ctx.size as u32)
+        .filter(|n| !leases.reserved_slots().contains(n))
+        .filter(|n| any_proc_in(&slot_path(&ctx.pool_dir, *n)))
+        .collect();
     let pick = |l: &Leases| match class {
         SlotRole::Worker => {
+            let taken: BTreeSet<u32> = leased_set(l).union(&busy).copied().collect();
             // A dirty slot is off the table while anything else is free — even an unbuilt
             // checkout beats carrying a stranger's uncommitted work onto a new branch.
-            let avoid: BTreeSet<u32> = leased_set(l).union(&dirty).copied().collect();
+            let avoid: BTreeSet<u32> = taken.union(&dirty).copied().collect();
             bn_core::pool::pick_built_slot(ctx.size, &avoid, &built)
-                .or_else(|| bn_core::pool::pick_built_slot(ctx.size, &leased_set(l), &built))
+                .or_else(|| bn_core::pool::pick_built_slot(ctx.size, &taken, &built))
         }
         SlotRole::Controller => bn_core::pool::pick_controller_slot(&leased_set(l)),
     };
@@ -1014,6 +1039,7 @@ fn acquire_slot(
             comparison_slot: None,
             pinned: false,
             survives_reboot: false,
+            return_when_idle: false,
         },
     );
     let comparison = if with_main {
@@ -1313,6 +1339,34 @@ fn schedule_warm(repo: &str) {
     ]);
 }
 
+/// `wt pool warm --json`: start [`schedule_warm`] and answer at once, for a caller with no terminal.
+pub fn start_warm(
+    cfg: &Config,
+    repo: Option<&str>,
+) -> Result<serde_json::Value, (&'static str, String)> {
+    let Some(ctx) = repo.and_then(|repo| resolve_dispatch_pool(cfg, repo)) else {
+        return Err((
+            "missing_repo",
+            "wt pool warm --json needs --repo naming a cloned repo".into(),
+        ));
+    };
+    schedule_warm(&ctx.repo);
+    Ok(serde_json::json!({ "repo": ctx.repo, "started": true }))
+}
+
+/// Free slots with a finished build, and the pool's size.
+pub(crate) fn ready_slots(cfg: &Config, repo: &str) -> (usize, usize) {
+    let size = pool_size(cfg, repo);
+    let pool_dir = pool_dir(&wt::layout(cfg).1, repo);
+    let leased = read_leases(&pool_dir).reserved_slots();
+    let dirty = read_dirty_marks(&pool_dir);
+    let ready = read_warm_stamps(&pool_dir)
+        .into_iter()
+        .filter(|n| *n as usize <= size && !leased.contains(n) && !dirty.contains(n))
+        .count();
+    (ready, size)
+}
+
 /// The lease label the controller's slot carries in `leases.json` and `wt pool status`. It is not a
 /// branch — the slot sits detached at the base — but the lease store is keyed by this string, so a
 /// stable label makes re-leasing idempotent.
@@ -1463,6 +1517,11 @@ fn pool_status(cfg: &Config, repo: Option<String>) -> bool {
                     )
                 } else {
                     String::new()
+                };
+                let flag = if l.return_when_idle {
+                    format!("{flag}  (returns when idle)")
+                } else {
+                    flag
                 };
                 cprintln!(
                     "  {YELLOW}[{n}] leased{NC}{role}  {}  holder={} age={}{flag}{occupancy}{crowded}",
@@ -1673,7 +1732,7 @@ fn classify_slot(
         return SlotClass {
             leased,
             dirty: false,
-            in_use: false,
+            in_use: !leased && any_proc_in(&slot),
             over_size,
             orphan,
         };
@@ -1981,7 +2040,7 @@ fn pool_destroy(
 }
 
 /// Compact human age: `42s`, `5m`, `3h`, `2d`.
-fn fmt_age(secs: i64) -> String {
+pub(crate) fn fmt_age(secs: i64) -> String {
     let s = secs.max(0);
     if s < 60 {
         format!("{s}s")

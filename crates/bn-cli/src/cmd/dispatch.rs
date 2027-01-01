@@ -440,7 +440,6 @@ pub(crate) fn run_dispatch(
             .unwrap_or_else(|error| fail_json(json, "dispatch", "model-preflight", &error))
     });
     let agent_kind = selection.as_ref().map(|s| s.harness);
-    crate::reap::sweep(cfg);
     let dispatch_base = ensure_dispatch_base(cfg, &repo, &bare, base).unwrap_or_else(|e| {
         fail_json(
             json,
@@ -1110,6 +1109,7 @@ pub(crate) fn run_dispatch(
                         wt::PoolCmd::Return {
                             target: Some(worktree.clone()),
                             force: false,
+                            when_idle: false,
                         },
                     );
                 if json {

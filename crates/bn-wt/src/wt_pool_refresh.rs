@@ -1,354 +1,286 @@
+//! Which pools the scheduled warm refreshes, and the freshness report behind
+//! `workspan wt pool freshness`. Both read the same facts, so the report always says what the
+//! schedule will do.
+//!
+//! Warming follows use. A repo leased in the last day is refreshed on every run that finds main has
+//! moved, a quieter one daily, and one nobody has leased for two weeks not at all.
+use bn_core::events::Event;
 use bn_core::resolver::Config;
-use std::collections::{BTreeMap, BTreeSet};
+use serde::Serialize;
 
-/// Don't re-warm a repo whose slots were refreshed within this window.
-const POOL_REFRESH_MAX_AGE_SECS: i64 = 24 * 3600;
+const DAY: i64 = 24 * 3600;
 
-/// Minimum gap between mandatory warm attempts.
+/// A repo nobody has leased for this long is not warmed on a schedule.
+const UNUSED_AFTER_SECS: i64 = 14 * DAY;
+
+/// Minimum gap between scheduled warm attempts.
 const POOL_REFRESH_ATTEMPT_MIN_AGE_SECS: i64 = 30 * 60;
-
-/// The daily deadline a pool must have been warmed after, as an `OnCalendar` spec. Every day, so
-/// slots are fresh for the next morning whatever day it is.
-const POOL_WARM_DAILY_DEADLINE: &str = "*-*-* 17:30:00";
 
 /// What a pool refresh should do this tick.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PoolRefreshPlan {
     /// Nothing to warm (no clones, all fresh, or attempted recently) — logged, not an error.
     Skip(String),
-    /// Warm these repos (de-duped, in name order).
+    /// Warm these repos, in name order.
     Warm(Vec<String>),
 }
 
-/// Why one repository needs its next pool refresh.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PoolFreshness {
-    /// The latest successful warm satisfies the most recent daily deadline.
-    Fresh,
-    /// A daily deadline passed after the latest successful warm.
-    DailyDue,
-    /// No successful warm exists, or the latest one is at least 24 hours old.
-    HardStale,
+/// One repo's warm and lease history, from this machine's event log.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct History {
+    /// The last warm that left the whole pool current, and the commit it built.
+    warmed_at: Option<i64>,
+    warmed_commit: Option<String>,
+    /// The last warm of any outcome.
+    attempted_at: Option<i64>,
+    leased_at: Option<i64>,
+    /// Leases within [`UNUSED_AFTER_SECS`].
+    leases: u32,
 }
 
-/// One pooled repository and its refresh state at a captured instant.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct PoolRefreshAssessment {
-    repo: String,
-    freshness: PoolFreshness,
+fn history(events: &[Event], repo: &str, now: i64) -> History {
+    let mut h = History::default();
+    let of_repo = |e: &&Event| {
+        e.fields
+            .get("repo")
+            .and_then(|v| v.as_str())
+            .is_some_and(|r| r.eq_ignore_ascii_case(repo))
+    };
+    for e in events.iter().filter(of_repo) {
+        match e.kind.as_str() {
+            "pool_get" => {
+                h.leased_at = h.leased_at.max(Some(e.ts));
+                h.leases += u32::from(now - e.ts < UNUSED_AFTER_SECS);
+            }
+            "pool_warm" => {
+                h.attempted_at = h.attempted_at.max(Some(e.ts));
+                // Events older than the `complete` field count as successful.
+                let complete = e.fields.get("complete").and_then(|v| v.as_bool());
+                if complete.unwrap_or(true) && h.warmed_at.is_none_or(|at| e.ts >= at) {
+                    h.warmed_at = Some(e.ts);
+                    h.warmed_commit = e
+                        .fields
+                        .get("commit")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                }
+            }
+            _ => {}
+        }
+    }
+    h
+}
+
+/// Whether the scheduled warm should refresh a pool, and the reason either way.
+fn warm_due(h: &History, main: Option<&str>, now: i64) -> (bool, &'static str) {
+    let Some(leased_at) = h.leased_at.filter(|at| now - at < UNUSED_AFTER_SECS) else {
+        return (false, "not used in 14 days");
+    };
+    let Some(warmed_at) = h.warmed_at else {
+        return (true, "in use and never fully warmed");
+    };
+    if main.is_some() && h.warmed_commit.as_deref() == main {
+        return (false, "warm at the latest main");
+    }
+    if now - leased_at < DAY {
+        return (true, "used today and main has moved");
+    }
+    if now - warmed_at >= DAY {
+        return (true, "main has moved since the last daily warm");
+    }
+    (false, "warmed in the last day")
+}
+
+/// One repo's answer to "when was this last warmed, and does it need it?".
+#[derive(Debug, Serialize)]
+pub struct Freshness {
+    pub repo: String,
+    /// Epoch seconds of the last warm that left the whole pool current.
+    pub last_warmed: Option<i64>,
+    /// Epoch seconds of the last warm of any outcome; later than `last_warmed` when it fell short.
+    pub last_attempt: Option<i64>,
+    /// How many commits main is ahead of the last warm, as of the last fetch.
+    pub commits_behind: Option<u64>,
+    pub last_leased: Option<i64>,
+    pub leases_14d: u32,
+    /// Free slots with a finished build, out of `slots`.
+    pub ready: usize,
+    pub slots: usize,
+    /// Whether the next scheduled warm will refresh it. Always false for `[pool] scheduled` repos,
+    /// which are rebuilt at fixed times instead.
+    pub due: bool,
+    pub reason: String,
+}
+
+impl Freshness {
+    pub fn line(&self, now: i64) -> String {
+        let ago = |at: Option<i64>| match at {
+            Some(at) => format!("{} ago", crate::wt_pool::fmt_age((now - at).max(0))),
+            None => "never".into(),
+        };
+        let behind = match self.commits_behind {
+            Some(0) => ", at latest main".to_string(),
+            Some(n) => format!(", {n} commit(s) behind"),
+            None => String::new(),
+        };
+        let short = if self.last_attempt > self.last_warmed {
+            format!(" (last attempt {} fell short)", ago(self.last_attempt))
+        } else {
+            String::new()
+        };
+        format!(
+            "{}: warmed {}{behind}{short}; leased {} ({} in 14d); {}/{} ready; {}: {}",
+            self.repo,
+            ago(self.last_warmed),
+            ago(self.last_leased),
+            self.leases_14d,
+            self.ready,
+            self.slots,
+            if self.due { "due" } else { "not due" },
+            self.reason
+        )
+    }
+}
+
+/// The freshness of `repo`, or of every cloned repo.
+pub fn freshness(cfg: &Config, repo: Option<&str>, now: i64) -> Vec<Freshness> {
+    let events = bn_core::events::read_all();
+    bn_core::pool::pooled_repos(cfg)
+        .into_iter()
+        .filter(|r| repo.is_none_or(|want| want.eq_ignore_ascii_case(r)))
+        .map(|repo| assess(cfg, &events, repo, now))
+        .collect()
+}
+
+fn assess(cfg: &Config, events: &[Event], repo: String, now: i64) -> Freshness {
+    let h = history(events, &repo, now);
+    let (main, commits_behind) = main_since(cfg, &repo, h.warmed_commit.as_deref());
+    let (due, reason) = if is_scheduled(cfg, &repo) {
+        (false, "rebuilt at fixed times ([pool] scheduled)")
+    } else {
+        warm_due(&h, main.as_deref(), now)
+    };
+    let (ready, slots) = crate::wt_pool::ready_slots(cfg, &repo);
+    Freshness {
+        repo,
+        last_warmed: h.warmed_at,
+        last_attempt: h.attempted_at,
+        commits_behind,
+        last_leased: h.leased_at,
+        leases_14d: h.leases,
+        ready,
+        slots,
+        due,
+        reason: reason.into(),
+    }
+}
+
+/// The commit a warm would build now, and how many commits it is ahead of `warmed`. As of the last
+/// fetch: `main-sync` keeps that within 15 minutes.
+fn main_since(cfg: &Config, repo: &str, warmed: Option<&str>) -> (Option<String>, Option<u64>) {
+    let Some(bare) = crate::wt::bare_for(cfg, repo) else {
+        return (None, None);
+    };
+    let bare = bare.to_string_lossy().to_string();
+    let base = crate::wt_pool::default_base(&bare);
+    let git = |args: &[&str]| crate::wt::git_out(&[&["--git-dir", bare.as_str()], args].concat());
+    let main = git(&["rev-parse", &format!("{base}^{{commit}}")]);
+    let behind = warmed
+        .and_then(|from| git(&["rev-list", "--count", &format!("{from}..{base}")]))
+        .and_then(|n| n.trim().parse().ok());
+    (main, behind)
+}
+
+pub fn freshness_json(
+    cfg: &Config,
+    repo: Option<&str>,
+) -> Result<serde_json::Value, (&'static str, String)> {
+    let repos = freshness(cfg, repo, bn_core::util::now_epoch_secs());
+    match repo {
+        Some(name) if repos.is_empty() => {
+            Err(("missing_repo", format!("no bare clone named '{name}'")))
+        }
+        _ => Ok(serde_json::json!({ "repos": repos })),
+    }
+}
+
+/// The `pool-build` cron owns these, at fixed times.
+fn is_scheduled(cfg: &Config, repo: &str) -> bool {
+    cfg.pool_scheduled
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case(repo))
 }
 
 pub fn plan_pool_refresh(cfg: &Config, now: i64) -> PoolRefreshPlan {
     let events = bn_core::events::read_all();
-    if mandatory_sweep_attempted_recently(&events, now) {
+    let attempted = events.iter().any(|e| {
+        e.kind == "pool_refresh_attempt" && now - e.ts < POOL_REFRESH_ATTEMPT_MIN_AGE_SECS
+    });
+    if attempted {
         return PoolRefreshPlan::Skip("pool-warm attempted recently".to_string());
     }
-    let deadline = latest_pool_warm_deadline(POOL_WARM_DAILY_DEADLINE, now);
-    let assessments = classify_pool_refreshes(
-        &warmable_repos(cfg),
-        &last_successful_pool_warm_by_repo(&events),
-        now,
-        deadline,
-        POOL_REFRESH_MAX_AGE_SECS,
-    );
-    plan_refreshes(&assessments)
-}
-
-/// Every repo the scheduled sweep warms: each bn-managed bare clone, full stop.
-///
-/// This was `pooled_repos()` reading `~/.config/wt/pools` — the repos somebody had *written down* —
-/// which made the daily warm opt-in while leasing stayed universal. The two halves disagreeing was
-/// not a harmless asymmetry: a repo nobody registered still got slots on demand, and a dispatch
-/// that consumed one started a single reactive `pool-warm` that never came back. On the machine
-/// this was written for, three unregistered repos had been warmed exactly once, twenty-five days
-/// earlier, and three more never at all, while every registered repo had been refreshed that
-/// morning. Slots left at a month-old base are the opposite of warm.
-///
-/// With the config gone there is no register to be on, so membership is simply "has a bare clone".
-///
-/// Less the `[pool] scheduled` repos: the `pool-build` cron owns those, at fixed times.
-fn warmable_repos(cfg: &Config) -> Vec<String> {
-    bn_core::pool::pooled_repos(cfg)
+    let due: Vec<String> = bn_core::pool::pooled_repos(cfg)
         .into_iter()
-        .filter(|repo| {
-            !cfg.pool_scheduled
-                .iter()
-                .any(|s| s.eq_ignore_ascii_case(repo))
-        })
-        .collect()
-}
-
-fn mandatory_sweep_attempted_recently(events: &[bn_core::events::Event], now: i64) -> bool {
-    events.iter().any(|event| {
-        event.kind == "pool_refresh_attempt"
-            && now.saturating_sub(event.ts) < POOL_REFRESH_ATTEMPT_MIN_AGE_SECS
-    })
-}
-
-/// Most recent daily pool-warm deadline (`at`, an `OnCalendar` spec) at or before `now`.
-fn latest_pool_warm_deadline(at: &str, now: i64) -> Option<i64> {
-    bn_core::schedule::previous_occurrence(at, now)
-}
-
-/// Freshest successful `pool_warm` timestamp per repo from the machine-local event log.
-///
-/// Legacy events predate the `complete` field and count as successful for migration. Once a warm
-/// records `complete = false`, it is an attempt only and cannot move the freshness clock.
-fn last_successful_pool_warm_by_repo(evs: &[bn_core::events::Event]) -> BTreeMap<String, i64> {
-    let mut m = BTreeMap::new();
-    for e in evs.iter().filter(|e| {
-        e.kind == "pool_warm"
-            && e.fields
-                .get("complete")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(true)
-    }) {
-        if let Some(repo) = e.fields.get("repo").and_then(|v| v.as_str()) {
-            let slot = m.entry(repo.to_string()).or_insert(e.ts);
-            if e.ts > *slot {
-                *slot = e.ts;
-            }
-        }
+        .map(|repo| assess(cfg, &events, repo, now))
+        .filter(|f| f.due)
+        .map(|f| f.repo)
+        .collect();
+    if due.is_empty() {
+        return PoolRefreshPlan::Skip("every pool in use is fresh".into());
     }
-    m
-}
-
-/// Classify every pooled repository at one captured instant.
-///
-/// Input order is retained and duplicate repo names collapse onto their first occurrence. The
-/// 24-hour boundary is inclusive: exactly 24 hours old is already hard-stale.
-fn classify_pool_refreshes(
-    repos: &[String],
-    last_success: &BTreeMap<String, i64>,
-    now: i64,
-    latest_deadline: Option<i64>,
-    max_age: i64,
-) -> Vec<PoolRefreshAssessment> {
-    let max_age = max_age.max(0);
-    let mut assessments = Vec::new();
-    let mut seen = BTreeSet::new();
-    for r in repos {
-        if !seen.insert(r.as_str()) {
-            continue;
-        }
-        let freshness = match last_success.get(r).copied() {
-            None => PoolFreshness::HardStale,
-            Some(last) if now.saturating_sub(last) >= max_age => PoolFreshness::HardStale,
-            Some(last) if latest_deadline.is_some_and(|deadline| last < deadline) => {
-                PoolFreshness::DailyDue
-            }
-            Some(_) => PoolFreshness::Fresh,
-        };
-        assessments.push(PoolRefreshAssessment {
-            repo: r.clone(),
-            freshness,
-        });
-    }
-    assessments
-}
-
-/// Select every due repository for one mandatory sweep.
-fn plan_refreshes(assessments: &[PoolRefreshAssessment]) -> PoolRefreshPlan {
-    if assessments.is_empty() {
-        return PoolRefreshPlan::Skip("no pooled repos on this machine".into());
-    }
-    let targets = assessments
-        .iter()
-        .filter(|assessment| assessment.freshness != PoolFreshness::Fresh)
-        .map(|assessment| assessment.repo.clone())
-        .collect::<Vec<_>>();
-    if targets.is_empty() {
-        return PoolRefreshPlan::Skip("all pools refreshed recently".into());
-    }
-    PoolRefreshPlan::Warm(targets)
+    PoolRefreshPlan::Warm(due)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn assessment(repo: &str, freshness: PoolFreshness) -> PoolRefreshAssessment {
-        PoolRefreshAssessment {
-            repo: repo.to_string(),
-            freshness,
-        }
-    }
-
     #[test]
-    fn plan_refreshes_cases() {
-        for (label, assessments, expected) in [
+    fn warming_follows_use_and_main() {
+        let now = 100 * DAY;
+        let h = |leased: i64, warmed: Option<i64>| History {
+            leased_at: Some(now - leased),
+            warmed_at: warmed.map(|ago| now - ago),
+            warmed_commit: warmed.map(|_| "old".into()),
+            ..History::default()
+        };
+        for (label, h, main, due) in [
+            ("never leased", History::default(), "new", false),
             (
-                "no pools skips",
-                vec![],
-                PoolRefreshPlan::Skip("no pooled repos on this machine".into()),
+                "unused two weeks",
+                h(14 * DAY, Some(20 * DAY)),
+                "new",
+                false,
             ),
+            ("in use, never warmed", h(DAY, None), "new", true),
+            ("used today, main moved", h(60, Some(3600)), "new", true),
+            ("used today, main still", h(60, Some(3 * DAY)), "old", false),
+            ("quiet, warmed today", h(3 * DAY, Some(3600)), "new", false),
             (
-                "a recent pool skips",
-                vec![assessment("bn", PoolFreshness::Fresh)],
-                PoolRefreshPlan::Skip("all pools refreshed recently".into()),
-            ),
-            (
-                "a stale pool warms",
-                vec![assessment("bn", PoolFreshness::HardStale)],
-                PoolRefreshPlan::Warm(vec!["bn".to_string()]),
-            ),
-            (
-                "the mandatory sweep includes every due pool",
-                vec![
-                    assessment("fresh", PoolFreshness::Fresh),
-                    assessment("daily", PoolFreshness::DailyDue),
-                    assessment("stale", PoolFreshness::HardStale),
-                ],
-                PoolRefreshPlan::Warm(vec!["daily".to_string(), "stale".to_string()]),
+                "quiet, warmed yesterday",
+                h(3 * DAY, Some(DAY)),
+                "new",
+                true,
             ),
         ] {
-            assert_eq!(plan_refreshes(&assessments), expected, "{label}");
+            assert_eq!(warm_due(&h, Some(main), now).0, due, "{label}");
         }
     }
 
     #[test]
-    fn classifications_distinguish_fresh_daily_due_and_hard_stale() {
-        use PoolFreshness::{DailyDue, Fresh, HardStale};
-        let warmed = |pairs: &[(&str, i64)]| {
-            pairs
-                .iter()
-                .map(|(r, t)| (r.to_string(), *t))
-                .collect::<BTreeMap<_, _>>()
+    fn a_warm_that_fell_short_is_an_attempt_not_a_refresh() {
+        let warm = |ts: i64, complete: bool, commit: &str| Event {
+            kind: "pool_warm".into(),
+            ts,
+            fields: serde_json::Map::from_iter([
+                ("repo".into(), "bn".into()),
+                ("complete".into(), complete.into()),
+                ("commit".into(), commit.into()),
+            ]),
         };
-        let now = 100_000;
-        let deadline = now - 1_000;
-        for (label, repos, last, now, deadline, max_age, expected) in [
-            (
-                "fresh, daily due, hard stale and never warmed",
-                vec!["fresh", "due", "stale", "new"],
-                warmed(&[
-                    ("fresh", deadline + 1),
-                    ("due", deadline - 1),
-                    ("stale", now - 86_400),
-                ]),
-                now,
-                Some(deadline),
-                86_400,
-                vec![
-                    ("fresh", Fresh),
-                    ("due", DailyDue),
-                    ("stale", HardStale),
-                    ("new", HardStale),
-                ],
-            ),
-            (
-                "the deadline boundary uses the latest success",
-                vec!["before", "at", "after"],
-                warmed(&[("before", 49_999), ("at", 50_000), ("after", 50_001)]),
-                60_000,
-                Some(50_000),
-                86_400,
-                vec![("before", DailyDue), ("at", Fresh), ("after", Fresh)],
-            ),
-            (
-                "a warm before the deadline is still due",
-                vec!["bn"],
-                warmed(&[("bn", 49_999)]),
-                60_000,
-                Some(50_000),
-                86_400,
-                vec![("bn", DailyDue)],
-            ),
-            (
-                "a successful retry exits the due state",
-                vec!["bn"],
-                warmed(&[("bn", 50_001)]),
-                60_000,
-                Some(50_000),
-                86_400,
-                vec![("bn", Fresh)],
-            ),
-            (
-                "exactly 24 hours old is hard stale",
-                vec!["bn"],
-                warmed(&[("bn", 13_600)]),
-                100_000,
-                Some(10_000),
-                86_400,
-                vec![("bn", HardStale)],
-            ),
-            (
-                "duplicate repos are classified once in input order",
-                vec!["bn", "bn", "other"],
-                BTreeMap::new(),
-                1_000,
-                None,
-                100,
-                vec![("bn", HardStale), ("other", HardStale)],
-            ),
-        ] {
-            let repos: Vec<String> = repos.into_iter().map(String::from).collect();
-            let expected: Vec<_> = expected
-                .into_iter()
-                .map(|(r, f)| assessment(r, f))
-                .collect();
-            assert_eq!(
-                classify_pool_refreshes(&repos, &last, now, deadline, max_age),
-                expected,
-                "{label}"
-            );
-        }
-    }
-
-    #[test]
-    fn daily_deadline_applies_on_weekends() {
-        let now = bn_core::track::parse_at("2026-08-29", "12:00")
-            .expect("Saturday noon exists in local time");
-        let deadline = |hour: u32| format!("*-*-* {hour:02}:00:00");
-
-        let eleven = latest_pool_warm_deadline(&deadline(11), now).unwrap();
-        let ten = latest_pool_warm_deadline(&deadline(10), now).unwrap();
-        assert_eq!(eleven - ten, 3600);
-        assert_eq!(now - eleven, 3600);
-        assert!(latest_pool_warm_deadline(POOL_WARM_DAILY_DEADLINE, now).is_some());
-    }
-
-    #[test]
-    fn incomplete_events_do_not_advance_successful_freshness() {
-        let events = vec![
-            bn_core::events::Event {
-                kind: "pool_warm".into(),
-                ts: 100,
-                fields: serde_json::Map::from_iter([
-                    ("repo".into(), "bn".into()),
-                    ("complete".into(), true.into()),
-                ]),
-            },
-            bn_core::events::Event {
-                kind: "pool_warm".into(),
-                ts: 200,
-                fields: serde_json::Map::from_iter([
-                    ("repo".into(), "bn".into()),
-                    ("complete".into(), false.into()),
-                ]),
-            },
-        ];
-        assert_eq!(
-            last_successful_pool_warm_by_repo(&events),
-            BTreeMap::from([("bn".to_string(), 100)])
-        );
-    }
-
-    #[test]
-    fn only_machine_wide_attempts_throttle_mandatory_refresh() {
-        let now = 10_000;
-        let targeted = bn_core::events::Event {
-            kind: "cron_run".into(),
-            ts: now - 1,
-            fields: serde_json::Map::from_iter([("job".into(), "pool-warm".into())]),
-        };
-        let mandatory = bn_core::events::Event {
-            kind: "pool_refresh_attempt".into(),
-            ts: now - 1,
-            fields: serde_json::Map::new(),
-        };
-
-        assert!(!mandatory_sweep_attempted_recently(&[targeted], now));
-        assert!(mandatory_sweep_attempted_recently(&[mandatory], now));
+        let h = history(&[warm(100, true, "a"), warm(200, false, "b")], "bn", 300);
+        assert_eq!(h.warmed_at, Some(100));
+        assert_eq!(h.warmed_commit.as_deref(), Some("a"));
+        assert_eq!(h.attempted_at, Some(200));
     }
 }

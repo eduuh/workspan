@@ -75,18 +75,6 @@ fn process_cwds_cached() -> Option<CwdTable> {
     Some(rows)
 }
 
-/// Whether any process in `cwds` is working inside `slot` — the pure decision, so the fail-closed
-/// rule is tested rather than re-derived at each call site.
-///
-/// `None` is an unreadable process table and answers `true`. See the module docs for why that
-/// direction is the safe one.
-pub fn slot_occupied_by_process(cwds: Option<&[(i32, PathBuf)]>, slot: &Path) -> bool {
-    match cwds {
-        None => true,
-        Some(rows) => rows.iter().any(|(_, cwd)| cwd.starts_with(slot)),
-    }
-}
-
 /// The pids whose cwd is inside `slot`. `None` is an unreadable process table.
 fn pids_in(cwds: Option<&[(i32, PathBuf)]>, slot: &Path) -> Option<Vec<i32>> {
     let rows = cwds?;
@@ -134,12 +122,24 @@ fn process_kinds(pids: &[i32]) -> Option<Vec<(i32, i32, String, String)>> {
     if !out.status.success() {
         return None;
     }
-    let rows = parse_ps_kinds(&String::from_utf8_lossy(&out.stdout));
+    let mut rows = parse_ps_kinds(&String::from_utf8_lossy(&out.stdout));
+    for (_, ppid, _, _) in &mut rows {
+        if is_init(*ppid) {
+            *ppid = 1;
+        }
+    }
     if rows.is_empty() {
         None
     } else {
         Some(rows)
     }
+}
+
+/// Whether orphans land on `pid`: init, or the `systemd --user` that adopts them in a login session.
+fn is_init(pid: i32) -> bool {
+    pid <= 1
+        || std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            .is_ok_and(|comm| comm.trim() == "systemd")
 }
 
 /// Parses `ps -o pid=,ppid=,tty=,command=` output. Split out so the fail-closed rule is tested.
@@ -157,27 +157,39 @@ fn parse_ps_kinds(text: &str) -> Vec<(i32, i32, String, String)> {
         .collect()
 }
 
-/// Whether anything in the slot is a tenant rather than a build daemon.
-///
-/// `None` kinds is a failed lookup and answers *occupied*, the same direction as an unreadable
-/// process table: see the module docs.
-fn tenants_among(pids: &[i32], kinds: Option<&[(i32, i32, String, String)]>) -> bool {
-    if pids.is_empty() {
-        return false;
-    }
-    let Some(kinds) = kinds else {
-        return true;
-    };
-    pids.iter().any(|pid| {
-        // A pid that exited between the two probes resolves to nothing. Treat it as gone rather
-        // than as a tenant: the slot it vanished from is genuinely free of it.
-        kinds
-            .iter()
-            .find(|(p, _, _, _)| p == pid)
-            .is_some_and(|(_, ppid, tty, command)| {
-                !is_bn_tmux_git(command) && !is_detached_daemon(*ppid, tty)
-            })
-    })
+/// The command of the first tenant among `pids`: anything that is not a build daemon or workspan's
+/// own poller. An agent is always a tenant, even one orphaned into a daemon's shape when the app
+/// that started it died. `agents_only` skips everything else, for a forced return.
+fn tenant_among(
+    pids: &[i32],
+    kinds: &[(i32, i32, String, String)],
+    agents_only: bool,
+) -> Option<String> {
+    // A pid that exited between the two probes resolves to nothing. Treat it as gone rather than as
+    // a tenant: the slot it vanished from is genuinely free of it.
+    kinds
+        .iter()
+        .filter(|(pid, ..)| pids.contains(pid))
+        .find(|(_, ppid, tty, command)| {
+            !is_bn_tmux_git(command)
+                && (is_agent(command) || (!agents_only && !is_detached_daemon(*ppid, tty)))
+        })
+        .map(|(pid, _, _, command)| {
+            let name = command.split_whitespace().next().unwrap_or("process");
+            format!("{} (pid {pid})", name.rsplit('/').next().unwrap_or(name))
+        })
+}
+
+/// Whether a command line is a coding agent, tmux-hosted or not (T3 Code runs them with neither a
+/// pane nor a terminal).
+fn is_agent(command: &str) -> bool {
+    crate::reap::is_harness_command(command).is_some()
+        || command.split_whitespace().take(2).any(|tok| {
+            matches!(
+                tok.rsplit('/').next(),
+                Some("codex" | "opencode" | "cursor-agent" | "gemini")
+            )
+        })
 }
 
 /// Whether the process is workspan's own tmux-git poller.
@@ -202,20 +214,56 @@ fn is_bn_tmux_git(command: &str) -> bool {
 /// no sweep could ever free the slot. Four wira360 slots were held that way by daemons running for
 /// hours with no window and no agent.
 pub fn any_proc_in(slot: &Path) -> bool {
-    let table = process_cwds_cached();
-    let rows = table.as_deref().map(Vec::as_slice);
+    tenant(
+        process_cwds_cached().as_deref().map(Vec::as_slice),
+        slot,
+        false,
+    )
+    .is_some()
+}
 
-    // Step one: is anything in the slot at all? Also the fail-closed gate — an unreadable table
-    // answers `true` here and again below, so "could not look" never reaches the daemon check.
-    if !slot_occupied_by_process(rows, slot) {
-        return false;
+/// Who is working inside `slot`, read from a fresh process table because the caller is about to
+/// reset the checkout. With `agents_only`, just a live coding agent: what even `--force` refuses.
+pub(super) fn tenant_in(slot: &Path, agents_only: bool) -> Option<String> {
+    let rows = crate::reap::process_cwds();
+    tenant(
+        (!rows.is_empty()).then_some(rows.as_slice()),
+        slot,
+        agents_only,
+    )
+}
+
+/// Drop the cached process table, so a decision to hand a slot out sees an agent that just started.
+pub(super) fn refresh() {
+    if let Ok(mut cache) = PROC_CWDS.lock() {
+        *cache = None;
     }
-    let Some(pids) = pids_in(rows, slot) else {
-        return true;
-    };
+}
 
-    // Step two: is any of it a tenant rather than a daemon the build left behind?
-    tenants_among(&pids, process_kinds(&pids).as_deref())
+/// Give processes that were just told to stop a moment to leave `slot`.
+pub(super) fn wait_until_empty(slot: &Path) {
+    for _ in 0..15 {
+        if tenant_in(slot, false).is_none() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn tenant(rows: Option<&[(i32, PathBuf)]>, slot: &Path, agents_only: bool) -> Option<String> {
+    // "Could not look" reads as occupied, except to `--force`, which is the way out of it.
+    let unknown = || (!agents_only).then(|| "process (the process table is unreadable)".into());
+    let Some(mut pids) = pids_in(rows, slot) else {
+        return unknown();
+    };
+    // This very command, run from inside the slot, is not a tenant.
+    pids.retain(|pid| *pid != std::process::id() as i32);
+    match process_kinds(&pids) {
+        Some(kinds) => tenant_among(&pids, &kinds, agents_only),
+        // `ps` fails outright when every pid asked about has exited.
+        None if pids.iter().all(|pid| !super::pid_alive(*pid as u32)) => None,
+        None => unknown(),
+    }
 }
 
 #[cfg(test)]
@@ -248,53 +296,36 @@ mod tests {
     }
 
     #[test]
-    fn tenants_among_cases() {
-        let kind = |pid: i32, ppid: i32, tty: &str, command: &str| {
-            (pid, ppid, tty.to_string(), command.to_string())
+    fn tenant_among_cases() {
+        let one = |ppid: i32, tty: &str, command: &str| {
+            [(10, ppid, tty.to_string(), command.to_string())]
         };
-        let only_daemons = [kind(10, 1, "??", "nx"), kind(11, 1, "?", "nx")];
-        let tenant_among_daemons = [kind(10, 1, "??", "nx"), kind(11, 900, "ttys004", "nx")];
-        let poller = [kind(
-            10,
-            900,
-            "ttys004",
-            "workspan tmux-git /home/me/projects/worktree/BigMono/_pool/2",
-        )];
-        for (label, pids, kinds, expected) in [
+        for (label, kinds, tenant, forced) in [
+            ("a build daemon", one(1, "?", "nx"), false, false),
+            ("a shell", one(900, "pts/4", "zsh"), true, false),
+            // T3 Code's agents have no pane and no terminal.
+            ("a T3 agent", one(900, "?", "/opt/t3/claude -p"), true, true),
+            ("a T3 codex", one(900, "?", "codex app-server"), true, true),
+            ("an orphaned agent", one(1, "?", "claude"), true, true),
             (
-                "a slot holding only daemons is free",
-                &[10, 11][..],
-                Some(&only_daemons[..]),
+                "workspan's poller",
+                one(900, "pts/4", "workspan tmux-git /w/repo/_pool/2"),
                 false,
-            ),
-            (
-                "one tenant among daemons still occupies",
-                &[10, 11][..],
-                Some(&tenant_among_daemons[..]),
-                true,
-            ),
-            // Same direction as an unreadable process table: "could not look" is never "idle".
-            (
-                "a failed kind lookup reads as occupied",
-                &[10][..],
-                None,
-                true,
-            ),
-            (
-                "a pid that exited between probes does not occupy",
-                &[10][..],
-                Some(&[][..]),
-                false,
-            ),
-            (
-                "the bn tmux-git poller is not a tenant",
-                &[10][..],
-                Some(&poller[..]),
                 false,
             ),
         ] {
-            assert_eq!(tenants_among(pids, kinds), expected, "{label}");
+            assert_eq!(
+                tenant_among(&[10], &kinds, false).is_some(),
+                tenant,
+                "{label}"
+            );
+            assert_eq!(
+                tenant_among(&[10], &kinds, true).is_some(),
+                forced,
+                "{label}, forced"
+            );
         }
+        assert_eq!(tenant_among(&[10], &[], false), None, "exited since");
     }
 
     #[test]
@@ -329,47 +360,16 @@ mod tests {
     fn unreadable_process_table_reads_as_occupied() {
         // The regression this module exists for: "could not look" must never answer "idle", or the
         // pool leases a slot with a live agent in it and dispatch kills the agent.
-        assert!(slot_occupied_by_process(None, Path::new("/w/repo/_pool/7")));
+        assert!(tenant(None, Path::new("/w/repo/_pool/7"), false).is_some());
     }
 
     #[test]
-    fn slot_occupied_by_process_cases() {
-        let slot = Path::new("/w/repo/_pool/7");
-        for (label, table, expected) in [
-            // An empty *slice* is a genuine "nothing is in this slot" answer — distinct from `None`.
-            // `process_cwds_cached` never hands one back, because a machine with zero processes on it
-            // is not a state that exists; it maps that case to `None` instead.
-            ("empty process table", rows(&[]), false),
-            (
-                "a process inside the slot",
-                rows(&["/w/repo/_pool/7", "/elsewhere"]),
-                true,
-            ),
-            // An agent's shell sits in a subdirectory far more often than at the checkout root.
-            (
-                "a process below the slot",
-                rows(&["/w/repo/_pool/7/crates/bn-cli/src"]),
-                true,
-            ),
-            // `starts_with` is per path *component*, so slot 7 must not be occupied by slot 70 — the
-            // string-prefix version of this check would have said it was.
-            (
-                "a sibling slot",
-                rows(&["/w/repo/_pool/70", "/w/repo/_pool/7x"]),
-                false,
-            ),
-            (
-                "an unrelated checkout",
-                rows(&["/w/other/_pool/7", "/home/me"]),
-                false,
-            ),
-        ] {
-            assert_eq!(
-                slot_occupied_by_process(Some(&table), slot),
-                expected,
-                "{label}"
-            );
-        }
+    fn pids_in_matches_whole_path_components() {
+        let table = rows(&["/w/repo/_pool/70", "/w/repo/_pool/7/crates/src"]);
+        assert_eq!(
+            pids_in(Some(&table), Path::new("/w/repo/_pool/7")),
+            Some(vec![2])
+        );
     }
 }
 

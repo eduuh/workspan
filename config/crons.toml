@@ -13,17 +13,13 @@ persistent = false
 randomized_delay = "20s"
 description = "bn — wake reactor and sole owner of attention toasts: ONE batched toast for NEW blocking events (agents waiting/blocked/stuck/failed, urgent attention) via the notification policy gate; completions and warn items stay pull-only; quiet otherwise"
 
-# Merged-worktree reclamation runs on a schedule (`wt-cleanup`, below). It touches only a worktree
-# whose PR is confirmed MERGED, refuses a dirty conventional worktree, and handles a pool slot by
-# committing any uncommitted work onto its branch *before* returning it, so the reset has nothing
-# left to destroy. It still never evicts a working agent or a live pane. The same pass also removes
-# the checkout of a branch worktree idle for two weeks (clean, nothing unpushed, nobody in it); the
-# branch is kept, so `wt add <branch>` restores it and nothing is lost. The same pass, plus
-# `wt-prune` (lost registrations, stale pool leases), also runs as `idle-cleanup` on `tick-5m`
-# whenever tmux is quiet and load is low, so an idle machine is tidied well before the next slot.
-# The rest stays MANUAL — no cron — because it can kill or delete without a merged PR behind it:
+# Nothing on a timer decides that a worktree is finished. The agent that did the work hands it back,
+# at once or with `workspan wt pool return --when-idle`, and `pool-returns` on `tick-5m` completes
+# only those requests, once nobody is in the slot and nothing is uncommitted. The sweeps stay MANUAL:
+#   workspan run wt-cleanup — reclaim worktrees whose PR merged, and checkouts idle two weeks
+#   workspan run wt-prune   — drop lost registrations, over-size and orphaned slots
 #   workspan run fleet-reap — GC orphaned agent process trees + dead tmux windows
-#   workspan tmux-prune   — remove tmux sessions that name no repository
+#   workspan tmux-prune     — remove tmux sessions that name no repository
 # Do NOT add those as [[cron]] entries.
 #
 # `workspan tmux-snapshot-filter` is NOT this kind of reclamation, which is why it may run unattended from
@@ -52,7 +48,7 @@ on_calendar = "*:0/5"
 persistent = true
 randomized_delay = "30s"
 network = true
-description = "bn — 5-minute tick: coord-tick (due watchdogs), attention-sync (refresh the prefix-J attention cache), tmux-reconcile, tmux-keylog, forge-agent, idle-cleanup (wt-cleanup + wt-prune when tmux is quiet and load is low, at most every 15m)"
+description = "bn — 5-minute tick: coord-tick (due watchdogs), attention-sync (refresh the prefix-J attention cache), tmux-reconcile, tmux-keylog, forge-agent, pool-returns (finish the slot returns agents scheduled)"
 
 [[cron]]
 job = "tick-10m"
@@ -151,20 +147,12 @@ network = true
 description = "bn — fold my PRs' GitHub lifecycle into the metrics log as pr_opened/pr_merged/pr_closed/pr_review (pr-observe)"
 
 [[cron]]
-job = "wt-cleanup"
-on_calendar = "*:5/30"
-persistent = true
-randomized_delay = "3m"
-network = true
-description = "bn — reclaim merged-PR worktrees across all repos: remove clean ones, rescue-commit then return merged pool slots, reap leaked pipeline scratch checkouts, remove checkouts idle 14d+ keeping their branch (wt-cleanup)"
-
-[[cron]]
 job = "pool-warm"
 on_calendar = "*-*-* 0/2:40:00"
 persistent = false
 randomized_delay = "5m"
 network = true
-description = "bn — refresh warm worktree pools for every pooled repo while the device is idle (off-peak, idle-gated + per-repo staleness); records pool_warm so workspan metrics shows pool freshness"
+description = "bn — refresh the worktree pools of repos in use: leased in the last day and main moved, every run; leased in the last 14 days, daily; otherwise never. `workspan wt pool freshness` shows each repo's state"
 
 # Repos in `[pool] scheduled` are rebuilt here at fixed times instead of by the idle sweep above:
 # a full rebuild overnight, then a top-up before the workday. Not persistent: a missed 02:00 run

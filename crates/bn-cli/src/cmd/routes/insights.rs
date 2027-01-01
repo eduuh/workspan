@@ -73,13 +73,6 @@ pub(super) fn route(cfg: &Config, action: CmdInsights, json: bool) {
             fit,
             repo,
         } => {
-            // #503: fold an opportunistic fleet-GC sweep into the interactive `workspan next` — the
-            // moment you're deciding what to do next is a good time to clear stale stragglers.
-            // Skipped on the fast/automated paths (--cached picker, --brief hook, --refresh cron,
-            // --clear-cache) so those stay instant and side-effect-free.
-            if !brief && !cached && !refresh && !clear_cache {
-                crate::reap::launch_next_sweep();
-            }
             emit_next(
                 cfg,
                 limit,

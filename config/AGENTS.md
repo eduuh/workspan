@@ -64,10 +64,9 @@
 - Every commit is pushed. The `autopush.sh` PostToolUse hook pushes after each `git commit` on a
   tracked feature branch (never the default branch, never forced); failures go to
   `~/.local/state/workspan/autopush.log`. Turn it off for a session with `BN_AUTOPUSH_OFF=1`.
-- A merge cleans up after itself. The `merge-cleanup.sh` PostToolUse hook runs `workspan wt cleanup`
-  after a `gh pr merge` whose PR is now merged. From inside a pool slot that closes the agent's
-  window and returns the slot from a temp dir, with the outcome on `workspan attn`; expect your
-  session to end. Log: `~/.local/state/workspan/merge-cleanup.log`; off with `BN_MERGE_CLEANUP_OFF=1`.
+- The agent that did the work cleans up its worktree; nothing does it on a timer or after a merge. Once
+  the PR is merged and nothing is uncommitted, run `workspan wt pool return --when-idle` from the pool
+  slot: it goes back after you exit. A worktree outside the pool is removed with `workspan wt cleanup`.
 
 ## T3 Code
 
@@ -85,4 +84,5 @@
 - Commit each logical unit with a conventional message (`feat:`, `fix:`, `chore:`).
 - Never bare `git stash` / `git stash pop`; the stash is shared across worktrees.
 - Never force-push, reset --hard, or delete branches without being asked.
-- Clean up stale worktrees in the current repo at session start and after a PR merges: `workspan wt reap --all --yes`, then `workspan wt pool prune --yes` to release pool leases nobody is in. Stale means what workspan can prove is finished: a merged PR with a clean tree, or a leased pool slot with no live agent and a clean tree. Anything else stays. Never add `--force`, and never sweep other repos (`--all-repos`) without being asked.
+- Clean up only the worktree you worked in. Leave other agents' worktrees and slots alone; sweep with
+  `workspan wt reap` or `workspan wt pool prune` only when the user asks, and never add `--force`.

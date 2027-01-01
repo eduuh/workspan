@@ -39,7 +39,6 @@ pub(crate) mod forge_app;
 pub(crate) mod gitio;
 pub(crate) mod harness_models;
 pub(crate) mod hook;
-pub(crate) mod idle_cleanup;
 pub(crate) mod insights;
 pub(crate) mod issue;
 pub(crate) mod job_registry;

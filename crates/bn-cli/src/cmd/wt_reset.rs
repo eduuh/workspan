@@ -131,6 +131,7 @@ pub(crate) fn job_reset_to_main(cfg: &Config, ctx: Option<&Resolved>) -> i32 {
                 wt::PoolCmd::Return {
                     target: Some(path.to_string_lossy().to_string()),
                     force: true,
+                    when_idle: false,
                 },
             ),
         };

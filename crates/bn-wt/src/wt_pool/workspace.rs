@@ -546,7 +546,12 @@ pub fn run(cfg: &Config, action: wt::WorkspaceCmd) -> bool {
 
 /// `wt pool return --json <path>`: hand one slot back and report the outcome. A workspace member
 /// returned this way leaves its workspace.
-pub fn return_json(cfg: &Config, target: Option<String>, force: bool) -> Result<Value, Failure> {
+pub fn return_json(
+    cfg: &Config,
+    target: Option<String>,
+    force: bool,
+    when_idle: bool,
+) -> Result<Value, Failure> {
     let Some(slot) = target
         .as_deref()
         .map(PathBuf::from)
@@ -558,6 +563,9 @@ pub fn return_json(cfg: &Config, target: Option<String>, force: bool) -> Result<
             "wt pool return --json needs the absolute path of a pool slot".to_string(),
         ));
     };
+    if when_idle {
+        return schedule_return(&slot);
+    }
     let outcome = release_slot(cfg, &slot, force);
     let ok = matches!(
         outcome,

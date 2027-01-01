@@ -33,6 +33,7 @@ fn acquire_repairs_a_lease_whose_checkout_vanished() {
             comparison_slot: None,
             pinned: false,
             survives_reboot: false,
+            return_when_idle: false,
         },
     );
     write_leases(&pdir, &leases).unwrap();
@@ -88,6 +89,7 @@ fn acquire_reclaims_leaked_leases_before_declaring_the_pool_full() {
                 comparison_slot: None,
                 pinned: false,
                 survives_reboot: false,
+                return_when_idle: false,
             },
         );
     }
@@ -159,6 +161,7 @@ fn acquire_grows_past_occupied_slots_rather_than_reclaiming_one() {
                 comparison_slot: None,
                 pinned: false,
                 survives_reboot: false,
+                return_when_idle: false,
             },
         );
     }
@@ -495,6 +498,7 @@ fn reconcile_pools_adopts_occupied_and_returns_empty_slots() {
             comparison_slot: None,
             pinned: false,
             survives_reboot: false,
+            return_when_idle: false,
         },
     );
     leases.slots.insert(
@@ -508,6 +512,7 @@ fn reconcile_pools_adopts_occupied_and_returns_empty_slots() {
             comparison_slot: None,
             pinned: false,
             survives_reboot: false,
+            return_when_idle: false,
         },
     );
     write_leases(&pool_dir, &leases).unwrap();
@@ -756,6 +761,7 @@ fn a_branch_whose_tenancy_died_can_be_dispatched_again() {
             comparison_slot: None,
             pinned: false,
             survives_reboot: false,
+            return_when_idle: false,
         },
     );
     write_leases(&pdir, &leases).unwrap();
@@ -837,6 +843,7 @@ fn a_branch_whose_agent_is_live_still_gets_its_own_slot_back() {
             comparison_slot: None,
             pinned: false,
             survives_reboot: false,
+            return_when_idle: false,
         },
     );
     write_leases(&pdir, &leases).unwrap();

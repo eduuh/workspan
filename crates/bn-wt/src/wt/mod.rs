@@ -380,8 +380,20 @@ pub enum PoolCmd {
         target: Option<String>,
         /// Reset and release even when the slot isn't leased OR has uncommitted changes (which are
         /// discarded). Without it, `return` refuses on a dirty slot so work isn't silently lost.
+        /// Never takes a slot from a live agent.
         #[arg(long)]
         force: bool,
+        /// Schedule the return instead: the slot goes back within minutes of the last process
+        /// leaving it. How an agent hands back the slot it is running in.
+        #[arg(long, conflicts_with = "force")]
+        when_idle: bool,
+    },
+    /// When each repo's pool was last warmed, how far main has moved since, how much the repo is
+    /// used, and whether the next scheduled warm will refresh it.
+    Freshness {
+        /// Only this repo (default: every cloned repo).
+        #[arg(long)]
+        repo: Option<String>,
     },
     /// Show each slot's state (idle / leased), branch, holder, and lease age.
     Status {
