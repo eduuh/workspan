@@ -17,8 +17,9 @@ pub(crate) enum HookCmd {
         #[arg(long, hide = true)]
         push: Option<std::path::PathBuf>,
     },
-    /// After a `gh pr merge` (PostToolUse) whose own PR is now merged, run `wt cleanup` detached.
-    /// Off: BN_MERGE_CLEANUP_OFF=1.
+    /// Retired, does nothing: the agent that did the work schedules its own cleanup with
+    /// `wt pool return --when-idle`. Still accepted because installed settings call it.
+    #[command(hide = true)]
     MergeCleanup,
     /// Claude Code's statusLine: `[model] repo:branch`, and inside tmux the model and context use
     /// on the pane (`@bn_model`, `@bn_ctx`).

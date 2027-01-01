@@ -76,11 +76,8 @@ pub struct ReapOpts {
     pub min_idle_secs: i64,
     /// Emit the JSON envelope instead of the human summary.
     pub as_json: bool,
-    /// Query PR state per candidate (a network `gh`/`az` call each). Off for the fast opportunistic
-    /// sweep; on for scheduled cleanup.
+    /// Query PR state per candidate (a network `gh`/`az` call each).
     pub check_pr: bool,
-    /// Suppress the human summary entirely (for the opportunistic sweep folded into other commands).
-    pub quiet: bool,
 }
 
 impl Default for ReapOpts {
@@ -91,7 +88,6 @@ impl Default for ReapOpts {
             min_idle_secs: fleet_gc::DEFAULT_MIN_IDLE_SECS,
             as_json: false,
             check_pr: true,
-            quiet: false,
         }
     }
 }
@@ -741,78 +737,10 @@ pub fn run_reap(cfg: &Config, opts: ReapOpts) -> i32 {
 
     if opts.as_json {
         emit_json(&verdicts, &husks, &opts, reaped, pruned);
-    } else if !opts.quiet {
+    } else {
         emit_human(&verdicts, &husks, &opts, reaped, pruned);
     }
     0
-}
-
-/// The fast opportunistic sweep folded into `workspan dispatch` / `workspan next`: prune dead windows and reap
-/// clearly-stale stragglers (window/worktree gone), skipping the per-candidate PR network calls.
-/// Safe by default — never touches working / WIP / orchestrator agents. Best-effort and quiet.
-pub fn sweep(cfg: &Config) {
-    // Best-effort and test-safe: skip entirely when there's no managed worktree root (a test
-    // config points it at /nonexistent), so a sweep never reads the real fleet from unit tests.
-    let (_, worktree_dir) = crate::wt::layout(cfg);
-    if !worktree_dir.is_dir() {
-        return;
-    }
-    // A slightly wider grace than the default so a just-detached window isn't reaped by a sweep
-    // that fires the instant after a dispatch.
-    run_reap(
-        cfg,
-        ReapOpts {
-            kill: true,
-            force: false,
-            min_idle_secs: fleet_gc::DEFAULT_MIN_IDLE_SECS,
-            as_json: false,
-            check_pr: false,
-            quiet: true,
-        },
-    );
-}
-
-/// Launch the opportunistic sweep in the background, so `workspan next` keeps its read path under a
-/// second and the cleanup runs out of band.
-pub fn launch_next_sweep() {
-    if cfg!(test) {
-        return;
-    }
-    let now = bn_core::util::now_epoch_secs();
-    let path = next_sweep_launch_path();
-    let last = read_launch_stamp(&path);
-    if !should_launch_next_sweep(last, now) {
-        return;
-    }
-    if let Err(e) = std::fs::write(&path, now.to_string()) {
-        eprintln!(
-            "workspan: could not record next-sweep launch time at {}: {e}",
-            path.display()
-        );
-    }
-    match bn_core::bn_subprocess::spawn_detached(&["run", "next-sweep"]) {
-        Ok(_) => {}
-        Err(e) => {
-            let _ = std::fs::remove_file(&path);
-            eprintln!("workspan: could not schedule background fleet sweep: {e}");
-        }
-    }
-}
-
-const NEXT_SWEEP_LAUNCH_STALE_SECS: i64 = 60;
-
-fn next_sweep_launch_path() -> PathBuf {
-    bn_core::resolver::state_dir().join("next-sweep.last")
-}
-
-fn read_launch_stamp(path: &Path) -> Option<i64> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| text.trim().parse::<i64>().ok())
-}
-
-pub fn should_launch_next_sweep(last_launch: Option<i64>, now: i64) -> bool {
-    last_launch.is_none_or(|ts| now.saturating_sub(ts) >= NEXT_SWEEP_LAUNCH_STALE_SECS)
 }
 
 // --- output ----------------------------------------------------------------
@@ -920,22 +848,6 @@ mod orchestrator_guard_tests {
         assert!(is_controller_slot_path(Path::new(
             "/home/me/projects/worktree/BigMono/_pool/1"
         )));
-    }
-}
-
-#[cfg(test)]
-mod next_sweep_launch_tests {
-    use super::should_launch_next_sweep;
-
-    #[test]
-    fn a_recent_launch_is_throttled() {
-        assert!(!should_launch_next_sweep(Some(1_000), 1_030));
-    }
-
-    #[test]
-    fn an_old_or_missing_launch_is_allowed() {
-        assert!(should_launch_next_sweep(None, 1_030));
-        assert!(should_launch_next_sweep(Some(900), 1_030));
     }
 }
 

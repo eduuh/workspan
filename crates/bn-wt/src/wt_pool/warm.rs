@@ -212,6 +212,15 @@ fn warm_pool(cfg: &Config, ctx: &PoolCtx, here: bool, new: bool, slot: Option<u3
             report.record(n, head_sha(&slot_s), Outcome::Skipped(why));
             continue;
         }
+        if let Some(holder) = occupancy::tenant_in(&slot, false) {
+            eprintln!("{YELLOW}[{n}] in use by {holder} — skipping{NC}");
+            report.record(
+                n,
+                head_sha(&slot_s),
+                Outcome::Skipped(format!("in use by {holder}")),
+            );
+            continue;
+        }
         if exists && is_live_slot(&slot) && !super::orphans::clear_leftovers(n, &slot_s) {
             eprintln!("{YELLOW}[{n}] dirty — skipping{NC}");
             skipped_dirty.push(n);
@@ -663,8 +672,8 @@ fn run_bn_build(repo: &str, slot: &Path, jobs: Option<usize>) -> BuildOutcome {
     }
 }
 
-/// `pool-warm` cron — refresh every due repo's warm-slot pool after its daily deadline, so a leased
-/// dispatch always lands on a ready checkout. Run as `workspan run pool-warm --repo <repo>`, the context
+/// `pool-warm` cron — refresh the pools [`crate::wt_pool_refresh`] finds due, so a lease in a repo
+/// that is being used lands on a ready checkout. Run as `workspan run pool-warm --repo <repo>`, the context
 /// scopes the refresh to that one repo so the Repos page can start a pool build without turning
 /// it into an all-pools sweep. Each repo's warm records a `pool_warm` event, so `workspan metrics` shows
 /// when the pools were last refreshed (the "record when we refresh pools" ask).

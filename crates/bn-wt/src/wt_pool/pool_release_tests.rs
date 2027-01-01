@@ -67,3 +67,113 @@ fn release_merged_slot_rescues_dirty_work_onto_the_branch_then_returns() {
         "the rescued file lives on the branch"
     );
 }
+
+/// A process sitting in `slot` with no pane and no lease, the way T3 Code runs its agents.
+struct Tenant(std::process::Child);
+
+impl Tenant {
+    fn start(slot: &Path, name: &str) -> Self {
+        use std::os::unix::process::CommandExt;
+        Tenant(
+            Command::new("sleep")
+                .arg0(name)
+                .arg("300")
+                .current_dir(slot)
+                .stdin(std::process::Stdio::null())
+                .spawn()
+                .unwrap(),
+        )
+    }
+}
+
+impl Drop for Tenant {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn pool(root: &Path) -> (bn_core::resolver::Config, PoolCtx) {
+    let bare = root.join("bare").join("bn.git");
+    build_repo_into(&root.join("bn-src"), &bare);
+    TEST_OCCUPANTS.with(|c| *c.borrow_mut() = Some(BTreeMap::new()));
+    let ctx = PoolCtx {
+        bare,
+        repo: "bn".to_string(),
+        pool_dir: root.join("worktree").join("bn").join("_pool"),
+        worktree_dir: root.join("worktree"),
+        size: 3,
+    };
+    (bn_core::test_support::config(root), ctx)
+}
+
+#[test]
+fn a_slot_with_an_agent_outside_tmux_is_never_taken() {
+    let _g = bn_core::test_support::env_lock();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let _wt_root = bn_core::test_support::EnvGuard::set("WT_ROOT", &root);
+    let _state = bn_core::test_support::EnvGuard::set("BN_STATE_DIR", root.join("state"));
+    let (cfg, ctx) = pool(&root);
+    let lease = |branch| acquire_slot(&ctx, branch, None, None, SlotRole::Worker, false).unwrap();
+    let slot = lease("feat").slot;
+
+    // A dev server gives way to --force; an agent does not.
+    let server = Tenant::start(&slot, "node");
+    assert!(matches!(
+        release_slot(&cfg, &slot, false),
+        SlotRelease::Occupied { .. }
+    ));
+    assert!(matches!(
+        release_slot(&cfg, &slot, true),
+        SlotRelease::Returned { .. }
+    ));
+    drop(server);
+
+    let slot = lease("feat").slot;
+    let _agent = Tenant::start(&slot, "claude");
+    std::fs::write(slot.join("wip.txt"), "mine\n").unwrap();
+    for outcome in [
+        release_slot(&cfg, &slot, false),
+        release_slot(&cfg, &slot, true),
+        release_merged_slot(&cfg, &slot),
+    ] {
+        assert!(
+            matches!(&outcome, SlotRelease::Occupied { holder, .. } if holder.contains("claude")),
+            "{outcome:?}"
+        );
+    }
+    assert!(slot.join("wip.txt").exists(), "neither reset nor committed");
+
+    // Its lease lost some other way, the slot still goes to nobody else.
+    write_leases(&ctx.pool_dir, &Leases::default()).unwrap();
+    assert_ne!(lease("topic").slot, slot);
+}
+
+#[test]
+fn a_scheduled_return_waits_for_the_agent_and_a_new_lease_withdraws_it() {
+    let _g = bn_core::test_support::env_lock();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let _wt_root = bn_core::test_support::EnvGuard::set("WT_ROOT", &root);
+    let _state = bn_core::test_support::EnvGuard::set("BN_STATE_DIR", root.join("state"));
+    let (cfg, ctx) = pool(&root);
+    let lease = || acquire_slot(&ctx, "feat", None, None, SlotRole::Worker, false).unwrap();
+    let leased = || read_leases(&ctx.pool_dir).slots.len();
+    let slot = lease().slot;
+    lease_store::pin_across_reboots(&ctx.pool_dir, &slot);
+
+    let agent = Tenant::start(&slot, "claude");
+    schedule_return(&slot).expect("scheduled");
+    job_pool_returns(&cfg, None);
+    assert_eq!(leased(), 1, "the agent is still in it");
+
+    assert_eq!(lease().slot, slot);
+    drop(agent);
+    job_pool_returns(&cfg, None);
+    assert_eq!(leased(), 1, "leasing the branch again withdrew the return");
+
+    schedule_return(&slot).expect("scheduled");
+    job_pool_returns(&cfg, None);
+    assert_eq!(leased(), 0);
+}

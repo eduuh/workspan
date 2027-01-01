@@ -48,6 +48,10 @@ pub(super) struct Lease {
     /// would reopen that thread on another branch's checkout, so only a return frees it.
     #[serde(default)]
     pub(super) survives_reboot: bool,
+    /// The tenant asked for the slot to go back once nobody is in it ([`super::scheduled`]). Leasing
+    /// the same branch again withdraws the request.
+    #[serde(default)]
+    pub(super) return_when_idle: bool,
 }
 
 impl Leases {
@@ -135,6 +139,7 @@ mod tests {
                 comparison_slot: None,
                 pinned,
                 survives_reboot: false,
+                return_when_idle: false,
             },
         );
         write_leases(&pdir, &leases).unwrap();

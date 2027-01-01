@@ -145,7 +145,7 @@ fn roll_back(cfg: &Config, host: Option<&str>, leased: &[String]) {
     for path in leased {
         match host {
             None => {
-                let _ = workspace::return_json(cfg, Some(path.clone()), false);
+                let _ = workspace::return_json(cfg, Some(path.clone()), false, false);
             }
             Some(h) => {
                 let _ = on_host(h, &["wt".into(), "pool".into(), "return".into(), "--".into(), path.clone()], None);

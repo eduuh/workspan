@@ -479,6 +479,7 @@ fn wt_cleanup_inside_pool_slot_returns_the_slot() {
             comparison_slot: None,
             pinned: false,
             survives_reboot: false,
+            return_when_idle: false,
         },
     );
     write_leases(&pdir, &leases).unwrap();

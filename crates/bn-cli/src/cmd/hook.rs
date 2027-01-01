@@ -3,7 +3,6 @@
 
 mod autopush;
 pub(crate) mod guard;
-mod merge_cleanup;
 #[cfg(unix)]
 mod post_create;
 mod statusline;
@@ -189,7 +188,7 @@ pub(crate) fn run(action: crate::cli::HookCmd) {
         HookCmd::PostCreate => crate::fail("post-create requires Unix or WSL"),
         HookCmd::Autopush { push: None } => autopush::run(&read_payload()),
         HookCmd::Autopush { push: Some(dir) } => autopush::push(&dir),
-        HookCmd::MergeCleanup => merge_cleanup::run(&read_payload()),
+        HookCmd::MergeCleanup => {}
         HookCmd::Statusline => statusline::run(&read_payload()),
         HookCmd::DraftPrNudge => {
             let dir = std::env::var_os("CLAUDE_PROJECT_DIR")

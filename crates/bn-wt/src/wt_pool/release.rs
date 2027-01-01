@@ -95,6 +95,7 @@ pub fn release_dispatch_slot(
     worktree: &Path,
     gone_session: Option<&str>,
 ) -> SlotRelease {
+    occupancy::wait_until_empty(worktree);
     release_slot_core(
         cfg,
         worktree,
@@ -103,6 +104,7 @@ pub fn release_dispatch_slot(
             rescue: false,
             gone_session,
             app_holder: None,
+            scheduled: false,
         },
     )
 }
@@ -137,6 +139,22 @@ pub fn release_app_slot(cfg: &Config, worktree: &Path, holder: &str) -> SlotRele
             rescue: false,
             gone_session: None,
             app_holder: Some(holder),
+            scheduled: false,
+        },
+    )
+}
+
+/// Finish a return its tenant scheduled, unless the request was withdrawn since it was read.
+pub(super) fn release_scheduled_slot(cfg: &Config, slot: &Path) -> SlotRelease {
+    release_slot_core(
+        cfg,
+        slot,
+        ReleasePolicy {
+            force: false,
+            rescue: false,
+            gone_session: None,
+            app_holder: None,
+            scheduled: true,
         },
     )
 }
@@ -156,6 +174,8 @@ struct ReleasePolicy<'a> {
     /// the slot. `None` means "trust the occupancy probe as-is".
     gone_session: Option<&'a str>,
     app_holder: Option<&'a str>,
+    /// Only while the lease still carries its tenant's request ([`schedule_return`]).
+    scheduled: bool,
 }
 
 /// Hand a pool slot back: the one implementation, under the pool lock.
@@ -168,7 +188,8 @@ struct ReleasePolicy<'a> {
 ///
 /// 1. **Leased?** An unleased slot has nothing to hand back (`--force` resets it anyway).
 /// 2. **Occupied?** A live agent's checkout is not ours to reset, whatever the ledger says.
-///    `--force` routes through [`evict_occupant`], which evicts only a *provably finished* agent.
+///    `--force` routes through [`evict_occupant`], which evicts only a *provably finished* agent,
+///    and never takes a slot from an agent tmux cannot see (T3 Code's): stop that one first.
 /// 3. **Dirty?** Uncommitted work is never silently discarded (`--force` discards).
 ///
 /// Only then: warm-reset the checkout, drop the lease, persist, log. A failed lease write is
@@ -202,9 +223,31 @@ fn release_slot_core(cfg: &Config, worktree: &Path, policy: ReleasePolicy) -> Sl
             };
         }
     }
+    if policy.scheduled && !lease.as_ref().is_some_and(|l| l.return_when_idle) {
+        return SlotRelease::NotLeased { repo, slot: n };
+    }
     let mut group = vec![owner];
     if let Some(comparison) = lease.as_ref().and_then(|lease| lease.comparison_slot) {
         group.push(comparison);
+    }
+    let tenant = |agents_only: bool| {
+        group
+            .iter()
+            .find_map(|n| occupancy::tenant_in(&slot_path(&pdir, *n), agents_only))
+    };
+    // Nobody tmux knows of, yet somebody is in there: leave their uncommitted work alone.
+    if policy.rescue
+        && group
+            .iter()
+            .all(|n| slot_occupants(&slot_path(&pdir, *n)).is_empty())
+    {
+        if let Some(holder) = tenant(false) {
+            return SlotRelease::Occupied {
+                repo,
+                slot: owner,
+                holder,
+            };
+        }
     }
     // Rescue before the occupant check: eviction refuses a dirty tree, and after the rescue there
     // is nothing left in the tree for the reset to destroy.
@@ -265,6 +308,21 @@ fn release_slot_core(cfg: &Config, worktree: &Path, policy: ReleasePolicy) -> Sl
             repo,
             slot: owner,
             holder: "tmux pane rooted in the slot".to_string(),
+        };
+    }
+    // And the tenants tmux never sees: T3 Code runs its agents and terminals outside it. `--force`
+    // overrides a shell or a dev server, but not a live agent.
+    if let Some(holder) = tenant(policy.force) {
+        if policy.force {
+            eprintln!(
+                "{RED}Slot {owner} ({repo}) is in use by a live {holder}; --force does not take a \
+                 slot from a running agent. Stop it first.{NC}"
+            );
+        }
+        return SlotRelease::Occupied {
+            repo,
+            slot: owner,
+            holder,
         };
     }
     // One status per slot, and its answer is reused by the reset below: a probe that refuses a
@@ -340,7 +398,12 @@ pub fn release_controller_slot(cfg: &Config, repo: &str) {
     log_pool_event("pool_return", &ctx.repo, n, CONTROLLER_LEASE_LABEL, None);
 }
 
-pub(super) fn pool_return(cfg: &Config, target: Option<String>, force: bool) -> bool {
+pub(super) fn pool_return(
+    cfg: &Config,
+    target: Option<String>,
+    force: bool,
+    when_idle: bool,
+) -> bool {
     let (_, worktree_dir) = wt::layout(cfg);
     let slot = match target {
         Some(t) if Path::new(&t).is_absolute() => PathBuf::from(t),
@@ -364,6 +427,18 @@ pub(super) fn pool_return(cfg: &Config, target: Option<String>, force: bool) -> 
             }
         },
     };
+    if when_idle {
+        return match schedule_return(&slot) {
+            Ok(_) => {
+                println!("{GREEN}Scheduled: the slot goes back once nobody is in it.{NC}");
+                true
+            }
+            Err((_, why)) => {
+                eprintln!("{RED}{why}{NC}");
+                false
+            }
+        };
+    }
     return_slot(cfg, &slot, force)
 }
 
@@ -379,6 +454,7 @@ pub fn release_slot(cfg: &Config, slot: &Path, force: bool) -> SlotRelease {
             rescue: false,
             gone_session: None,
             app_holder: None,
+            scheduled: false,
         },
     )
 }
@@ -396,6 +472,7 @@ pub fn release_merged_slot(cfg: &Config, slot: &Path) -> SlotRelease {
             rescue: true,
             gone_session: None,
             app_holder: None,
+            scheduled: false,
         },
     )
 }
@@ -431,6 +508,7 @@ pub fn return_slot(cfg: &Config, slot: &Path, force: bool) -> bool {
             rescue: false,
             gone_session: None,
             app_holder: None,
+            scheduled: false,
         },
     ) {
         SlotRelease::Returned { repo, slot: n, .. } => {
@@ -456,7 +534,7 @@ pub fn return_slot(cfg: &Config, slot: &Path, force: bool) -> bool {
             if !force {
                 eprintln!(
                     "{RED}Slot {n} ({repo}) is in use by a live {holder}.{NC} Steer or stop it \
-                     first, or `wt pool return {n} --force` to evict it once its work has landed."
+                     first, or have it run `wt pool return --when-idle` to give the slot back when it exits."
                 );
             }
             false
@@ -567,6 +645,7 @@ fn evict_occupant(
     if let Some(session) = &occupant.session_id {
         let _ = crate::agent_lease::release(session);
     }
+    occupancy::wait_until_empty(slot);
     // Verify rather than trust: if anything is still alive in there, leave the slot leased.
     if let Some(still) = slot_occupants(slot).into_iter().next() {
         eprintln!(

@@ -148,11 +148,6 @@
             "type": "command",
             "command": "\"$HOME/.config/bn/workspan\" hook autopush",
             "timeout": 5
-          },
-          {
-            "type": "command",
-            "command": "\"$HOME/.config/bn/workspan\" hook merge-cleanup",
-            "timeout": 10
           }
         ]
       }

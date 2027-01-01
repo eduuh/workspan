@@ -64,8 +64,6 @@ program config/workflow/bin/git-noreply
 program config/workflow/bin/git-noreply-legacy
 program config/workflow/bin/guard-git-legacy.sh
 program config/workflow/bin/guard-git.sh
-program config/workflow/bin/merge-cleanup-legacy.sh
-program config/workflow/bin/merge-cleanup.sh
 program config/workflow/bin/noreply-gate.sh
 program config/workflow/bin/orient.sh
 program config/workflow/bin/pr-packet-legacy.sh

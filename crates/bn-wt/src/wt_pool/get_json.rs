@@ -34,12 +34,7 @@ pub fn get_worktree(
         })
     };
 
-    // Best effort, and never a credential prompt: an offline machine still gets its worktree.
-    let _ = crate::git::git_command(&["--git-dir", &bare_s, "fetch", "--quiet", "origin"])
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    fetch_origin(&bare_s);
 
     // git checks a branch out once. If it already lives outside the pool (a named worktree, or the
     // default branch's own), that directory is the answer; a slot holding it is the lease's to find.
@@ -85,6 +80,16 @@ pub fn get_worktree(
     Ok(done(&leased.slot, leased.fresh, true))
 }
 
+/// So a new branch starts from the latest main. Best effort, and never a credential prompt: an
+/// offline machine still gets its worktree.
+fn fetch_origin(bare_s: &str) {
+    let _ = crate::git::git_command(&["--git-dir", bare_s, "fetch", "--quiet", "origin"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pool_get(
     cfg: &Config,
@@ -109,6 +114,7 @@ pub(super) fn pool_get(
         ceprintln!("{RED}Usage: wt pool get <branch>{NC}");
         return false;
     };
+    fetch_origin(&ctx.bare.to_string_lossy());
     let Some(leased) = acquire_slot(
         &ctx,
         &branch,

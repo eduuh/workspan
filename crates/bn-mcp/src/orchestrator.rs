@@ -156,9 +156,29 @@ struct FinishWorkspaceArgs {
 struct ReturnWorktreeArgs {
     /// Absolute path of the pool slot, as create_worktree / create_workspace returned it.
     worktree: String,
-    /// Return it even with uncommitted changes (which are discarded).
+    /// Return it even with uncommitted changes (which are discarded) or with a shell or dev server
+    /// still in it. Never takes it from a live agent.
     #[serde(default)]
     force: bool,
+    /// Schedule the return instead: the slot goes back within minutes of the last process leaving
+    /// it. Use this for the worktree you are working in.
+    #[serde(default)]
+    when_idle: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FreshnessArgs {
+    /// Only this repo (default: every cloned repo).
+    #[serde(default)]
+    repo: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WarmArgs {
+    /// Repo whose pool to warm.
+    repo: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -437,7 +457,7 @@ impl BnOrchestratorServer {
 
     #[tool(
         name = "create_workspace",
-        description = "Start one piece of work that spans several repos: leases a worktree in every repo (warm pool slots, each on its branch — by default one branch named after the workspace), all or nothing, and returns `entries` with each repo's `worktree` path. Idempotent: calling again returns the same paths and adds any repo not yet in it. A repo may live on another mesh machine: give it `host` (an ssh alias from the mesh, or `auto`), and its worktree is leased there over ssh; its `worktree` path is on that machine. The workspace is done only when EVERY repo's PR is merged or closed; until then cleanup holds a repo whose PR merged early, and once the last PR lands its slots are all returned automatically (and `task`, if given, is closed). Check progress with workspace_status."
+        description = "Start one piece of work that spans several repos: leases a worktree in every repo (warm pool slots, each on its branch — by default one branch named after the workspace), all or nothing, and returns `entries` with each repo's `worktree` path. Idempotent: calling again returns the same paths and adds any repo not yet in it. A repo may live on another mesh machine: give it `host` (an ssh alias from the mesh, or `auto`), and its worktree is leased there over ssh; its `worktree` path is on that machine. The workspace is done only when EVERY repo's PR is merged or closed; check with workspace_status, then call finish_workspace to return every slot (and close `task`, if given). Nothing finishes it for you."
     )]
     async fn create_workspace(
         &self,
@@ -518,7 +538,7 @@ impl BnOrchestratorServer {
 
     #[tool(
         name = "finish_workspace",
-        description = "Release a workspace now instead of waiting for the cleanup sweep: if every PR is merged or closed, returns every slot and closes its task; otherwise reports `pending` and changes nothing. A repo with uncommitted changes is kept (reported in `kept`). `force: true` releases regardless and discards uncommitted work — only when the user abandons the work."
+        description = "Release a workspace whose work is done: if every PR is merged or closed, returns every slot and closes its task; otherwise reports `pending` and changes nothing. A repo with uncommitted changes is kept (reported in `kept`). `force: true` releases regardless and discards uncommitted work — only when the user abandons the work."
     )]
     async fn finish_workspace(
         &self,
@@ -535,7 +555,7 @@ impl BnOrchestratorServer {
 
     #[tool(
         name = "return_worktree",
-        description = "Hand one pool slot back (from create_worktree, or a workspace repo you are dropping): resets it for the next tenant, keeping its cached deps. Refuses a slot with uncommitted changes unless `force`. A workspace repo returned this way leaves its workspace."
+        description = "Hand one pool slot back (from create_worktree, or a workspace repo you are dropping): resets it for the next tenant, keeping its cached deps. Nothing returns a slot for you: whoever did the work calls this when it is finished. For the worktree you are in, pass `when_idle: true` and it goes back once you have exited; asking create_worktree for the branch again withdraws that. Refuses a slot any live agent, shell or server is working in (in tmux or not), and one with uncommitted changes unless `force`. A workspace repo returned this way leaves its workspace."
     )]
     async fn return_worktree(
         &self,
@@ -551,8 +571,44 @@ impl BnOrchestratorServer {
         if a.force {
             args.push("--force".into());
         }
+        if a.when_idle {
+            args.push("--when-idle".into());
+        }
         args.extend(["--".into(), a.worktree]);
         self.data(&args)
+    }
+
+    #[tool(
+        name = "worktree_freshness",
+        description = "When each repo's pool of worktrees was last warmed: `last_warmed` (the last warm that left every slot current), `commits_behind` main since, how much the repo is used (`last_leased`, `leases_14d`), how many slots are `ready`, and whether the next scheduled warm will refresh it (`due`, `reason`). Changes nothing. Warm a stale one with warm_worktrees."
+    )]
+    async fn worktree_freshness(
+        &self,
+        Parameters(a): Parameters<FreshnessArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let mut args: Vec<String> = vec!["wt".into(), "pool".into(), "freshness".into()];
+        if let Some(repo) = a.repo.as_deref().filter(|s| !s.is_empty()) {
+            plain_name("repo", repo)?;
+            args.push(format!("--repo={repo}"));
+        }
+        self.data(&args)
+    }
+
+    #[tool(
+        name = "warm_worktrees",
+        description = "Bring a repo's free worktrees to the latest main and build them, so the next create_worktree starts ready. Starts in the background and returns at once; slots in use or holding uncommitted work are skipped. Follow it with worktree_freshness. Repos in regular use are warmed on a schedule already."
+    )]
+    async fn warm_worktrees(
+        &self,
+        Parameters(a): Parameters<WarmArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        plain_name("repo", &a.repo)?;
+        self.data(&[
+            "wt".into(),
+            "pool".into(),
+            "warm".into(),
+            format!("--repo={}", a.repo),
+        ])
     }
 
     #[tool(
@@ -697,8 +753,9 @@ impl ServerHandler for BnOrchestratorServer {
                  return_worktree to hand one back, and clone_repo to bring a new repo onto the machine; \
                  create_workspace for work spanning several repos, on this or other mesh machines \
                  (a worktree in each, released \
-                 together once every repo's PR is merged or closed), with workspace_status, \
-                 list_workspaces and finish_workspace; \
+                 together with finish_workspace), with workspace_status and list_workspaces; \
+                 worktree_freshness for when each repo's worktrees were last warmed and \
+                 warm_worktrees to warm them now; \
                  list_agents for the live fleet (both harnesses) and send_to_agent to steer one. \
                  Every spun-up agent is fully isolated and keeps its own workspan note."
                     .to_string(),
