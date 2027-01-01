@@ -150,7 +150,7 @@ else
 fi
 
 if [ -z "$left" ]; then
-  echo "build-machine-setup: $ME is ready. Pool builds run on its schedule; check with: workspan run fleet (on the laptop)"
+  echo "build-machine-setup: $ME is ready. Pool builds run on its schedule; check with: workspan machine fleet $REPO (on the laptop)"
 else
   echo "build-machine-setup: $ME needs you for:$left"
   exit 1
